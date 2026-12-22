@@ -11,6 +11,26 @@ HELPERS = {
 }  # fmt: skip
 
 
+def mangle(name):
+    # A name from a library has a dot in it: ai.ask
+    return f"_{name.replace('.', '__')}_" if "." in name else name + "_"
+
+
+def shared_names(tree, side):
+    return {item[3] for item in tree[4] if item[2] == side}
+
+
+def assigned(body, found):
+    # Every plain variable given a new value in these statements
+    for item in body:
+        if item[0] == "assign" and item[2][0] == "name":
+            found.add(item[2][2])
+        for part in item[2:]:
+            if type(part) is list:
+                assigned(part, found)
+    return found
+
+
 def number(text):
     # 007 is an error in Python and means something else in JavaScript
     return text.lstrip("0") or "0" if "." not in text else repr(float(text))
@@ -27,23 +47,34 @@ def calls_in(item, found):
 
 
 def write_python(tree):
-    _, _, imports, functions = tree
+    _, _, imports, functions, shared = tree
     lines = ["# Made by the Naga compiler. Change the .naga file, not this one.", PYTHON]
-    lines += [f"import {package} as {alias}_" for kind, _, package, alias in imports if kind == "import_python"]
+    lines += [f"import {package} as {mangle(alias)}" for kind, _, package, alias in imports if kind == "import_python"]
     for item in functions:
         if item[2] == "server":
-            names = ", ".join(name + "_" for name in item[4])
-            lines += ["", "", f"def {item[3]}_({names}):", *block(item[5], 1)]
+            lines += ["", "", *function(item, shared_names(tree, "server"))]
+    lines += [""] + [f"{mangle(item[3])} = {expr(item[4])}" for item in shared if item[2] == "server"]
 
     # Only functions that a client fn calls can be reached over the network
     called = calls_in([item[5] for item in functions if item[2] == "client"], set())
     table = [
-        f"    {json.dumps(item[3])}: ({item[3]}_, {len(item[4])}),"
+        f"    {json.dumps(item[3])}: ({mangle(item[3])}, {len(item[4])}),"
         for item in functions
         if item[2] == "server" and item[3] in called
     ]
-    lines += ["", "", "_functions = {", *table, "}", PYTHON_SERVER]
+    main = next((item for item in functions if item[3] == "main"), None)
+    if main and main[2] == "server":
+        lines += ["", "", 'if __name__ == "__main__":', "    _run_main(main_)", ""]
+    else:
+        lines += ["", "", "_functions = {", *table, "}", PYTHON_SERVER]
     return "\n".join(lines)
+
+
+def function(item, shared):
+    names = ", ".join(map(mangle, item[4]))
+    changed = sorted(assigned(item[5], set()) & shared)
+    extra = [f"    global {', '.join(map(mangle, changed))}"] if changed else []
+    return [f"def {mangle(item[3])}({names}):", *extra, *block(item[5], 1)]
 
 
 def block(body, depth):
@@ -56,7 +87,7 @@ def statement(item, depth):
     kind = item[0]
     space = "    " * depth
     if kind == "let":
-        return [f"{space}{item[2]}_ = {expr(item[3])}"]
+        return [f"{space}{mangle(item[2])} = {expr(item[3])}"]
     if kind == "return":
         return [f"{space}return" + (f" {expr(item[2])}" if item[2] is not None else "")]
     if kind == "if":
@@ -71,14 +102,20 @@ def statement(item, depth):
     if kind == "while":
         return [f"{space}while {expr(item[2])}:", *block(item[3], depth + 1)]
     if kind == "for":
-        return [f"{space}for {item[2]}_ in {loop_over(item[3])}:", *block(item[4], depth + 1)]
+        return [f"{space}for {mangle(item[2])} in {loop_over(item[3])}:", *block(item[4], depth + 1)]
     if kind == "assign":
         target = item[2]
         if target[0] == "name":
-            return [f"{space}{target[2]}_ = {expr(item[3])}"]
+            return [f"{space}{mangle(target[2])} = {expr(item[3])}"]
         if target[0] == "attr":
             return [f"{space}setattr({expr(target[2])}, {target[3]!r}, {expr(item[3])})"]
         return [f"{space}_set({expr(target[2])}, {expr(target[3])}, {expr(item[3])})"]
+    if kind == "try":
+        inside = [f"{space}    {mangle(item[3])} = _message(_error)"] if item[3] else []
+        lines = [f"{space}try:", *block(item[2], depth + 1), f"{space}except Exception as _error:", *inside]
+        return lines + (block(item[4], depth + 1) if item[4] or not inside else [])
+    if kind == "type":
+        return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}")']
     if kind == "expr":
         return [space + expr(item[2])]
     return [space + kind]
@@ -98,7 +135,7 @@ def expr(item):
     if kind == "str":
         return repr(item[2])
     if kind == "name":
-        return item[2] + "_"
+        return mangle(item[2])
     if kind == "bool":
         return str(item[2])
     if kind == "null":

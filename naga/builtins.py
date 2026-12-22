@@ -6,6 +6,7 @@ BUILTINS = {
     "str": (BOTH, 1, 1),
     "range": (BOTH, 1, 3),
     "push": (BOTH, 2, 2),
+    "fail": (BOTH, 1, 1),
     "print": (("server",), 1, 1),
     "show": (("client",), 1, 1),
     "button": (("client",), 2, 9),

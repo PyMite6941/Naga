@@ -73,12 +73,12 @@ def place(body, wanted, strict=False):
     if first[0] == "assign" and first[2] == name(wanted) and not mentions(first[3], wanted):
         body[used[0]] = ("let", first[1], wanted, first[3])
         return True
-    if len(used) == 1 and first[0] in ("if", "while", "for"):
-        blocks = {"if": (3, 4), "while": (3,), "for": (4,)}[first[0]]
+    if len(used) == 1 and first[0] in ("if", "while", "for", "try"):
+        blocks = {"if": (3, 4), "while": (3,), "for": (4,), "try": (2, 4)}[first[0]]
         header = [part for i, part in enumerate(first) if i > 1 and i not in blocks]
         inside = [first[i] for i in blocks if first[i] and mentions(first[i], wanted)]
         if not mentions(header, wanted) and len(inside) == 1:
-            if place(inside[0], wanted, strict or first[0] != "if"):
+            if place(inside[0], wanted, strict or first[0] in ("while", "for")):
                 return True
     if strict:
         return False
@@ -227,9 +227,13 @@ class Lowerer:
             test = ("bool", 0, True)
         self.out.append(("while", 0, test, body))
 
+    def comments_of(self, item):
+        return []
+
     def statements(self, body):
         # One bad statement doesn't stop the rest, so every problem is reported at once
         for item in body:
+            self.out += [("comment", 0, line) for line in self.comments_of(item)]
             try:
                 self.statement(item)
             except Unsupported as problem:

@@ -1,0 +1,129 @@
+# Names and passwords. Everything is kept in accounts.db, and passwords are only kept scrambled
+#
+# client fn main() { accounts.start(home) }
+# client fn home(token) { show(secret(token)) }
+# server fn secret(token) { return "Hello " + accounts.who(token) }
+import python hashlib
+import python hmac
+import python secrets
+import python sqlite3
+import python time
+import js "js:globals" as web
+
+server let _DAY = 24 * 60 * 60
+
+server fn _open() {
+    let data = sqlite3.connect("accounts.db")
+    data.execute("create table if not exists people (name text primary key, salt blob, password blob)")
+    data.execute("create table if not exists tokens (token text primary key, name text, ends real)")
+    data.execute("create table if not exists tries (name text, at real)")
+    return data
+}
+
+server fn _change(command, values) {
+    let data = _open()
+    try {
+        data.execute(command, values)
+        data.commit()
+    } catch problem {
+        data.close()
+        fail(problem)
+    }
+    data.close()
+}
+
+server fn _find(command, values) {
+    let data = _open()
+    let row = data.execute(command, values).fetchone()
+    data.close()
+    return row
+}
+
+server fn _scramble(password, salt) {
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600000)
+}
+
+# Only this is stored, so a stolen accounts.db can't be used to log in
+server fn _short(token) {
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+}
+
+server fn _clean(name) {
+    return name.strip().lower()
+}
+
+server fn sign_up(name: str, password: str) {
+    name = _clean(name)
+    if not name or len(name) > 50 { fail("pick a name with 1 to 50 letters") }
+    if len(password) < 8 or len(password) > 200 { fail("pick a password with 8 to 200 letters") }
+    if _find("select name from people where name = ?", [name]) { fail("that name is taken") }
+    let salt = secrets.token_bytes(16)
+    _change("insert into people values (?, ?, ?)", [name, salt, _scramble(password, salt)])
+    return log_in(name, password)
+}
+
+# Gives back a token, which proves who someone is for the next 30 days
+server fn log_in(name: str, password: str) {
+    name = _clean(name)
+    let now = time.time()
+    if len(password) > 200 or len(name) > 50 { fail("wrong name or password") }
+    _change("delete from tries where at < ?", [now - 15 * 60])
+    if _find("select count(*) from tries where name = ?", [name])[0] >= 10 {
+        fail("too many tries. Wait 15 minutes")
+    }
+    # Written down before checking, so many tries at the same time all count
+    _change("insert into tries values (?, ?)", [name, now])
+    let person = _find("select salt, password from people where name = ?", [name])
+    # Unknown names take just as long, so nobody can find out which names exist
+    let found = person or [name.encode("utf-8"), name.encode("utf-8")]
+    if not hmac.compare_digest(_scramble(password, found[0]), found[1]) { fail("wrong name or password") }
+    _change("delete from tries where name = ?", [name])
+    _change("delete from tokens where ends < ?", [now])
+    let token = secrets.token_urlsafe(32)
+    _change("insert into tokens values (?, ?, ?)", [_short(token), name, now + 30 * _DAY])
+    return token
+}
+
+# The name that belongs to a token. Stops if the token is wrong or too old
+server fn who(token: str) {
+    let row = _find("select name from tokens where token = ? and ends > ?", [_short(token), time.time()])
+    if not row { fail("log in first") }
+    return row[0]
+}
+
+server fn log_out(token: str) {
+    _change("delete from tokens where token = ?", [_short(token)])
+}
+
+# Shows boxes for logging in, then calls your function with the token
+client fn start(run) {
+    let token = web.sessionStorage.getItem("naga_token")
+    if token {
+        try { who(token) } catch { token = null }
+    }
+    if token { run(token) } else { _form(run) }
+}
+
+client fn _form(run) {
+    let name = input("Name")
+    let password = input("Password")
+    password.type = "password"
+    button("Log in", _enter, run, name, password, false)
+    button("Sign up", _enter, run, name, password, true)
+}
+
+client fn _enter(run, name, password, is_new) {
+    let token = null
+    if is_new { token = sign_up(value(name), value(password)) } else { token = log_in(value(name), value(password)) }
+    web.sessionStorage.setItem("naga_token", token)
+    clear()
+    run(token)
+}
+
+# Logs out and starts the page again
+client fn leave() {
+    let token = web.sessionStorage.getItem("naga_token")
+    if token { log_out(token) }
+    web.sessionStorage.removeItem("naga_token")
+    web.location.reload()
+}

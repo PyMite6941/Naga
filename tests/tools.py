@@ -15,7 +15,7 @@ needs_node = pytest.mark.skipif(NODE is None, reason="needs Node.js")
 # Just enough of a web page for the client code
 PAGE = """
 class Element {
-    constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.textContent = ""; if (tag === "input") this.value = ""; }
+    constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.style = new Map(); this.textContent = ""; if (tag === "input") this.value = ""; }
     append(child) { this.children.push(child); }
     replaceChildren() { this.children = []; }
     addEventListener(name, run) { this.events[name] = run; }
@@ -44,7 +44,7 @@ def node(script):
 
 def client_script(text, after):
     # Leaves out the last line, which starts main
-    return PAGE + text.replace("main_().catch(_fail);", "") + after
+    return PAGE + text.replace("main_().catch(_report);", "") + after
 
 
 def call_client(text, calls):
@@ -73,5 +73,5 @@ def call_server(text, calls):
 def shown(source):
     # What a program with only client code writes on the page
     text = compile_source(source)[1]
-    after = "\nawait main_().catch(_fail);\nconsole.log(JSON.stringify(_lines()));"
+    after = "\nawait main_().catch(_report);\nconsole.log(JSON.stringify(_lines()));"
     return node(client_script(text, after))

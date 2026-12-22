@@ -4,17 +4,28 @@ LEVELS |= dict.fromkeys(("==", "!=", "<", ">", "<=", ">="), 4)
 
 
 def write_naga(tree):
-    _, _, imports, functions = tree
-    lines = []
+    _, _, imports, functions, shared, *rest = tree
+    comments = rest[0] if rest else {}
+    lines = [f"# {text}".rstrip() for text in comments.get("", [])]
     for kind, _, package, alias in imports:
-        if kind == "import_js":
+        if kind == "import_naga":
+            lines.append(f"import naga {package}" + (f" as {alias}" if alias != package else ""))
+        elif kind == "import_js":
             lines.append(f"import js {quote(package)} as {alias}")
         else:
             lines.append(f"import python {package}" + (f" as {alias}" if alias != package else ""))
+    if shared and lines:
+        lines.append("")
+    for _, _, side, name, value in shared:
+        lines += [f"# {text}".rstrip() for text in comments.get(name, [])]
+        lines.append(f"{side} let {name} = {expr(value)}")
     for item in functions:
         if lines:
             lines.append("")
+        lines += [f"# {text}".rstrip() for text in comments.get(item[3], [])]
         lines += [f"{item[2]} fn {item[3]}({', '.join(item[4])}) {{", *block(item[5], 1), "}"]
+    if comments.get(None):
+        lines += ["", *(f"# {text}".rstrip() for text in comments[None])]
     return "\n".join(lines) + "\n"
 
 
@@ -31,6 +42,12 @@ def block(body, depth):
 def statement(item, depth):
     kind = item[0]
     space = "    " * depth
+    if kind == "comment":
+        return [f"{space}# {item[2]}".rstrip()]
+    if kind == "try":
+        name = f" {item[3]}" if item[3] else ""
+        middle = f"{space}}} catch{name} {{"
+        return [f"{space}try {{", *block(item[2], depth + 1), middle, *block(item[4], depth + 1), space + "}"]
     if kind == "let":
         return [f"{space}let {item[2]} = {expr(item[3])}"]
     if kind == "return":

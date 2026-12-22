@@ -1,0 +1,7 @@
+title: Naga
+description: One language for the whole web app
+markdown: kramdown
+exclude: [DEVLOG.md]
+defaults:
+  - scope: { path: "" }
+    values: { layout: default }

@@ -1,0 +1,15 @@
+# A terminal program: naga words.naga story.txt
+import naga files
+import python sys
+
+server fn count(text) {
+    let counts = {}
+    for word in text.lower().split() { counts[word] = counts.get(word, 0) + 1 }
+    return counts
+}
+
+server fn main() {
+    if len(sys.argv) < 2 { fail("which file? Like this: naga words.naga story.txt") }
+    let counts = count(files.read(sys.argv[1]))
+    for word in counts { print(word + ": " + str(counts[word])) }
+}

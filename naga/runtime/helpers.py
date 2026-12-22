@@ -1,5 +1,4 @@
-import decimal as _decimal
-import json as _json
+import sys as _sys
 
 _PLAIN = (int, float, str, bool, type(None), list, dict)
 
@@ -219,6 +218,8 @@ def _number_text(x):
         return "Infinity" if x > 0 else "-Infinity"
     if x == 0:
         return "0"
+    import decimal as _decimal
+
     _, digits, power = _decimal.Decimal(repr(abs(x))).as_tuple()
     text = "".join(map(str, digits)).lstrip("0")
     point = len(text) + power
@@ -241,6 +242,8 @@ def _str(x):
 
 def _inside(x):
     if type(x) is str:
+        import json as _json
+
         return _json.dumps(x, ensure_ascii=False)
     if type(x) is bool:
         return "true" if x else "false"
@@ -253,6 +256,30 @@ def _inside(x):
     if type(x) is dict:
         return "{" + ", ".join(f"{_inside(key)}: {_inside(value)}" for key, value in x.items()) + "}"
     return str(x)
+
+
+def _fail(x):
+    raise RuntimeError(_str(x))
+
+
+def _need_type(x, kind, name):
+    kinds = {int: "num", float: "num", str: "str", bool: "bool", list: "list", dict: "dict", type(None): "null"}
+    found = kinds.get(type(x), "something else")
+    if found != kind:
+        raise TypeError(f"'{name}' has to be a {kind}, but it got {found}")
+
+
+def _message(error):
+    return str(error) or type(error).__name__
+
+
+def _run_main(main):
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except Exception as error:
+        _sys.exit(f"error: {_message(error)}")
 
 
 def _print(x):

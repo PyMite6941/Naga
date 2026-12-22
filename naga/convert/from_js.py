@@ -1,6 +1,6 @@
 # JavaScript source -> Naga tree
 from naga.builtins import JS_GLOBALS
-from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, name, negate, place, text
+from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, mentions, name, negate, place, text
 from naga.convert.js_parser import parse_js
 
 COMPARE = {"===": "==", "==": "==", "!==": "!=", "!=": "!=", "<": "<", ">": ">", "<=": "<=", ">=": ">="}
@@ -37,6 +37,15 @@ def changed(node, wanted):
         or item[0] == "update" and item[4][0] == "name" and item[4][2] == wanted
         for item in walk(node)
     )
+
+
+def is_static(node):
+    # A value that doesn't depend on anything else
+    if node[0] == "array":
+        return all(map(is_static, node[2]))
+    if node[0] == "object":
+        return all(is_static(value) for _, value in node[2])
+    return is_constant(node)
 
 
 def is_constant(node):
@@ -89,20 +98,31 @@ def convert_js(source):
 
 class JsConverter(Lowerer):
     def program(self, body, comments):
-        self.functions, self.packages, self.constants, self.globals = {}, {}, {}, set()
+        self.functions, self.packages, self.shared, self.globals = {}, {}, {}, set()
+        self.errors, self.at_top = set(), False
         self.scopes, self.visible, self.lifted = [], [set()], []
         self.top.add("main")
+        self.claimed, header = self.place_comments(body, comments), []
+        said = {"": header, None: [text for line in sorted(comments) for text in comments[line]]}
         code = []
         for item in body:
             made = self.named_function(item)
             if made:
                 self.functions[made[2]] = [None, made]
+                self.claimed[id(made)] = self.comments_of(item)
             elif item[0] == "import":
+                header += self.comments_of(item)
                 self.packages[item[2]] = item
             elif item[0] == "declare" and len(item[3]) == 1 and self.required(item[3][0][1]):
+                header += self.comments_of(item)
                 self.packages[item[3][0][0]] = ("import", item[1], item[3][0][0], item[3][0][1][3][0][2])
             else:
                 code.append(item)
+        for item in code:
+            for node in walk_here(item) if item[0] != "declare" else [item]:
+                if node[0] == "declare" and (node is item or node[2] == "var"):
+                    self.globals |= {key for key, _ in node[3]}
+        wanted, first_values, code = self.find_shared(code)
 
         # main() on its own at the end is what Naga does anyway
         main = self.functions.get("main")
@@ -121,15 +141,13 @@ class JsConverter(Lowerer):
             else:
                 self.packages[alias] = self.use("import_js", package, alias)
 
-        for item in code:
-            for node in walk_here(item) if item[0] != "declare" else [item]:
-                if node[0] == "declare" and (node is item or node[2] == "var"):
-                    self.globals |= {key for key, _ in node[3]}
-        for item in code:
-            if item[0] == "declare" and item[2] != "var":
-                for key, value in item[3]:
-                    if is_constant(value) and not changed(body, key):
-                        self.constants[key] = value
+        for key in wanted:
+            self.shared[key] = self.fresh_top(key)
+        shared = []
+        for key in wanted:
+            value, lines = first_values.get(key, (None, []))
+            said[self.shared[key]] = lines
+            shared.append(("shared", 0, "client", self.shared[key], NULL if value is None else self.expr(value)))
 
         result = []
         for new, item in self.functions.values():
@@ -137,24 +155,72 @@ class JsConverter(Lowerer):
                 result.append(self.function(new, item))
             except Unsupported as problem:
                 self.problems.append(problem.problem)
+            said[new] = self.comments_of(item)
         if not main_is_main:
-            used = {node[2] for node in walk(code) if node[0] == "name"}
-            kept = []
-            for item in code:
-                if item[0] == "declare":
-                    left = [pair for pair in item[3] if pair[0] in used or pair[0] not in self.constants]
-                    item = (*item[:3], left)
-                kept.append(item)
-            result.append(("fn", 0, "client", "main", [], self.body(kept, [])[1]))
+            self.at_top = True
+            result.append(("fn", 0, "client", "main", [], self.body(code, [])[1]))
         if self.problems:
             raise ConvertError(sorted(self.problems))
         if not main_is_main and not code:
             self.note(0, "main is empty, because the JavaScript file only had functions. Call one from it")
-        if comments:
-            self.note(0, "comments are not copied")
         # Functions made from callbacks go first, and main reads best at the end
         result.sort(key=lambda item: item[3] == "main")
-        return ("program", 1, self.import_nodes(), [*self.lifted, *result]), self.note_list()
+        return ("program", 1, self.import_nodes(), [*self.lifted, *result], shared, said), self.note_list()
+
+    def place_comments(self, body, comments):
+        """Gives each comment to the statement after it, or to the one it's on the same line as."""
+        claimed = {}
+
+        def visit(items):
+            for item in items:
+                blocks = [part for part in item[2:] if isinstance(part, list) and part and is_statement(part[0])]
+                if item[0] == "switch":
+                    blocks = [body for _, body in item[3]]
+                if item[0] == "declare" and len(item[3]) == 1 and item[3][0][1] and item[3][0][1][0] == "function":
+                    blocks = [item[3][0][1][4]]
+                last = item[1] - bool(blocks)
+                lines = [line for line in sorted(comments) if line <= last]
+                claimed[id(item)] = [text for line in lines for text in comments.pop(line)]
+                for block in blocks:
+                    visit(block)
+
+        def is_statement(part):
+            return isinstance(part, tuple) and len(part) > 1 and type(part[1]) is int
+
+        visit(body)
+        return claimed
+
+    def comments_of(self, item):
+        return self.claimed.pop(id(item), [])
+
+    def find_shared(self, code):
+        """Finds the variables that functions use too. Those are shared by the whole file.
+
+        Gives back their names, their first values when those are simple, and the code that's left.
+        """
+        functions = [item for _, item in self.functions.values()] + [node for node in walk(code) if node[0] == "function"]
+        used = {node[2] for item in functions for node in walk([item[3], item[4]]) if node[0] == "name"}
+        wanted = [key for key in sorted(self.globals) if key in used]
+        first_values, left = {}, []
+        for item in code:
+            if item[0] != "declare" or not any(key in wanted for key, _ in item[3]):
+                left.append(item)
+                continue
+            lines = self.comments_of(item)
+            for key, value in item[3]:
+                if key not in wanted:
+                    left.append(("declare", item[1], item[2], [(key, value)]))
+                elif value is None and item[2] == "var":
+                    continue
+                elif (value is None or is_static(value)) and not any(
+                    node[0] == "name" and node[2] == key for node in walk(left)
+                ):
+                    first_values[key], lines = (value, lines), []
+                    continue
+                else:
+                    left.append(("expr", item[1], ("assign", item[1], "=", ("name", item[1], key), value or ("null", item[1]))))
+                self.claimed[id(left[-1])], lines = lines, []
+        return wanted, first_values, left
 
     def required(self, value):
         return (
@@ -184,6 +250,7 @@ class JsConverter(Lowerer):
 
     def body(self, body, parameters):
         saved = self.scopes, self.visible, self.taken, self.out
+        at_top, self.at_top = self.at_top, False
         self.scopes, self.visible, self.taken, self.out = [{}], [set()], set(), []
         for key in parameters:
             self.declare(key)
@@ -195,12 +262,12 @@ class JsConverter(Lowerer):
             elif node[0] in ("for_of", "for_in") and node[2] == "var":
                 hoisted.append(node[3])
         for key in dict.fromkeys(hoisted):
-            if key not in self.scopes[0]:
+            if key not in self.scopes[0] and not (at_top and key in self.shared):
                 self.declare(key)
         names = [self.scopes[0][key] for key in parameters]
         lowered = self.block(body)
         for key in dict.fromkeys(hoisted):
-            if key not in parameters:
+            if key in self.scopes[0] and key not in parameters:
                 place(lowered, self.scopes[0][key])
         self.scopes, self.visible, self.taken, self.out = saved
         return names, lowered
@@ -228,11 +295,14 @@ class JsConverter(Lowerer):
         self.scopes[-1][key] = new = self.fresh(key)
         return new
 
-    def find(self, key):
+    def local(self, key):
         for scope in reversed(self.scopes):
             if key in scope:
                 return scope[key]
         return None
+
+    def find(self, key):
+        return self.local(key) or self.shared.get(key)
 
     def capture(self, work, *arguments):
         self.visible.append(set())
@@ -302,8 +372,35 @@ class JsConverter(Lowerer):
             self.each(key, items, body, way == "var")
         elif kind == "switch":
             self.switch(item)
+        elif kind == "throw":
+            self.throw(line, item[2])
+        elif kind == "try":
+            self.try_(item)
         else:
             self.out.append((kind, 0))
+
+    def throw(self, line, value):
+        if value[0] == "new" and value[2][0] == "name" and value[2][2].endswith("Error") and len(value[3]) < 2:
+            value = value[3][0] if value[3] else ("str", line, value[2][2])
+        elif kind_of(value) != "str" and not (value[0] == "name" and self.find(value[2]) in self.errors):
+            raise Unsupported(line, 'only throw new Error("message") can be converted.')
+        self.out.append(("expr", 0, call(name("fail"), self.expr(value))))
+
+    def try_(self, item):
+        _, line, body, key, caught = item
+        body = self.block(body)
+
+        def catch():
+            self.scopes.append({})
+            problem = self.declare(key) if key else None
+            self.errors.add(problem)
+            self.statements(caught)
+            self.scopes.pop()
+            self.errors.discard(problem)
+            return problem
+
+        inside, problem = self.capture(catch)
+        self.out.append(("try", 0, body, problem if problem and mentions(inside, problem) else None, inside))
 
     def each(self, key, items, body, is_var):
         def round_():
@@ -346,6 +443,9 @@ class JsConverter(Lowerer):
             elif item[0] == "if":
                 no = item[4] and self.before_continue(item[4], extra)
                 item = (*item[:3], self.before_continue(item[3], extra), no)
+            elif item[0] == "try":
+                before = [self.before_continue(part, extra) for part in (item[2], item[4])]
+                item = (*item[:2], before[0], item[3], before[1])
             result.append(item)
         return result
 
@@ -450,6 +550,8 @@ class JsConverter(Lowerer):
                 return True
             if item[0] == "if" and (self.breaks(item[3]) or self.breaks(item[4])):
                 return True
+            if item[0] == "try" and (self.breaks(item[2]) or self.breaks(item[4])):
+                return True
             if item[0] == "block" and self.breaks(item[2]):
                 return True
         return False
@@ -487,8 +589,6 @@ class JsConverter(Lowerer):
         if target[0] == "name":
             new = self.find(target[2])
             if new is None:
-                if target[2] in self.globals:
-                    raise Unsupported(line, f"'{target[2]}' is a global variable. Pass it in and return the new value.")
                 raise Unsupported(line, f"'{target[2]}' can't be changed here.")
             spot = name(new)
             parts = []
@@ -571,6 +671,10 @@ class JsConverter(Lowerer):
                 raise Unsupported(line, "Naga can't pass a function to 'new'.")
             made = self.all([node[2], *node[3]])
             return call(("attr", 0, self.web("Reflect"), "construct"), made[0], ("list", 0, made[1:]))
+        if kind == "member" and node[2][0] == "name" and self.find(node[2][2]) in self.errors:
+            if node[3] != "message":
+                raise Unsupported(line, "only the message of an error can be used in Naga.")
+            return name(self.find(node[2][2]))
         if kind == "member":
             return self.attr(self.expr(node[2]), node[3], line)
         if kind == "index":
@@ -586,15 +690,13 @@ class JsConverter(Lowerer):
         key = node[2]
         found = self.find(key)
         if found is not None:
+            if found in self.errors:
+                self.note(node[1], "an error is just its message as text in Naga")
             return name(found)
         if key in self.functions:
             return name(self.functions[key][0])
         if key in self.packages:
             return self.packages[key]
-        if key in self.constants:
-            return self.expr(self.constants[key])
-        if key in self.globals:
-            raise Unsupported(node[1], f"'{key}' is a global variable. Pass it to the function instead.")
         if key == "undefined":
             return NULL
         if key == "arguments":
@@ -732,7 +834,7 @@ class JsConverter(Lowerer):
             elif part[0] in ("for_of", "for_in"):
                 made.add(part[3])
         for part in walk(node[4]):
-            if part[0] == "name" and part[2] not in made and self.find(part[2]) is not None and part[2] not in self.constants:
+            if part[0] == "name" and part[2] not in made and self.local(part[2]) is not None:
                 raise Unsupported(part[1], f"this callback uses '{part[2]}' from outside it, which Naga can't do.")
         new = self.fresh_top("callback")
         scopes, self.scopes = self.scopes, []

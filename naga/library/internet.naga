@@ -1,0 +1,28 @@
+# Getting things from other websites. Only server code can use it
+import python json
+import python urllib.request as request
+
+server fn _open(url, data, headers) {
+    if not (url.startswith("https://") or url.startswith("http://")) {
+        fail("a web address starts with https://")
+    }
+    let reply = request.urlopen(request.Request(url, data, headers), null, 30)
+    let text = reply.read().decode("utf-8")
+    reply.close()
+    return text
+}
+
+# The text of a page
+server fn get(url: str) {
+    return _open(url, null, {"User-Agent": "naga"})
+}
+
+# The lists and dictionaries that a web service answers with
+server fn get_json(url: str) {
+    return json.loads(get(url))
+}
+
+server fn post_json(url: str, data) {
+    let headers = {"User-Agent": "naga", "Content-Type": "application/json"}
+    return json.loads(_open(url, json.dumps(data).encode("utf-8"), headers))
+}

@@ -1,0 +1,49 @@
+# Reading and writing files. Only server code can use it
+import python json
+import python os
+import python pathlib
+
+# The text inside a file
+server fn read(path: str) {
+    return pathlib.Path(path).read_text("utf-8")
+}
+
+# Replaces the whole file
+server fn write(path: str, text: str) {
+    # Written next to it first, so a crash can't leave half a file
+    let spare = pathlib.Path(path + ".new")
+    spare.write_text(text, "utf-8")
+    os.replace(spare, path)
+}
+
+server fn append(path: str, text: str) {
+    let file = pathlib.Path(path).open("a", -1, "utf-8")
+    file.write(text)
+    file.close()
+}
+
+server fn exists(path: str) {
+    return pathlib.Path(path).exists()
+}
+
+# The names of everything in a folder
+server fn names(folder: str) {
+    let result = []
+    for item in pathlib.Path(folder).iterdir() { push(result, item.name) }
+    result.sort()
+    return result
+}
+
+server fn delete(path: str) {
+    pathlib.Path(path).unlink()
+}
+
+# Any list or dictionary, saved by save. Gives back other if there is no file yet
+server fn load(path: str, other) {
+    if not exists(path) { return other }
+    return json.loads(read(path))
+}
+
+server fn save(path: str, data) {
+    write(path, json.dumps(data))
+}

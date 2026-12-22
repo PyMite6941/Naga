@@ -1,0 +1,19 @@
+# The page and the AI in one file. Needs a key in .env, or Ollama running
+import naga ai
+
+server fn mood(text: str) {
+    return ai.pick(text, ["happy", "sad", "angry", "calm"])
+}
+
+client fn main() {
+    show("Which mood is it?")
+    let box = input("Text")
+    button("Guess", guess, box)
+
+    show("Or just talk:")
+    ai.chat("You are a friendly helper. Answer in one or two sentences.")
+}
+
+client fn guess(box) {
+    show(value(box) + " -> " + mood(value(box)))
+}

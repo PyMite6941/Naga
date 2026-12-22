@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "naga-lang"
-version = "0.1.0"
+version = "0.2.0"
 description = "One language for the whole web app: JavaScript's braces, Python's logic"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "PyMite6941" }]
-urls = { Homepage = "https://github.com/PyMite6941/Naga" }
+urls = { Homepage = "https://pymite6941.github.io/Naga/", Source = "https://github.com/PyMite6941/Naga" }
 
 [project.scripts]
 naga = "naga.main:main"
@@ -20,7 +20,8 @@ naga = "naga.main:main"
 packages = ["naga", "naga.convert", "naga.runtime"]
 
 [tool.setuptools.package-data]
-"naga.runtime" = ["*.js"]
+"naga" = ["library/*.naga"]
+"naga.runtime" = ["*.js", "*.svg"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

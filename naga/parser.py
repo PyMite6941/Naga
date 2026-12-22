@@ -9,11 +9,15 @@ MAX_BLOCKS = 18
 
 COMPARE = ("==", "!=", "<", ">", "<=", ">=")
 CHANGE = ("+=", "-=", "*=", "/=")
+TYPES = ("num", "str", "bool", "list", "dict")
+# Higher numbers are done first. "not" is 3
+LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "%": 6} | dict.fromkeys(COMPARE, 4)
 
 # Words from Python and JavaScript, and what to write instead
 HABITS = {
     "def": "'server fn' or 'client fn'",
     "function": "'server fn' or 'client fn'",
+    "except": "'catch'",
     "async": "'server fn' or 'client fn'. Naga waits for you",
     "const": "'let'",
     "var": "'let'",
@@ -34,13 +38,15 @@ class Node(tuple):
 
 def node(kind, line, *parts):
     result = Node((kind, line, *parts))
-    children = [part for part in parts if isinstance(part, Node)]
+    deepest = 0
     for part in parts:
-        if type(part) is list:
+        if type(part) is Node:
+            deepest = max(deepest, part.depth)
+        elif type(part) is list:
             for item in part:
-                children += [item] if isinstance(item, Node) else [x for x in item if isinstance(x, Node)]
-    result.depth = 1 + max((child.depth for child in children), default=0)
-    if result.depth > MAX_DEPTH:
+                deepest = max(deepest, (item if type(item) is Node else item[1]).depth)
+    result.depth = deepest + 1
+    if deepest >= MAX_DEPTH:
         raise NagaError(line, "this expression is too long. Split it up using let.")
     return result
 
@@ -53,20 +59,20 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.position = 0
+        self.now = tokens[0]
+        self.last_line = 0
         self.inside = 0  # how many ( [ or dictionary { are open
         self.nesting = 0
         self.blocks = 0
 
     # Helpers
 
-    @property
-    def now(self):
-        return self.tokens[self.position]
-
     def next(self):
         token = self.now
         if token.kind != "end":
             self.position += 1
+            self.last_line = token.line
+            self.now = self.tokens[self.position]
         return token
 
     def is_at(self, *texts):
@@ -76,10 +82,10 @@ class Parser:
         # The new line rule: a symbol only continues an expression on the same line, or inside brackets
         if not self.is_at(*texts):
             return False
-        return self.inside > 0 or self.now.line == self.tokens[self.position - 1].line
+        return self.inside > 0 or self.now.line == self.last_line
 
     def take(self, text):
-        if self.is_at(text):
+        if self.now.text == text and self.now.kind in ("keyword", "symbol"):
             self.next()
             return True
         return False
@@ -110,12 +116,18 @@ class Parser:
     # Programs
 
     def program(self):
-        imports, functions = [], []
+        imports, functions, shared = [], [], []
         while self.now.kind != "end":
             if self.is_at("import"):
                 imports.append(self.import_())
             elif self.is_at("server", "client"):
-                functions.append(self.function())
+                side = self.next()
+                if self.take("let"):
+                    name = self.need_name("a variable name")
+                    self.need("=", f"after '{side.text} let {name}'")
+                    shared.append(("shared", side.line, side.text, name, self.expr()))
+                else:
+                    functions.append(self.function(side))
             else:
                 self.check_habit()
                 raise NagaError(
@@ -123,14 +135,18 @@ class Parser:
                     f"expected an import, 'server fn' or 'client fn', but found {self.found()}. "
                     "All other code goes inside a function.",
                 )
-        return ("program", 1, imports, functions)
+        return ("program", 1, imports, functions, shared)
 
     def import_(self):
         line = self.next().line
         if self.take("python"):
             path = [self.need_name("a python package name")]
             while self.take("."):
-                path.append(self.need_name("a python package name"))
+                # http.client is fine, because only the last name is ever written in the program
+                if self.now.kind == "keyword":
+                    path.append(self.next().text)
+                else:
+                    path.append(self.need_name("a python package name"))
             if self.take("as"):
                 alias = self.need_name("a name for the import")
             elif len(path) > 1:
@@ -138,26 +154,37 @@ class Parser:
             else:
                 alias = path[0]
             return ("import_python", line, ".".join(path), alias)
+        if self.now.kind == "name" and self.now.text == "naga":
+            self.next()
+            library = self.need_name("a library name")
+            alias = self.need_name("a name for the import") if self.take("as") else library
+            return ("import_naga", line, library, alias)
         if self.take("js"):
             if self.now.kind != "str":
                 raise NagaError(line, f"expected a package in quotes, but found {self.found()}.")
             package = self.next().text
             self.need("as", "after the package")
             return ("import_js", line, package, self.need_name("a name for the import"))
-        raise NagaError(line, "expected 'python' or 'js' after import.")
+        raise NagaError(line, "expected 'python', 'js' or 'naga' after import.")
 
-    def function(self):
-        side = self.next()
+    def function(self, side):
         self.need("fn", f"after '{side.text}'")
         name = self.need_name("a function name")
         self.need("(", "after the function name")
-        parameters = []
+        parameters, types = [], []
         while not self.is_at(")"):
+            line = self.now.line
             parameters.append(self.need_name("a parameter name"))
+            if self.take(":"):
+                kind = self.now.text
+                if kind not in TYPES:
+                    raise NagaError(self.now.line, f"'{kind}' isn't a type. Use {', '.join(TYPES)}.")
+                self.next()
+                types.append(("type", line, parameters[-1], kind))
             if not self.take(","):
                 break
         self.need(")", "after the parameters")
-        return ("fn", side.line, side.text, name, parameters, self.block())
+        return ("fn", side.line, side.text, name, parameters, types + self.block())
 
     # Statements
 
@@ -195,6 +222,11 @@ class Parser:
             name = self.need_name("a variable name")
             self.need("in", f"after 'for {name}'")
             return ("for", line, name, self.expr(), self.block())
+        if self.take("try"):
+            body = self.block()
+            self.need("catch", "after the try block")
+            name = None if self.is_at("{") else self.need_name("a name for the error")
+            return ("try", line, body, name, self.block())
         if self.take("break"):
             return ("break", line)
         if self.take("continue"):
@@ -233,61 +265,44 @@ class Parser:
         self.nesting += 1
         if self.nesting > MAX_NESTING:
             raise NagaError(self.now.line, "too many brackets inside each other. Split it up using let.")
-        result = self.or_()
+        result = self.binary(1)
         self.nesting -= 1
         return result
 
-    def or_(self):
-        left = self.and_()
-        while self.is_at("or"):
-            line = self.next().line
-            left = node("bin", line, "or", left, self.and_())
-        return left
-
-    def and_(self):
-        left = self.not_()
-        while self.is_at("and"):
-            line = self.next().line
-            left = node("bin", line, "and", left, self.not_())
-        return left
-
-    def not_(self):
-        lines = []
-        while self.is_at("not"):
-            lines.append(self.next().line)
-        value = self.compare()
-        for line in reversed(lines):
-            value = node("not", line, value)
-        return value
-
-    def compare(self):
-        left = self.add()
-        if self.is_at("in") or self.is_at("not") and self.continues("not"):
-            line = self.now.line
-            is_not = self.take("not")
-            self.need("in", "after 'not'")
-            left = node("bin", line, "in", left, self.add())
-            return node("not", line, left) if is_not else left
-        if self.continues(*COMPARE):
-            symbol = self.next()
-            left = node("bin", symbol.line, symbol.text, left, self.add())
-            if self.continues(*COMPARE):
-                raise NagaError(self.now.line, "comparisons can't be chained. Use 'and': a < b and b < c.")
-        return left
-
-    def add(self):
-        left = self.multiply()
-        while self.continues("+", "-"):
-            symbol = self.next()
-            left = node("bin", symbol.line, symbol.text, left, self.multiply())
-        return left
-
-    def multiply(self):
-        left = self.minus()
-        while self.continues("*", "/", "//", "%"):
-            symbol = self.next()
-            left = node("bin", symbol.line, symbol.text, left, self.minus())
-        return left
+    def binary(self, lowest):
+        """Reads values joined by symbols, as long as their level is at least lowest."""
+        is_not = False
+        if lowest <= 3 and self.is_at("not"):
+            lines = []
+            while self.is_at("not"):
+                lines.append(self.next().line)
+            left = self.binary(4)
+            for line in reversed(lines):
+                left = node("not", line, left)
+            is_not = True
+        else:
+            left = self.minus()
+        while True:
+            token = self.now
+            symbol = token.text
+            level = LEVELS.get(symbol)
+            opposite = symbol == "not" and token.kind == "keyword" and token.line == self.last_line
+            if opposite:
+                level = 4
+            if level is None or level < lowest or is_not and level > 2:
+                return left
+            if token.kind != "keyword" and (token.kind != "symbol" or token.line != self.last_line and not self.inside):
+                return left
+            self.next()
+            if opposite:
+                symbol = self.need("in", "after 'not'").text
+            left = node("bin", token.line, symbol, left, self.binary(level + 1))
+            if level == 4:
+                if self.now.kind == "symbol" and LEVELS.get(self.now.text) == 4 and self.now.line == self.last_line:
+                    raise NagaError(self.now.line, "comparisons can't be chained. Use 'and': a < b and b < c.")
+                if opposite:
+                    left = node("not", token.line, left)
+                    is_not = True
 
     def minus(self):
         lines = []
@@ -336,7 +351,7 @@ class Parser:
         token = self.now
         if token.kind in ("num", "str", "name"):
             self.next()
-            return node(token.kind, token.line, token.text)
+            return Node((token.kind, token.line, token.text))
         if self.take("true") or self.take("false"):
             return node("bool", token.line, token.text == "true")
         if self.take("null"):

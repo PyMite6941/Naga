@@ -1,5 +1,6 @@
 import http.client
 import json
+import socket
 import subprocess
 import sys
 
@@ -93,7 +94,7 @@ def test_the_whole_program(port):
     after = f"""
     const _fetch = fetch;
     globalThis.fetch = (path, options) => _fetch("http://127.0.0.1:{port}" + path, options);
-    await main_().catch(_fail);
+    await main_().catch(_report);
     const before = _lines();
     await document.body.all().find(x => x.tag === "button").events.click();
     console.log(JSON.stringify([before, _lines().slice(before.length)]));"""
@@ -101,3 +102,62 @@ def test_the_whole_program(port):
     assert before == ["Average: 3", "[1]", "", "Error: division by zero"]
     assert clicked[0] == "clicked"
     assert "can be sent to the client" in clicked[1]
+
+
+def raw(port, data):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        connection.sendall(data)
+        answer = b""
+        while part := connection.recv(65536):
+            answer += part
+    return answer
+
+
+@pytest.mark.parametrize(
+    "status, data",
+    [
+        (400, b"nonsense\r\n\r\n"),
+        (400, b"GET / HTTP/1.1\r\nHost: localhost\r\nHost: evil\r\n\r\n"),
+        (400, b"POST /call/average HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+        (400, b"GET / HTTP/1.1\r\nHost : localhost\r\n\r\n"),
+        (403, b"GET / HTTP/1.1\r\n\r\n"),
+        (405, b"PUT / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        (413, b"GET / HTTP/1.1\r\nA: " + b"a" * 50_000 + b"\r\n\r\n"),
+        (413, b"POST /call/average HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n"),
+        (413, b"POST /call/average HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: -5\r\n\r\n"),
+    ],
+    ids=range(9),
+)
+def test_odd_requests(port, status, data):
+    assert raw(port, data).startswith(f"HTTP/1.1 {status} ".encode())
+
+
+def test_a_slow_visitor_does_not_block_others(port):
+    with socket.create_connection(("127.0.0.1", port)) as connection:
+        connection.sendall(b"GET / HT")
+        test_a_call(port)
+
+
+def test_a_request_can_arrive_in_pieces(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        head = b"POST /call/average HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"
+        for part in (head[:30], head[30:], b"[[2,", b" 4]]"):
+            connection.sendall(part)
+        assert b'{"result": 3}' in connection.recv(65536) + connection.recv(65536)
+
+
+def test_online(tmp_path):
+    (tmp_path / "server.py").write_text(compile_source(SOURCE)[0], encoding="utf-8")
+    command = [sys.executable, "-u", str(tmp_path / "server.py"), "0", "example.com"]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        port = int(process.stdout.readline().split("127.0.0.1:")[1].split()[0])
+        assert ask(port, Host="example.com")[0] == 200
+        assert ask(port, Host="other.com")[0] == 403
+        # Only the last address was written by the hosting company, so a made-up one doesn't help
+        answers = [ask(port, Host="example.com", X_Forwarded_For=f"{i}, 9.9.9.9")[0] for i in range(150)]
+        assert 200 in answers and answers[-1] == 429
+        assert ask(port, Host="example.com", X_Forwarded_For="8.8.8.8")[0] == 200
+    finally:
+        process.kill()
+        process.wait()

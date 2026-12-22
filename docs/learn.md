@@ -1,3 +1,8 @@
+---
+title: Learn
+description: Learn Naga in 10 minutes, with Python and JavaScript side by side
+---
+
 # Learn Naga in 10 minutes
 
 Naga has the braces of JavaScript and the logic of Python. If you know either one, you can already read most of it.
@@ -12,7 +17,7 @@ client fn main() {
 }
 ```
 
-Run `naga run hello.naga` and open the address it prints. `main` is where every program starts.
+Run `naga hello.naga` and open the address it prints. `main` is where every program starts.
 
 ## 2. Two kinds of function
 
@@ -37,6 +42,14 @@ client fn main() {
 
 You don't write routes, `fetch`, JSON or `await`.
 
+If a program doesn't need a page, start it with a `server fn main()`. Then it runs in the terminal, like a Python script:
+
+```naga
+server fn main() {
+    for i in range(3) { print("Hello " + str(i)) }
+}
+```
+
 ## 3. What you already know
 
 | | Python | JavaScript | Naga |
@@ -59,6 +72,8 @@ You don't write routes, `fetch`, JSON or `await`.
 | Dictionary | `{"a": 1}` | `{a: 1}` | `{"a": 1}` |
 | Read from it | `d["a"]` | `d.a` | `d["a"]` |
 | Divide and round down | `7 // 2` | `Math.floor(7 / 2)` | `7 // 2` |
+| Catch an error | `try:` `except Exception as e:` | `try {` `} catch (e) {` | `try {` `} catch e {` |
+| Make an error | `raise ValueError("no")` | `throw new Error("no")` | `fail("no")` |
 | Comment | `# hi` | `// hi` | `# hi` |
 
 If you type the old way by habit, the error tells you the Naga way:
@@ -121,9 +136,64 @@ client fn greet(box) {
 ```
 
 Anything after the function's name in `button` is given to that function when it's clicked.
-`examples/todo.naga` is a full app: a to-do list that saves on the server.
+[todo.naga](https://github.com/PyMite6941/Naga/blob/main/examples/todo.naga) is a full app: a to-do list that saves on the server.
 
-## 7. All the built-in functions
+## 7. Variables for the whole file
+
+A `let` outside a function can be used by every function on its own side.
+
+```naga
+server let visits = 0
+
+server fn visit() {
+    visits += 1
+    return visits
+}
+
+client fn main() {
+    show("Visit number " + str(visit()))
+}
+```
+
+A `client let` is new for every visitor. A `server let` is shared by all of them, and starts again when the program does. Use [files](libraries.md#files) for things that have to last.
+
+## 8. When things go wrong
+
+```naga
+server fn half(n: num) {
+    if n < 0 { fail("only positive numbers") }
+    return n / 2
+}
+
+client fn main() {
+    try {
+        show(half(-4))
+    } catch problem {
+        show("Sorry: " + problem)
+    }
+}
+```
+
+`fail` stops with a message, and `catch` gets that message as text, even from the server.
+
+`n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list` and `dict`, and you can leave them out.
+
+## 9. Try things in the shell
+
+Type `naga` on its own:
+
+```
+naga> let name = "Ana"
+naga> "Hi " + name
+"Hi Ana"
+naga> fn double(x) { return x * 2 }
+naga> double(21)
+42
+```
+
+It's for server code, because there's no page. `help` shows what it can do.
+
+## 10. All the built-in functions
 
 | Name | Where | Does |
 |---|---|---|
@@ -132,19 +202,16 @@ Anything after the function's name in `button` is given to that function when it
 | `input(label)` | client | adds a text box |
 | `value(box)` | client | reads a text box |
 | `clear()` | client | empties the page |
+| `fail(message)` | both | stops with an error |
 | `print(x)` | server | prints in the terminal |
 | `len(x)` | both | length of text, a list or a dictionary |
 | `str(x)` | both | turns anything into text |
 | `range(n)`, `range(start, stop, step)` | both | a list of numbers |
 | `push(list, x)` | both | adds to the end of a list |
 
-## 8. Bring your old code
+## Next
 
-```
-naga convert homework.py
-naga convert script.js
-```
-
-This writes a `.naga` file next to the old one, which isn't changed. Anything Naga can't do yet is
-listed with its line number, and nothing is saved until the whole file can be converted. Notes tell
-you where the new program could act differently.
+- [Libraries](libraries.md): AI, accounts, files and internet
+- [Packages](packages.md): everything on PyPI and npm
+- [Convert](convert.md) your old Python and JavaScript
+- [Go online](online.md)

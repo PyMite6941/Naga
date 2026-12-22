@@ -1,0 +1,268 @@
+import pytest
+
+from naga.compile import compile_source
+from naga.errors import NagaError
+from tests.tools import call_client, call_server, client_script, load_server, needs_node, node, shown
+
+MAIN = "\nserver fn main() { }"
+
+
+def fails(source, *words, folder="."):
+    with pytest.raises(NagaError) as caught:
+        compile_source(source, folder)
+    for word in words:
+        assert word in str(caught.value), str(caught.value)
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "shapes.naga").write_text(
+        """import naga sizes as s
+import python math
+server let count = 0
+client let _seen = []
+server fn area(r: num) { count += 1 return _square(r) * math.floor(s.pi()) }
+server fn _square(x) { return x * x }
+server fn unused() { return "secret" }
+server fn how_many() { return count }
+client fn draw(r) { push(_seen, r) show(len(_seen)) }
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "sizes.naga").write_text("server fn pi() { return 3.14 }", encoding="utf-8")
+    return tmp_path
+
+
+def test_your_own_library(folder):
+    source = "import naga shapes\nserver fn f() { shapes.area(1) return [shapes.area(2), shapes.how_many()] }" + MAIN
+    assert call_server(compile_source(source, folder)[0], [("f", [])]) == [["ok", [12, 2]]]
+
+
+@needs_node
+def test_a_library_with_a_page(folder):
+    source = "import naga shapes as x\nclient fn main() { x.draw(1) x.draw(1) }"
+    text = compile_source(source, folder)[1]
+    assert "secret" not in text
+    assert call_client(text, [("main", [])]) == [["ok", None]]
+
+
+def test_only_what_is_used_is_included(folder):
+    source = "import naga shapes\nclient fn main() { show(shapes.area(2)) }"
+    server = compile_source(source, folder)[0]
+    assert "secret" not in server
+    assert '"shapes.area"' in server and '"shapes._square"' not in server
+
+
+@pytest.mark.parametrize(
+    "source, words",
+    [
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet"]),
+        ("import naga shapes\nserver fn main() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
+        ("import naga shapes\nserver fn main() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
+        ("import naga shapes\nserver fn main() { print(shapes) }", ["line 2", "is a library"]),
+        ("import naga shapes\nserver fn main() { shapes.area() }", ["line 2", "needs 1 argument"]),
+        ("import naga shapes\nserver fn main() { shapes.draw(1) }", ["line 2", "client fn"]),
+        ("import naga shapes\nserver fn main() { let shapes = 1 }", ["line 2", "already"]),
+        ("import naga shapes\nserver fn f(shapes) { }" + MAIN, ["line 2", "already"]),
+        ("import naga files\nclient fn main() { files.read('a') }", ["line 2", "visitor"]),
+        ("import naga broken" + MAIN, ["line 1", "broken.naga", "line 2"]),
+        ("import naga hides" + MAIN, ["hides.naga", "line 2", "already"]),
+        ("import naga loop" + MAIN, ["importing itself"]),
+    ],
+)
+def test_mistakes(folder, source, words):
+    (folder / "broken.naga").write_text("server fn a() { }\nserver fn b() { x }", encoding="utf-8")
+    (folder / "hides.naga").write_text("server fn a() { }\nserver fn b() { let a = 1 return a }", encoding="utf-8")
+    (folder / "loop.naga").write_text("import naga loop\nserver fn a() { }", encoding="utf-8")
+    fails(source, *words, folder=folder)
+
+
+@pytest.mark.parametrize("name", ["ai", "files", "internet", "accounts"])
+def test_naga_libraries_have_no_mistakes(name):
+    compile_source(f"import naga {name}{MAIN}")
+
+
+def test_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = """import naga files
+server fn f() {
+    files.write("a.txt", "é\\n")
+    files.append("a.txt", "b")
+    files.save("b.json", {"x": [1]})
+    let result = [files.read("a.txt"), files.load("b.json", 0), files.load("c.json", 0), files.names(".")]
+    files.delete("a.txt")
+    push(result, files.exists("a.txt"))
+    return result
+}"""
+    answer = call_server(compile_source(source + MAIN)[0], [("f", [])])
+    assert answer == [["ok", ["é\nb", {"x": [1]}, 0, ["a.txt", "b.json"], False]]]
+
+
+def test_internet_only_opens_web_addresses():
+    source = "import naga internet\nserver fn f() { return internet.get('file:///etc/passwd') }"
+    assert "https://" in call_server(compile_source(source + MAIN)[0], [("f", [])])[0][1]
+
+
+# AI
+
+
+def ai(monkeypatch, answer, **settings):
+    for name in ("ANTHROPIC_API_KEY", "GROQ_API_KEY", "NAGA_AI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    source = """import naga ai
+server fn ask(q) { return ai.ask_as("Be nice", q) }
+server fn pick(q) { return ai.pick(q, ["Happy", "sad"]) }"""
+    space = load_server(compile_source(source + MAIN)[0])
+    sent = []
+
+    def send(connection, method, path, headers, body):
+        sent.append((connection.host, path, headers, body))
+        return answer(path) if callable(answer) else answer
+
+    space["_ai___send_"] = send
+    return space, sent
+
+
+def test_claude(monkeypatch):
+    answer = {"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "hi"}]}
+    space, sent = ai(monkeypatch, answer, ANTHROPIC_API_KEY="k", GROQ_API_KEY="g")
+    assert space["ask_"]("q") == "hi"
+    host, path, headers, body = sent[0]
+    assert (host, path, headers["x-api-key"]) == ("api.anthropic.com", "/v1/messages", "k")
+    assert body["system"] == "Be nice" and body["messages"] == [{"role": "user", "content": "q"}]
+    answer["stop_reason"] = "refusal"
+    with pytest.raises(RuntimeError, match="declined"):
+        space["ask_"]("q")
+
+
+def test_groq_and_ollama(monkeypatch):
+    space, sent = ai(monkeypatch, {"choices": [{"message": {"content": " 'happy'. "}}]}, GROQ_API_KEY="g")
+    assert space["pick_"]("yay") == "Happy"
+    space, sent = ai(monkeypatch, {"choices": [{"message": {"content": "They sound sad to me."}}]}, GROQ_API_KEY="g")
+    assert space["pick_"]("oh") == "sad"
+    assert sent[0][0] == "api.groq.com" and sent[0][3]["messages"][0]["role"] == "system"
+    space, sent = ai(monkeypatch, lambda path: {"models": [{"name": "m"}], "message": {"content": "?"}})
+    assert space["ask_"]("q") == "?" and sent[1][3]["model"] == "m"
+    with pytest.raises(RuntimeError, match="didn't pick"):
+        space["pick_"]("q")
+
+
+def test_a_wrong_key_is_not_shown_to_visitors(monkeypatch):
+    class Reply:
+        status = 401
+        def read(self): return b"the key abc is wrong"
+
+    class Connection:
+        def request(self, *values): pass
+        def getresponse(self): return Reply()
+        def close(self): pass
+
+    space = load_server(compile_source("import naga ai\nserver fn f() { return ai.ask('') }" + MAIN)[0])
+    with pytest.raises(RuntimeError) as caught:
+        space["_ai___send_"](Connection(), "POST", "/", {}, {})
+    assert "key" in str(caught.value) and "abc" not in str(caught.value)
+
+
+@needs_node
+def test_chat_box_shows_an_error():
+    # There's no server in this test, so the chat has to say so instead of stopping
+    source = "import naga ai\nclient fn main() { ai.chat('Be nice') }"
+    text = compile_source(source)[1]
+    messages = """
+    globalThis.fetch = () => { throw new Error("no") };
+    const box = new Element("input"), messages = [];
+    box.value = "hi";
+    await _ai___say_("", box, messages);
+    console.log(JSON.stringify([box.value, messages, _lines()]));"""
+    assert node(client_script(text, messages)) == ["", [], ["You: hi", "Error: can't reach the server"]]
+
+
+# Accounts
+
+
+def test_accounts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = """import naga accounts
+server fn join(n, p) { return accounts.sign_up(n, p) }
+server fn enter(n, p) { return accounts.log_in(n, p) }
+server fn who(t) { return accounts.who(t) }
+server fn leave(t) { accounts.log_out(t) }"""
+    text = compile_source(source + MAIN)[0]
+    space = load_server(text)
+    token = space["join_"](" Ana ", "correct horse")
+    assert space["who_"](token) == "ana"
+    assert b"correct horse" not in (tmp_path / "accounts.db").read_bytes()
+    assert token.encode() not in (tmp_path / "accounts.db").read_bytes()
+    again = space["enter_"]("ANA", "correct horse")
+    space["leave_"](token)
+    assert space["who_"](again) == "ana"
+    answers = call_server(text, [
+        ("who", [token]), ("who", [""]), ("who", [None]), ("join", ["ana", "12345678"]), ("join", ["bob", "short"]),
+        ("join", ["", "12345678"]), ("enter", ["bob", "whatever 1"]),
+    ])  # fmt: skip
+    wanted = ["log in first", "log in first", "has to be a str", "taken", "8 to 200", "1 to 50", "wrong name or password"]
+    for (kind, message), word in zip(answers, wanted):
+        assert kind == "error" and word in message
+
+
+def test_guessing_passwords_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = "import naga accounts\nserver fn enter(n, p) { return accounts.log_in(n, p) }"
+    space = load_server(compile_source(source + MAIN)[0])
+    # The real one is slow on purpose
+    space["_accounts___scramble_"] = lambda password, salt: b"no"
+    messages = [call(space) for _ in range(11)]
+    assert messages[9] == "wrong name or password" and "too many" in messages[10]
+
+
+def call(space):
+    with pytest.raises(RuntimeError) as caught:
+        space["enter_"]("ana", "guess")
+    return str(caught.value)
+
+
+# try, shared variables and types
+
+
+@needs_node
+def test_shared_variables_and_try_on_a_page():
+    source = """client let count = [] or 1
+client let names = {"a": count and 2}
+client fn main() {
+    count += 1
+    names["b"] = count
+    show(names)
+    try { fail("no " + str(count)) } catch problem { show(problem) }
+    try { show([1][5]) } catch { show("caught") }
+    for i in range(3) { try { if i == 1 { continue } show(i) } catch { } }
+}"""
+    assert shown(source) == ['{"a": 2, "b": 2}', "no 2", "caught", "0", "2"]
+
+
+@needs_node
+@pytest.mark.parametrize("kind", ["num", "str", "bool", "list", "dict"])
+def test_types_match_on_both_sides(kind):
+    values = [1, 1.5, "a", True, None, [], {}]
+    source = f"server fn a(x: {kind}) {{ return x }}\nclient fn b(x: {kind}) {{ return x }}\nclient fn main() {{ }}"
+    server, client = compile_source(source)
+    answers = call_server(server, [("a", [x]) for x in values])
+    assert answers == call_client(client, [("b", [x]) for x in values])
+    assert sum(answer[0] == "ok" for answer in answers) == (2 if kind == "num" else 1)
+
+
+@pytest.mark.parametrize(
+    "source, words",
+    [
+        ("server let a = b\nserver let b = 1" + MAIN, ["line 1", "'b' doesn't exist"]),
+        ("server let a = 1\nclient fn main() { show(a) }", ["line 2", "server let"]),
+        ("server let a = 1\nserver fn main() { let a = 2 }", ["line 2", "already"]),
+        ("server fn f() { return 1 }\nclient let a = f()\nclient fn main() { }", ["line 2", "can't call"]),
+        ("server fn f(a: int) { }" + MAIN, ["line 1", "'int' isn't a type"]),
+        ("server fn main() { try { } }", ["line 1", "catch"]),
+        ("server fn main() { try { } except { } }", ["line 1", "catch"]),
+    ],
+)
+def test_more_mistakes(source, words):
+    fails(source, *words)
