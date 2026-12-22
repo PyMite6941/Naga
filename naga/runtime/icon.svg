@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Naga: two snakes facing each other as curly braces">
+<title>Naga: two snakes facing each other as curly braces</title>
+<path d="M100 214C72 214 66 200 66 176C66 148 58 128 30 128C58 128 66 108 66 80C66 60 74 50 88 50" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="26"/>
+<path d="M76 37C84 37 88 30 97 30C114 30 123 41 123 50C123 60 113 70 97 70C88 70 84 63 76 63Z" fill="#12806A"/>
+<circle cx="99" cy="46" r="5" fill="#fff"/>
+<g transform="matrix(-1 0 0 1 256 0)">
+<path d="M100 214C72 214 66 200 66 176C66 148 58 128 30 128C58 128 66 108 66 80C66 60 74 50 88 50" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="26"/>
+<path d="M76 37C84 37 88 30 97 30C114 30 123 41 123 50C123 60 113 70 97 70C88 70 84 63 76 63Z" fill="#F0A830"/>
+<circle cx="99" cy="46" r="5" fill="#0B2A26"/>
+</g>
+</svg>

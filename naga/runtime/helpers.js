@@ -196,3 +196,13 @@ function _sendable(x) {
     }
     throw new Error("only numbers, strings, true/false, null, lists and dictionaries can be sent to the server");
 }
+
+function _fail(x) {
+    throw new Error(_str(x));
+}
+const _message = error => String(error?.message || error);
+function _need_type(x, kind, name) {
+    const found = _num(x) ? "num" : _text(x) ? "str" : typeof x === "boolean" ? "bool" : Array.isArray(x) ? "list"
+        : _dict(x) ? "dict" : x === null || x === undefined ? "null" : "something else";
+    if (found !== kind) throw new Error(`'${name}' has to be a ${kind}, but it got ${found}`);
+}

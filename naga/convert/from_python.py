@@ -4,7 +4,7 @@ import builtins
 import io
 import tokenize
 
-from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, name, negate, place, text
+from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, mentions, name, negate, place, text
 
 BINARY = {
     ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//", ast.Mod: "%",
@@ -20,11 +20,7 @@ OPERATORS = {
 
 HINTS = {
     ast.ClassDef: "classes. Use dictionaries and functions instead",
-    ast.Try: "try. Check for the problem with if instead",
     ast.With: "with. Call open and close yourself, or use pathlib",
-    ast.Raise: "raise",
-    ast.Assert: "assert",
-    ast.Global: "global. Pass the value in and return the new one",
     ast.Nonlocal: "nonlocal",
     ast.Lambda: "lambda. Make a named function instead",
     ast.FunctionDef: "functions inside functions. Move it to the top level",
@@ -42,6 +38,27 @@ def is_constant(node):
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         return isinstance(node.operand, ast.Constant) and type(node.operand.value) in (int, float)
     return isinstance(node, ast.Constant) and isinstance(node.value, (int, float, str, bool, type(None)))
+
+
+def is_static(node):
+    # A value that doesn't depend on anything else
+    if isinstance(node, ast.List):
+        return all(map(is_static, node.elts))
+    if isinstance(node, ast.Dict):
+        return all(is_static(key) for key in node.keys) and all(map(is_static, node.values))
+    return is_constant(node)
+
+
+def uses(node, key):
+    return any(isinstance(n, ast.Name) and n.id == key for n in ast.walk(node))
+
+
+def parameter_names(node):
+    return {argument.arg for argument in ast.walk(node.args) if isinstance(argument, ast.arg)}
+
+
+def declared_global(node):
+    return {key for n in ast.walk(node) if isinstance(n, ast.Global) for key in n.names}
 
 
 def is_main_check(node):
@@ -92,15 +109,40 @@ class PythonConverter(Lowerer):
             body += node.body if is_main_check(node) else [node]
         functions = [node for node in body if isinstance(node, ast.FunctionDef)]
         code = [node for node in body if not isinstance(node, (ast.FunctionDef, ast.Import, ast.ImportFrom))]
+        self.place_comments(tree)
+        header = [*(ast.get_docstring(tree) or "").splitlines()]
+        for node in body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                header += self.comments_of(node)
+        comments = {"": header, None: list(self.comments.values())}
         code = [node for node in code if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
 
         self.top.add("main")
-        self.functions, self.members, self.constants = {}, {}, {}
+        self.functions, self.members, self.shared, self.scopes, self.locals = {}, {}, {}, [], {}
         self.globals = stored(code)
+        wanted = set()
+        for node in functions:
+            declared = declared_global(node)
+            self.globals |= dict.fromkeys(declared, node.lineno)
+            own = parameter_names(node) | set(stored(node.body)) - declared
+            wanted |= declared | {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - own
+        wanted = [key for key in self.globals if key in wanted and key not in {node.name for node in functions}]
+
+        # Variables that functions use become shared ones. If the first value is simple, it goes right there
+        first_values = {}
+        for i, node in enumerate(code):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                key = node.targets[0].id
+                if key in wanted and is_static(node.value) and not any(uses(older, key) for older in code[:i]):
+                    first_values[key] = node
+        code = [node for node in code if node not in first_values.values()]
+        mains = [node for node in functions if node.name == "main" and not parameter_names(node)]
+        main_is_main = len(mains) == len(code) == 1 and ast.unparse(code[0]) == "main()"
         for node in functions:
             if node.name in self.functions:
                 self.problems.append((node.lineno, f"the function '{node.name}' is made twice."))
-            new = self.fresh("py_main" if node.name == "main" else node.name)
+            is_main = node.name == "main" and main_is_main
+            new = "main" if is_main else self.fresh("py_main" if node.name == "main" else node.name)
             self.top.add(new)
             self.functions[node.name] = (new, node)
         self.modules = {}
@@ -111,16 +153,18 @@ class PythonConverter(Lowerer):
                 except Unsupported as problem:
                     self.problems.append(problem.problem)
 
-        # A value that is set once and never changes can be copied into the functions that use it
-        counts = {}
-        for node in ast.walk(ast.Module(code, [])):
-            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-                counts[node.id] = counts.get(node.id, 0) + 1
-        for node in code:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                key = node.targets[0].id
-                if counts[key] == 1 and is_constant(node.value):
-                    self.constants[key] = node.value
+        for key in wanted:
+            self.shared[key] = self.fresh_top(key)
+        shared = []
+        for key in wanted:
+            value = ("null", 0)
+            if key in first_values:
+                comments[self.shared[key]] = self.comments_of(first_values[key])
+                try:
+                    value = self.expr(first_values[key].value)
+                except Unsupported as problem:
+                    self.problems.append(problem.problem)
+            shared.append(("shared", 0, "server", self.shared[key], value))
 
         result = []
         for new, node in self.functions.values():
@@ -128,36 +172,59 @@ class PythonConverter(Lowerer):
                 result.append(self.function(node, new))
             except Unsupported as problem:
                 self.problems.append(problem.problem)
-        start = []
-        if code:
+            comments[new] = [*self.comments_of(node), *(ast.get_docstring(node) or "").splitlines()]
+        if not main_is_main:
             self.taken = set()
-            runner = self.fresh_top("run")
-            used = {n.id for node in code for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
-            dropped = [key for key in self.constants if key not in used]
-            code = [
-                node
-                for node in code
-                if not (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in dropped)
-            ]
-            if code:
-                result.append(("fn", 0, "server", runner, [], self.body(code, [])))
-                start = [("expr", 0, call(name(runner)))]
+            self.skip = set(self.shared)
+            result.append(("fn", 0, "server", "main", [], self.body(code, [])))
         if self.problems:
             raise ConvertError(sorted(self.problems))
-        if not start:
+        if not code:
             self.note(0, "main is empty, because the Python file only had functions. Call one from it")
-        self.count_comments()
-        result.append(("fn", 0, "client", "main", [], start))
-        return ("program", 1, self.import_nodes(), result), self.note_list()
+        return ("program", 1, self.import_nodes(), result, shared, comments), self.note_list()
 
     def __init__(self, source):
         super().__init__()
         self.source = source
+        self.comments = {}  # line -> text, for the comments that aren't placed yet
+        self.skip = set()  # names in this function that belong to the whole file
+        self.errors = []  # the names of the errors we're inside the except of
 
-    def count_comments(self):
-        lines = [t.start[0] for t in tokenize.generate_tokens(io.StringIO(self.source).readline) if t.type == tokenize.COMMENT]
-        if lines:
-            self.note(0, "comments are not copied")
+    def place_comments(self, tree):
+        """Gives each comment to the statement after it, or to the one it's on the same line as."""
+        columns = {}
+        for token in tokenize.generate_tokens(io.StringIO(self.source).readline):
+            if token.type == tokenize.COMMENT and not token.string.startswith("#!"):
+                columns[token.start[0]] = token.start[1]
+                self.comments[token.start[0]] = token.string.removeprefix("#").removeprefix(" ")
+
+        def claim(last):
+            return [self.comments.pop(line) for line in sorted(self.comments) if line <= last]
+
+        def visit(body):
+            for i, node in enumerate(body):
+                blocks = [getattr(node, part, None) for part in ("body", "orelse", "finalbody")]
+                blocks = [block for block in blocks if isinstance(block, list) and block]
+                node.naga_comments = claim(node.lineno - 1 if blocks else node.end_lineno)
+                for block in blocks[:1]:
+                    visit(block)
+                for handler in getattr(node, "handlers", []):
+                    visit(handler.body)
+                for block in blocks[1:]:
+                    visit(block)
+                if isinstance(node, ast.FunctionDef):
+                    # Comments at the end of a function are only known by how far in they are
+                    after = body[i + 1].lineno if i + 1 < len(body) else float("inf")
+                    node.naga_tail = []
+                    for line in sorted(self.comments):
+                        if line >= after or columns[line] < node.body[0].col_offset:
+                            break
+                        node.naga_tail.append(self.comments.pop(line))
+
+        visit(tree.body)
+
+    def comments_of(self, node):
+        return getattr(node, "naga_comments", [])
 
     def import_(self, node):
         if isinstance(node, ast.Import):
@@ -186,7 +253,9 @@ class PythonConverter(Lowerer):
         if ast.get_docstring(node, clean=False) is not None:
             body = body[1:]
         self.taken = set()
+        self.skip = declared_global(node)
         lowered = self.body(body, names)
+        lowered += [("comment", 0, line) for line in getattr(node, "naga_tail", [])]
         return ("fn", 0, "server", new, [self.locals[key] for key in names], lowered)
 
     def parameters(self, node):
@@ -203,10 +272,11 @@ class PythonConverter(Lowerer):
 
     def body(self, body, parameters):
         self.locals = {}
-        for key in [*parameters, *stored(body)]:
+        made = [key for key in stored(body) if key not in self.skip]
+        for key in [*parameters, *made]:
             if key not in self.locals:
                 self.locals[key] = self.fresh(key)
-        self.loop_only = {key for key in stored(body) if key not in parameters and not outside_own_loop(body, key)}
+        self.loop_only = {key for key in made if key not in parameters and not outside_own_loop(body, key)}
         self.scopes = []
         lowered = self.block(body)
         for key, new in self.locals.items():
@@ -251,10 +321,84 @@ class PythonConverter(Lowerer):
                 if not isinstance(target, ast.Subscript):
                     raise Unsupported(line, "del only works on list items and dictionary keys.")
                 self.out.append(("expr", 0, call(self.operator("delitem"), *self.box_and_key(target))))
+        elif isinstance(node, ast.Global):
+            return
+        elif isinstance(node, ast.Assert):
+            before, message = self.capture(self.expr, node.msg or ast.Constant("assertion failed", lineno=line))
+            test = self.expr(node.test)
+            self.out.append(("if", 0, negate(test), [*before, ("expr", 0, call(name("fail"), message))], None))
+        elif isinstance(node, ast.Raise):
+            self.raise_(node)
+        elif isinstance(node, ast.Try):
+            self.try_(node)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             raise Unsupported(line, "move the import to the top of the file.")
         else:
             self.unsupported(node)
+
+    def raise_(self, node):
+        problem = node.exc
+        if problem is None:
+            if not self.errors:
+                raise Unsupported(node.lineno, "raise needs a message here.")
+            message = name(self.errors[-1])
+        elif isinstance(problem, ast.Name) and any(problem.id in scope for scope in self.scopes):
+            message = self.name(problem)
+        elif isinstance(problem, ast.Name) and problem.id[:1].isupper():
+            message = text(problem.id)
+        elif isinstance(problem, ast.Call) and len(problem.args) < 2 and not problem.keywords:
+            message = self.expr(problem.args[0]) if problem.args else text(ast.unparse(problem.func))
+        else:
+            raise Unsupported(node.lineno, 'only raise Problem("message") can be converted.')
+        kind = ast.unparse(problem.func if isinstance(problem, ast.Call) else problem) if problem else ""
+        if kind in ("SystemExit", "KeyboardInterrupt"):
+            raise Unsupported(node.lineno, f"Naga can't raise {kind}. Use sys.exit.")
+        self.out.append(("expr", 0, call(name("fail"), message)))
+
+    def try_(self, node):
+        line = node.lineno
+        if node.finalbody:
+            raise Unsupported(line, "Naga doesn't have finally. Put that code after the try.")
+        if len(node.handlers) != 1:
+            raise Unsupported(line, "Naga has one catch for every problem. Use a single except.")
+        handler = node.handlers[0]
+        kind = ast.unparse(handler.type) if handler.type else "Exception"
+        if kind not in ("Exception", "BaseException"):
+            self.note(line, f"catch catches every problem, not only {kind}")
+        if handler.name:
+            self.check_error_name(handler)
+            self.note(line, "an error is just its message as text, and Naga words some messages differently")
+        body = self.block(node.body)
+        if node.orelse:
+            worked = self.fresh("worked")
+            self.out.append(("let", 0, worked, ("bool", 0, False)))
+            body.append(assign(name(worked), ("bool", 0, True)))
+        problem = self.fresh(handler.name or "problem")
+        self.scopes.append({handler.name: problem} if handler.name else {})
+        self.errors.append(problem)
+        caught = self.block(handler.body)
+        self.errors.pop()
+        self.scopes.pop()
+        self.out.append(("try", 0, body, problem if mentions(caught, problem) else None, caught))
+        if node.orelse:
+            self.out.append(("if", 0, name(worked), self.block(node.orelse), None))
+
+    def check_error_name(self, handler):
+        # Only its text can be used, because that's all Naga keeps
+        fine = set()
+        for node in ast.walk(handler):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("str", "print"):
+                fine |= {id(value) for value in node.args}
+            elif isinstance(node, ast.FormattedValue) and node.conversion == -1:
+                fine.add(id(node.value))
+            elif isinstance(node, ast.Raise):
+                fine |= {id(node.exc), id(node.cause)}
+        for node in ast.walk(handler):
+            if isinstance(node, ast.Name) and node.id == handler.name and id(node) not in fine:
+                raise Unsupported(node.lineno, f"only the text of an error can be used in Naga: str({handler.name}).")
+
+    def variable(self, key):
+        return name(self.locals[key] if key in self.locals else self.shared[key])
 
     def assign(self, node):
         target = node.targets[0]
@@ -279,7 +423,7 @@ class PythonConverter(Lowerer):
 
     def store(self, target, value):
         if isinstance(target, ast.Name):
-            self.out.append(assign(name(self.locals[target.id]), value))
+            self.out.append(assign(self.variable(target.id), value))
         elif isinstance(target, ast.Subscript):
             value = self.keep(value) if self.needs_statements(target) else value
             if isinstance(target.slice, ast.Slice):
@@ -313,7 +457,7 @@ class PythonConverter(Lowerer):
             self.out.append(assign(spot, self.binary(node.op, spot, self.expr(node.value))))
             return
         if isinstance(target, ast.Name):
-            place_ = name(self.locals[target.id])
+            place_ = self.variable(target.id)
         else:
             box, key = self.box_and_key(target)
             place_ = ("index", 0, self.keep(box, "box"), self.keep(key, "key"))
@@ -428,10 +572,8 @@ class PythonConverter(Lowerer):
             return self.members[key]
         if key in self.functions:
             return name(self.functions[key][0])
-        if key in self.constants:
-            return self.expr(self.constants[key])
-        if key in self.globals:
-            raise Unsupported(node.lineno, f"'{key}' is a global variable. Pass it to the function instead.")
+        if key in self.shared:
+            return name(self.shared[key])
         if hasattr(builtins, key):
             return self.builtin(key)
         raise Unsupported(node.lineno, f"'{key}' doesn't exist here.")

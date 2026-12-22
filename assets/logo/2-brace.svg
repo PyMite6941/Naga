@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Naga: a snake shaped like a curly brace">
-<title>Naga: a snake shaped like a curly brace</title>
-<path d="M196 218C140 222 128 204 128 174C128 146 118 128 78 128C118 128 128 110 128 82C128 56 138 44 164 44" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="34"/>
-<path d="M150 27C162 27 168 20 186 20C210 20 224 34 224 46C224 60 208 70 186 70C170 70 164 61 150 61Z" fill="#12806A"/>
-<circle cx="188" cy="40" r="6.5" fill="#F0A830"/>
-<path d="M221 48H236M236 48L246 41M236 48L246 55" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="5"/>
-</svg>

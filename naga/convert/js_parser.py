@@ -45,7 +45,7 @@ def unescape(text, line):
 class Tokens:
     def __init__(self, source, line=1):
         self.items = []  # (kind, text, line, is it the first thing on its line)
-        self.comments = 0
+        self.comments = {}  # line -> what the comments there say
         position, new_line = 0, True
         while position < len(source):
             if source[position] == "`":
@@ -57,7 +57,9 @@ class Tokens:
                 raise Unsupported(line, f"can't read this: {source[position]}")
             kind, text = match.lastgroup, match.group()
             if kind == "space":
-                self.comments += text[0] == "/"
+                if text[0] == "/":
+                    said = [part.strip().removeprefix("*").strip() for part in text.strip("/").strip("*").split("\n")]
+                    self.comments.setdefault(line, []).extend(part for part in said if part)
                 new_line = new_line or "\n" in text
             else:
                 if text in ("/", "/=") and self.expects_value():
@@ -259,11 +261,24 @@ class JsParser:
             return (word, line)
         if self.take("switch"):
             return self.switch(line)
-        if self.is_at("class", "try", "throw", "with", "debugger"):
-            hint = {
-                "class": "classes. Use dictionaries and functions instead",
-                "try": "try. Check for the problem with if instead",
-            }.get(self.now[1], self.now[1])
+        if self.take("throw"):
+            value = self.expr()
+            self.end()
+            return ("throw", line, value)
+        if self.take("try"):
+            body, name = self.block(), None
+            if self.is_at("finally"):
+                raise Unsupported(self.line, "Naga doesn't have finally. Put that code after the try.")
+            self.need("catch")
+            if self.take("("):
+                name = self.name()
+                self.need(")")
+            caught = self.block()
+            if self.is_at("finally"):
+                raise Unsupported(self.line, "Naga doesn't have finally. Put that code after the try.")
+            return ("try", line, body, name, caught)
+        if self.is_at("class", "with", "debugger"):
+            hint = {"class": "classes. Use dictionaries and functions instead"}.get(self.now[1], self.now[1])
             raise Unsupported(line, f"Naga doesn't have {hint}.")
         value = self.expr()
         self.end()

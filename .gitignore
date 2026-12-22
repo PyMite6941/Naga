@@ -1,8 +1,11 @@
-__pycache__/
 *.egg-info/
+.env
 .pytest_cache/
 .venv/
+__pycache__/
+accounts.db
 build/
 dist/
-todo.json
 docs/DEVLOG.md
+notes.json
+todo.json

@@ -3,30 +3,53 @@ import json
 
 from naga.builtins import BUILTINS, JS_GLOBALS
 from naga.runtime import JAVASCRIPT, JAVASCRIPT_PAGE
-from naga.write_python import HELPERS, number
+from naga.write_python import HELPERS, mangle, number
 
 
-def write_js(tree):
-    _, _, imports, functions = tree
+def write_js(tree, packages=()):
+    # packages is the npm packages that the environment has a local copy of
+    _, _, imports, functions, shared = tree
     servers = {item[3] for item in functions if item[2] == "server"}
     writer = Writer(servers)
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
     for kind, _, package, alias in imports:
         if kind == "import_js" and package == JS_GLOBALS:
-            lines.append(f"const {alias}_ = globalThis;")
+            lines.append(f"const {mangle(alias)} = globalThis;")
         elif kind == "import_js":
-            lines.append(f"import {alias}_ from {json.dumps('https://esm.sh/' + package)};")
+            name = package_name(package)
+            address = f"/packages/{file_name(name)}" if package in packages else "https://esm.sh/" + package
+            lines.append(f"import * as _module{mangle(alias)} from {json.dumps(address)};")
+            # Some packages are one thing, and some are a box of things
+            lines.append(f"const {mangle(alias)} = _module{mangle(alias)}.default ?? _module{mangle(alias)};")
     lines += [JAVASCRIPT, JAVASCRIPT_PAGE]
+    shared_temporaries = 0
+    for item in shared:
+        if item[2] == "client":
+            writer.temporary = 0
+            text = f"let {mangle(item[3])} = {writer.expr(item[4])};"
+            lines += [f"let _t{i + 1};" for i in range(shared_temporaries, writer.temporary)]
+            shared_temporaries = max(shared_temporaries, writer.temporary)
+            lines.append(text)
     for item in functions:
         if item[2] == "client":
-            names = ", ".join(name + "_" for name in item[4])
+            names = ", ".join(map(mangle, item[4]))
             writer.temporary = 0
             body = writer.block(item[5], 1)
             if writer.temporary:
                 body.insert(0, f"    let {', '.join(f'_t{i + 1}' for i in range(writer.temporary))};")
-            lines += ["", f"async function {item[3]}_({names}) {{", *body, "    return null;", "}"]
-    lines += ["", "main_().catch(_fail);", ""]
+            lines += ["", f"async function {mangle(item[3])}({names}) {{", *body, "    return null;", "}"]
+    lines += ["", "main_().catch(_report);", ""]
     return "\n".join(lines)
+
+
+def package_name(package):
+    # "@scope/name@1.2/part" -> "@scope/name/part"
+    head, at, rest = package[1:].partition("@")
+    return package[0] + head + (rest[rest.index("/") :] if "/" in rest else "" if at else "")
+
+
+def file_name(name):
+    return name.replace("/", "__") + ".js"
 
 
 class Writer:
@@ -41,7 +64,7 @@ class Writer:
         kind = item[0]
         space = "    " * depth
         if kind == "let":
-            return [f"{space}let {item[2]}_ = {self.expr(item[3])};"]
+            return [f"{space}let {mangle(item[2])} = {self.expr(item[3])};"]
         if kind == "return":
             return [f"{space}return {self.expr(item[2]) if item[2] is not None else 'null'};"]
         if kind == "if":
@@ -56,15 +79,21 @@ class Writer:
         if kind == "while":
             return [f"{space}while ({self.condition(item[2])}) {{", *self.block(item[3], depth + 1), space + "}"]
         if kind == "for":
-            head = f"{space}for (let {item[2]}_ of {self.loop_over(item[3])}) {{"
+            head = f"{space}for (let {mangle(item[2])} of {self.loop_over(item[3])}) {{"
             return [head, *self.block(item[4], depth + 1), space + "}"]
         if kind == "assign":
             target = item[2]
             if target[0] == "name":
-                return [f"{space}{target[2]}_ = {self.expr(item[3])};"]
+                return [f"{space}{mangle(target[2])} = {self.expr(item[3])};"]
             if target[0] == "attr":
                 return [f"{space}_set_attr({self.expr(target[2])}, {json.dumps(target[3])}, {self.expr(item[3])});"]
             return [f"{space}_set({self.expr(target[2])}, {self.expr(target[3])}, {self.expr(item[3])});"]
+        if kind == "try":
+            inside = [f"{space}    let {mangle(item[3])} = _message(_error);"] if item[3] else []
+            head = [f"{space}try {{", *self.block(item[2], depth + 1), f"{space}}} catch (_error) {{"]
+            return [*head, *inside, *self.block(item[4], depth + 1), space + "}"]
+        if kind == "type":
+            return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}");']
         if kind == "expr":
             text = self.expr(item[2])
             # A line starting with { would be read as a block
@@ -94,7 +123,7 @@ class Writer:
         if kind == "str":
             return json.dumps(item[2])
         if kind == "name":
-            return item[2] + "_"
+            return mangle(item[2])
         if kind == "bool":
             return "true" if item[2] else "false"
         if kind == "null":

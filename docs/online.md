@@ -1,0 +1,63 @@
+---
+title: Go online
+description: Put a Naga program on the internet
+---
+
+# Go online
+
+Normally, only your own computer can open your program. `--online` lets everyone in, at one web address:
+
+```
+naga app.naga --online example.com
+```
+
+## You need HTTPS
+
+Without it, anyone in between can read passwords. Naga doesn't do HTTPS itself, so put it behind something that does.
+
+**With a hosting company.** Many of them run a Python program from a GitHub repo, add HTTPS, and choose the port in a setting called `PORT`, which Naga reads. Use these commands, with the address they give you:
+
+```
+pip install git+https://github.com/PyMite6941/Naga && naga install
+naga app.naga --online your-app.example.com
+```
+
+Leave out `naga install` if you have no `naga.json`. Put your keys in the company's settings page, not in the repo.
+
+**With your own server.** [Caddy](https://caddyserver.com) gets HTTPS by itself. This is its whole `Caddyfile`:
+
+```
+example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Block port 8000 in the firewall, so visitors can only come through Caddy.
+
+## Before you share the link
+
+- [ ] **Every private `server fn` checks who is asking**, with [`accounts.who(token)`](libraries.md#accounts). Anyone can call any server fn that your page calls, with any values, without using your page.
+- [ ] **Every value has a type**, so the wrong kind is refused:
+
+```naga
+server fn save(name: str, age: num) {
+    if age < 0 or age > 150 { fail("that isn't an age") }
+    print(name)
+}
+
+client fn main() { save("Ana", 12) }
+```
+
+- [ ] **AI is behind a log in**, or strangers can spend your money.
+- [ ] **`.env`, `accounts.db` and your data files aren't in the repo.** Add them to `.gitignore`.
+- [ ] **You have a copy of your data.** Some hosting companies delete files each time the program restarts.
+
+## What Naga does for you
+
+- Visitors can only call the server fns that your page calls. Everything else gives "not found".
+- Requests over 1 MB are refused, and so is more than 120 requests a minute from one visitor.
+- Slow visitors are cut off after 30 seconds.
+- Text is always shown as text, so nobody can put code in your page through a message.
+- Requests from other websites are refused.
+
+Naga is young, and nobody outside the project has checked its security yet. Don't use it for anything where a mistake would really hurt someone.

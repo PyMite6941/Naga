@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Naga: a snake shaped like the letter N">
-<title>Naga: a snake shaped like the letter N</title>
-<path d="M58 214V88C58 46 96 44 112 78L146 178C160 212 198 208 198 170V84" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="36"/>
-<path d="M180 116C180 100 171 90 171 64C171 40 184 24 198 24C212 24 225 40 225 64C225 90 216 100 216 116Z" fill="#12806A"/>
-<circle cx="188" cy="62" r="6" fill="#F0A830"/><circle cx="208" cy="62" r="6" fill="#F0A830"/>
-<path d="M58 214V178" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="36"/>
-</svg>

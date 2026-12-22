@@ -1,0 +1,189 @@
+# Joins a program and the libraries it imports into one tree
+#
+# import naga ai      looks for ai.naga next to the program, then in naga_env/libraries, then in Naga itself.
+# Everything in a library gets the library's name in front: ask becomes ai.ask. A dot can't be typed in a
+# name, so these never clash with the program's own names.
+import os
+
+from naga.checker import check
+from naga.errors import NagaError
+from naga.lexer import lex
+from naga.parser import node, parse
+
+OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
+# A page can't call these directly. Otherwise a visitor could pick any file or address
+SERVER_ONLY = {"files", "internet"}
+
+
+def read(path):
+    with open(path, "rb") as file:
+        data = file.read()
+    try:
+        return data, data.decode("utf-8-sig").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise NagaError(1, f"{os.path.basename(path)} isn't saved as UTF-8 text.") from None
+
+
+class Linker:
+    def __init__(self, folder):
+        self.folder = folder
+        self.sources = []  # (path, contents) for every library file used
+        self.libraries = {}  # path -> (name, tree)
+        self.loading = []
+
+    def find(self, name, line):
+        if "__" in name:
+            raise NagaError(line, "a library name can't have two _ in a row.")
+        places = [self.folder, os.path.join(self.folder, "naga_env", "libraries"), OWN]
+        for place in places:
+            path = os.path.join(place, name + ".naga")
+            if os.path.isfile(path):
+                return path
+        known = ", ".join(sorted(file[:-5] for file in os.listdir(OWN) if file.endswith(".naga")))
+        raise NagaError(line, f"there is no library called '{name}'. Naga has {known}. Your own needs a file called {name}.naga.")
+
+    def library(self, name, line):
+        path = self.find(name, line)
+        if path in self.libraries:
+            return self.libraries[path]
+        if path in self.loading:
+            raise NagaError(line, f"'{name}' ends up importing itself.")
+        self.loading.append(path)
+        try:
+            data, text = read(path)
+            tree = self.link(parse(lex(text)), name)
+            check(self.combine(tree), needs_main=False)
+        except NagaError as problem:
+            raise NagaError(line, f"in {name}.naga, {problem}") from None
+        self.loading.pop()
+        self.sources.append((path, data))
+        self.libraries[path] = name, tree
+        return name, tree
+
+    def link(self, tree, prefix=None):
+        """Gives back the tree with every library name written in full."""
+        _, line, imports, functions, shared = tree
+        names = {}  # what a library import is called here -> (library name, what's in it)
+        kept = []
+        for item in imports:
+            if item[0] == "import_naga":
+                library, inside = self.library(item[2], item[1])
+                sides = {x[3]: x for x in [*inside[3], *inside[4]]}
+                names[item[3]] = library, sides
+            else:
+                kept.append(item)
+        if not names and not prefix:
+            return tree
+        own = {item[3] for item in [*imports, *functions, *shared] if item[3] not in names} if prefix else set()
+        rename = Renamer(prefix, own, names)
+        for item in [*kept, *functions, *shared]:
+            rename.check_new(item[3], item[1], names)
+        rename.built_in = {name for path, (name, _) in self.libraries.items() if os.path.dirname(path) == OWN}
+        for item in functions:
+            for parameter in item[4]:
+                rename.check_new(parameter, item[1], [*names, *own])
+        return (
+            "program", line,
+            [(*item[:3], rename.full(item[3])) for item in kept],
+            [(*item[:3], rename.full(item[3]), item[4], rename.body(item[5], item[2])) for item in functions],
+            [(*item[:3], rename.full(item[3]), rename.expr(item[4], item[2])) for item in shared],
+        )  # fmt: skip
+
+    def program(self, text):
+        return self.combine(self.link(parse(lex(text))))
+
+    def combine(self, tree):
+        """Adds the parts of the libraries that this tree uses, and nothing else.
+
+        That keeps the program small. It also keeps server fns it never asked for off the network.
+        """
+        if not self.libraries:
+            return tree
+        everything = {item[3]: item for _, inside in self.libraries.values() for part in inside[2:] for item in part}
+        wanted, waiting = set(), [tree]
+        while waiting:
+            for name in names_in(waiting.pop(), set()) - wanted:
+                if name in everything:
+                    wanted.add(name)
+                    waiting.append(everything[name])
+        parts = [[], [], []]
+        for _, inside in self.libraries.values():
+            for whole, more in zip(parts, inside[2:]):
+                whole += [item for item in more if item[3] in wanted]
+        for whole, more in zip(parts, tree[2:]):
+            whole += more
+        return ("program", 1, *parts)
+
+
+def names_in(item, found):
+    if isinstance(item, (tuple, list)):
+        if len(item) == 3 and item[0] == "name":
+            found.add(item[2])
+        for part in item:
+            names_in(part, found)
+    return found
+
+
+class Renamer:
+    def __init__(self, prefix, own, names):
+        self.prefix = prefix
+        self.own = own
+        self.names = names
+        self.side = None
+        self.built_in = ()
+
+    def check_new(self, name, line, taken):
+        if name in taken:
+            raise NagaError(line, f"'{name}' was already created or imported in this file. Pick another name.")
+
+    def full(self, name):
+        return f"{self.prefix}.{name}" if name in self.own else name
+
+    def body(self, body, side):
+        self.side = side
+        return [self.visit(item) for item in body]
+
+    def expr(self, item, side):
+        self.side = side
+        return self.visit(item)
+
+    def visit(self, item):
+        if type(item) is list:
+            return [self.visit(part) for part in item]
+        if not isinstance(item, tuple):
+            return item
+        kind = item[0]
+        if type(item[1]) is not int:
+            return (item[0], self.visit(item[1]))  # a dictionary's key and value
+        if kind == "name":
+            if item[2] in self.names:
+                raise NagaError(item[1], f"'{item[2]}' is a library. Use something from it, like {item[2]}.{self.example(item[2])}")
+            return node(kind, item[1], self.full(item[2])) if item[2] in self.own else item
+        if kind == "attr" and item[2][0] == "name" and item[2][2] in self.names:
+            return self.member(item)
+        if kind in ("let", "for", "try"):
+            self.check_new(item[3] if kind == "try" else item[2], item[1], [*self.names, *self.own])
+        rebuilt = [self.visit(part) for part in item[2:]]
+        if hasattr(item, "depth"):
+            result = type(item)((kind, item[1], *rebuilt))
+            result.depth = item.depth
+            return result
+        return (kind, item[1], *rebuilt)
+
+    def example(self, alias):
+        return next((name for name in self.names[alias][1] if not name.split(".")[-1].startswith("_")), "name").split(".")[-1]
+
+    def member(self, item):
+        _, line, box, key = item
+        library, inside = self.names[box[2]]
+        found = inside.get(f"{library}.{key}")
+        if found is None or key.startswith("_"):
+            has = ", ".join(sorted(x.split(".")[-1] for x in inside if not x.split(".")[-1].startswith("_")))
+            raise NagaError(line, f"'{library}' doesn't have '{key}'. It has {has}.")
+        if library in SERVER_ONLY and library in self.built_in and self.side == "client":
+            raise NagaError(
+                line,
+                f"{box[2]}.{key} can't be used from the page, because a visitor could change what it's given.\n"
+                "Put it in a server fn of your own, and call that.",
+            )
+        return node("name", line, f"{library}.{key}")

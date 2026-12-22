@@ -9,7 +9,7 @@ function _show(x) {
     _element("p", _str(x));
     return null;
 }
-function _fail(error) {
+function _report(error) {
     console.error(error);
     _element("p", "Error: " + (error?.message ?? error)).className = "error";
 }
@@ -22,7 +22,7 @@ function _button(text, run, ...values) {
         try {
             await run(...values);
         } catch (error) {
-            _fail(error);
+            _report(error);
         }
         button.disabled = false;
     });

@@ -80,6 +80,11 @@ def f(xs):
     return xs
 """, [[5, 2, 9, 1]]),
     ("text", 'def f():\n    """Notes"""\n    return "tab\\t\\"q\\" \\\\ \\n é 🎉"', []),
+    ("shared variables", "total = 0\nlog = [1, {'a': 2}]\ndef add(n):\n    global total\n    total += n\n    log.append(n)\ndef f():\n    add(2)\n    add(3)\n    total = 'mine'\n    return [total, get(), log]\ndef get():\n    return total", []),
+    ("try", "def g(x):\n    if x > 2:\n        raise ValueError('too big')\n    return x\ndef f():\n    out = []\n    for i in range(5):\n        try:\n            y = g(i)\n            if i == 1: continue\n        except ValueError as e:\n            out.append(f'{e}!')\n            continue\n        else:\n            out.append(y)\n        out.append('end')\n    return out", []),
+    ("raise again", "def g():\n    try:\n        raise KeyError\n    except Exception:\n        raise\ndef f():\n    try:\n        g()\n    except Exception:\n        return 'caught'", []),
+    ("assert", "def f():\n    assert 1 < 2, 'no'\n    try:\n        assert 1 > 2, 'yes' + '!'\n    except AssertionError as e:\n        return str(e)", []),
+    ("return in try", "def f():\n    for i in [1, 2]:\n        try:\n            return i\n        except Exception:\n            pass", []),
     ("numbers", "def f():\n    return [1e3, 1.5e-7, 0x10, 1_000, .5, 1e15]", []),
 ]  # fmt: skip
 
@@ -95,6 +100,9 @@ function f(n) {
     }
     return out;
 }""", [16]),
+    ("shared variables", "let total = 0\nconst log = [1, {a: 2}]\nvar later\nfunction add(n) { total += n; log.push(n); later = n }\nfunction f() { add(2); add(3); const total = 'mine'; return [total, get(), log, later] }\nfunction get() { return total }", []),
+    ("try", "function g(x) { if (x > 2) throw new Error('too big'); return x }\nfunction f() { const out = []; for (let i = 0; i * i < 20; i++) { try { const y = g(i); if (i === 1) continue; out.push(y) } catch (e) { out.push(e.message + '!'); continue } out.push('end') } return out }", []),
+    ("throw again", "function g() { try { throw new Error('a') } catch (e) { throw e } }\nfunction f() { try { g() } catch (e) { return e.message } }", []),
     ("arrow functions", "const g = x => x * 2;\nconst f = async (a, b = 3) => { const c = await g(a); return c + b }", [4, 3]),
     ("missing arguments", "function g(a, b) { return b === undefined ? 'none' : b }\nfunction f() { return [g(1), g(1, 2)] }", []),
     ("map filter reduce", "function f(xs) { return xs.map((x, i) => x * i).filter(x => x % 2 === 0).reduce((a, b) => a + b, 10) }", [[1, 2, 3, 4]]),
@@ -186,8 +194,8 @@ def test_javascript():
 def test_python_script_becomes_a_program(capsys):
     source = "import sys\ncount = 2\nfor i in range(count):\n    print('hi', i)\nif __name__ == '__main__':\n    print(count)\n"
     text, _ = convert(source, ".py")
-    assert "run()" in text
-    call_server(compile_source(text)[0], [("run", [])])
+    assert "server fn main()" in text
+    call_server(compile_source(text)[0], [("main", [])])
     assert capsys.readouterr().out == "hi 0\nhi 1\n2\n"
 
 
@@ -213,17 +221,22 @@ def test_callbacks_that_run_later():
     "kind, source, line, hint",
     [
         (".py", "x = 1\nclass A: pass", 2, "classes"),
-        (".py", "def f():\n    try: pass\n    except: pass", 2, "try"),
+        (".py", "def f():\n    try: pass\n    finally: pass", 2, "finally"),
+        (".py", "try: a = 1\nexcept ValueError: a = 2\nexcept KeyError: a = 3", 1, "single except"),
+        (".py", "try: a = 1\nexcept OSError as e:\n    print(e.errno)", 3, "only the text"),
+        (".py", "def f():\n    raise SystemExit(1)", 2, "sys.exit"),
+        (".py", "raise 2", 1, "only raise"),
+        (".js", "try { f() } finally { g() }", 1, "finally"),
+        (".js", "try { f() } catch (e) { g(e.stack) }", 1, "only the message"),
+        (".js", "throw 5", 1, "only throw"),
         (".py", "def f(*a): pass", 1, "*args"),
         (".py", "def f(x):\n    return sorted(x, key=len)", 2, "key="),
         (".py", "def f(x):\n    return lambda: x", 2, "lambda"),
         (".py", "n = 0\ndef f():\n    return n + m", 3, "'m' doesn't exist"),
-        (".py", "n = []\ndef f():\n    return n", 3, "global"),
         (".py", "d = {1: 2}", 1, "text in quotes"),
         (".py", "\nprint(1e20)", 2, "too big"),
         (".py", "def f(:", 1, "valid Python"),
         (".py", "a, *b = [1, 2]", 1, "unpacking"),
-        (".js", "let n = 0\nfunction f() { n++ }", 2, "global"),
         (".js", "class A { }", 1, "classes"),
         (".js", "const {a} = b", 1, "unpack"),
         (".js", "f(...a)", 1, "..."),
@@ -251,10 +264,24 @@ def test_what_cannot_be_converted(kind, source, line, hint):
 
 def test_every_problem_is_reported_at_once():
     with pytest.raises(ConvertError) as caught:
-        convert("def f():\n    assert 1\n    raise 2\ndef g(**k): pass", ".py")
+        convert("def f():\n    raise 1\n    raise 2\ndef g(**k): pass", ".py")
     assert [line for line, _ in caught.value.problems] == [2, 3, 4]
 
 
 def test_notes_say_what_is_different():
     notes = convert("function f(a) { if (a) { return a % 2 } }", ".js")[1]
     assert any("[] and {}" in note for note in notes) and any("-1 % 5" in note for note in notes)
+
+
+def test_comments_are_kept():
+    text = convert("# top\nimport math\n# one\ndef f():\n    \"\"\"Doc\"\"\"\n    x = 1  # two\n    return x\n    # three\n# four\nf()\n# five", ".py")[0]
+    assert text.index("# top") < text.index("import") < text.index("# one") < text.index("# Doc") < text.index("fn f")
+    assert text.index("# two") < text.index("let x") < text.index("# three") < text.index("}") < text.index("# four") < text.index("# five")
+    text = convert("/* top\n * more */\nfunction f() {\n // one\n return 1 // two\n}\nf()\n// three", ".js")[0]
+    assert text.index("# top") < text.index("# more") < text.index("fn f") < text.index("# one") < text.index("# two") < text.index("return")
+    assert text.endswith("# three\n")
+
+
+def test_a_main_function_stays_main():
+    text = convert("def main():\n    print(1)\nif __name__ == '__main__':\n    main()", ".py")[0]
+    assert text == "server fn main() {\n    print(1)\n}\n"

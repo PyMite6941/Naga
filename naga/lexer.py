@@ -1,20 +1,23 @@
 # Stage 1: text -> tokens
 import re
-from dataclasses import dataclass
 
 from naga.errors import NagaError
 
 
-@dataclass
 class Token:
-    kind: str  # num, str, name, keyword, symbol or end
-    text: str  # for a str, the text inside the quotes with \n, \" etc. already swapped in
-    line: int  # starts at 1
+    # kind is num, str, name, keyword, symbol or end. line starts at 1
+    # For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
+    __slots__ = ("kind", "text", "line")
+
+    def __init__(self, kind, text, line):
+        self.kind = kind
+        self.text = text
+        self.line = line
 
 
 KEYWORDS = set(
     "import python js as server client fn let return if elif else while for in break continue "
-    "and or not true false null".split()
+    "try catch and or not true false null".split()
 )
 
 # Two-character symbols come before one-character symbols, so >= is never read as > then =
@@ -22,6 +25,7 @@ TOKEN = re.compile(
     r"""
     (?P<space>   [ \t\r]+ | \#[^\n]* )
   | (?P<newline> \n )
+  | (?P<habit>   ===|!==|&&|\|\||\+\+|=>|/\* )
   | (?P<num>     [0-9]+(?:\.[0-9]+)? )
   | (?P<str>     "(?:[^"\\\n]|\\["'\\nt])*" | '(?:[^'\\\n]|\\["'\\nt])*' )
   | (?P<name>    [A-Za-z_][A-Za-z0-9_]* )
@@ -46,35 +50,37 @@ MAX_NUMBER_LENGTH = 300
 
 def lex(source):
     tokens = []
+    add = tokens.append
     line = 1
     position = 0
-    while position < len(source):
-        for habit, fix in JS_HABITS.items():
-            if source.startswith(habit, position):
-                raise NagaError(line, fix)
-        match = TOKEN.match(source, position)
-        if match is None:
-            raise NagaError(line, explain(source, position))
-        kind, text = match.lastgroup, match.group()
+    scan = TOKEN.scanner(source).match
+    while match := scan():
+        kind = match.lastgroup
         position = match.end()
-
+        if kind == "space":
+            continue
         if kind == "newline":
             line += 1
+            continue
+        text = match.group()
+        if kind == "name":
+            if text in KEYWORDS:
+                kind = "keyword"
+        elif kind == "str":
+            text = text[1:-1]
+            if "\\" in text:
+                text = re.sub(r"\\.", lambda escape: ESCAPES[escape.group()], text)
         elif kind == "num":
             if re.match(r"[A-Za-z0-9_]", source[position : position + 1]):
                 raise NagaError(line, f"a name can't start with a digit: '{text}{source[position]}...'")
             if len(text) > MAX_NUMBER_LENGTH:
                 raise NagaError(line, "this number is too long")
-            tokens.append(Token(kind, text, line))
-        elif kind == "str":
-            text = re.sub(r"\\.", lambda escape: ESCAPES[escape.group()], text[1:-1])
-            tokens.append(Token(kind, text, line))
-        elif kind == "name" and text in KEYWORDS:
-            tokens.append(Token("keyword", text, line))
-        elif kind != "space":
-            tokens.append(Token(kind, text, line))
-
-    tokens.append(Token("end", "", line))
+        elif kind == "habit":
+            raise NagaError(line, JS_HABITS[text])
+        add(Token(kind, text, line))
+    if position < len(source):
+        raise NagaError(line, explain(source, position))
+    add(Token("end", "", line))
     return tokens
 
 

@@ -8,10 +8,11 @@ app.naga
     |
   lexer.py          text   -> tokens
   parser.py         tokens -> tree
+  link.py           adds the libraries it imports
   checker.py        finds mistakes in the tree
     |
-    +-- write_python.py + runtime/helpers.py, server.py -> build/server.py   (every server fn)
-    +-- write_js.py     + runtime/helpers.js, page.js   -> build/client.js   (every client fn)
+    +-- write_python.py + runtime/helpers.py, server.py -> build/app/server.py   (every server fn)
+    +-- write_js.py     + runtime/helpers.js, page.js   -> build/app/client.js   (every client fn)
 
 app.py -> Python's ast  -> convert/from_python.py --+
 app.js -> js_parser.py  -> convert/from_js.py    ---+--> tree -> format.py -> app.naga
@@ -28,19 +29,23 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 | `num` | `12`, `3.5` (a minus sign is a separate token) |
 | `str` | `"text"` or `'text'`, with `\"` `\'` `\\` `\n` `\t` allowed inside |
 | `name` | a letter or `_`, then letters, digits or `_` |
-| `keyword` | `import python js as server client fn let return if elif else while for in break continue and or not true false null` |
+| `keyword` | `import python js as server client fn let return if elif else while for in break continue try catch and or not true false null` |
 | `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
-| comment | `#` to the end of the line (thrown away) |
+| comment | `#` to the end of the line (thrown away, but the converters keep them) |
 
 ## Grammar
 
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = (import | function)*
+program    = (import | shared | function)*
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
-function   = ("server" | "client") "fn" name "(" names? ")" block
+           | "import" "naga" name ("as" name)?
+shared     = ("server" | "client") "let" name "=" expr
+function   = ("server" | "client") "fn" name "(" parameters? ")" block
+parameters = name (":" type)? ("," name (":" type)?)*
+type       = "num" | "str" | "bool" | "list" | "dict"
 block      = "{" statement* "}"
 
 statement  = "let" name "=" expr
@@ -48,6 +53,7 @@ statement  = "let" name "=" expr
            | "if" expr block (("elif" | "else" "if") expr block)* ("else" block)?
            | "while" expr block
            | "for" name "in" expr block
+           | "try" block "catch" name? block
            | "break" | "continue"
            | target ("=" | "+=" | "-=" | "*=" | "/=") expr
            | expr
@@ -77,8 +83,9 @@ Every node is a tuple: its kind, its line, then its parts.
 
 | Node | Parts |
 |---|---|
-| `program` | imports, functions |
-| `import_python`, `import_js` | package, name |
+| `program` | imports, functions, shared variables |
+| `import_python`, `import_js`, `import_naga` | package, name |
+| `shared` | side, name, value |
 | `fn` | side, name, parameters, body |
 | `let` | name, value |
 | `assign` | target, value |
@@ -86,6 +93,8 @@ Every node is a tuple: its kind, its line, then its parts.
 | `if` | condition, yes, no (a list, or None) |
 | `while` | condition, body |
 | `for` | name, list, body |
+| `try` | body, name or None, what to do after an error |
+| `type` | name, type (goes at the start of the function) |
 | `expr` | value |
 | `break`, `continue`, `null` | nothing |
 | `num`, `str`, `name`, `bool` | value |
@@ -111,7 +120,9 @@ Every node is a tuple: its kind, its line, then its parts.
 | `server fn` | yes | **error** | yes | **error** |
 | `client fn` | **error** | yes | yes, over the network | yes |
 
-- Every program needs a `client fn main()` with no parameters.
+- Every program needs a `main` with no parameters. A `client fn main()` makes a page, and a `server fn main()` makes a terminal program.
+- A `let` outside a function belongs to its side. It can only use the ones above it, and a `client let` can't call the server.
+- Types are checked each time the function is called, so a server fn also checks what visitors send.
 - Only numbers, strings, `true`/`false`, `null`, lists and dictionaries can cross the network. They are copied.
 - Functions can be passed around inside their own side.
 
@@ -143,11 +154,37 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 - Dictionary keys are always strings. In the browser, keys that look like whole numbers come first.
 - Things that come from packages follow their own rules: `.name` and `+` do whatever that package does.
 
+# Libraries
+
+`import naga ai` looks for `ai.naga` next to the program, then in `naga_env/libraries`, then in `naga/library`.
+
+- `link.py` puts the library's name in front of everything in it, so `ask` becomes `ai.ask`. A dot can't be typed in a name, so nothing clashes. In the output it's `_ai__ask_`.
+- Every library is checked on its own first, so a mistake in it is reported there.
+- Only the parts that a program uses are added. This also keeps the other server fns off the network.
+- Names that start with `_` are private.
+- `files` and `internet` can't be called from a client fn, because a visitor could change what they're given.
+- `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
+
+# Running
+
+`naga app.naga` compiles into `build/app`, and keeps the finished program in `build/app/cache`. The cache holds the
+contents of every file that was read, and is only used if they're all the same. `main.py` imports as little as
+possible, because most of the time to start a small program is imports. `runtime/server.py` has its own small HTTP server for the same reason.
+
+`naga_env` has a normal `venv` and normal `node_modules`. The npm packages are packed by esbuild into `naga_env/web`, and a
+page loads them from `/packages/`. A package that isn't there comes from esm.sh.
+
+The shell (`shell.py`) uses the same steps on one statement at a time, with every `let` as a `server let`.
+
 # Security
 
 - The server looks names up in a fixed table, which only has the server fns that a client fn calls.
 - It only accepts `application/json`, requests up to 1 MB, and its own address as the host.
-- It only listens on `127.0.0.1`, until stage 9 is done.
+- It only listens on `127.0.0.1`, unless `--online` gives it a web address. Then it also limits each visitor to 120 requests a minute.
+- Anything unclear in a request is refused, like two `Host` lines or a missing length. Each request has 30 seconds.
+- HTTPS is left to the hosting company or a server like Caddy.
+- Files are only served from a fixed list of names.
+- npm install scripts are turned off, and package names are checked before they reach `pip` or `npm`.
 - The page uses `textContent`, never `innerHTML`, so text can't run as code.
 
 # The converter
@@ -184,5 +221,5 @@ Rules for the converter:
 - [x] 7. The same answer on both sides
 - [x] 8. Buttons, boxes and functions as values
 - [x] Converting from Python and JavaScript
-- [ ] 9. Types: `server fn add(a: num, b: num) -> num`, checked when compiling and again when a request arrives. Before going online: logins and HTTPS too.
-- [ ] 10. `try`, text like `f"{name}"`, several files, an editor plugin, `naga watch`, "did you mean...?"
+- [x] 9. Types, `try`, shared variables, libraries, the shell, environments, going online
+- [ ] 10. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, a quicker launcher

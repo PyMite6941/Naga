@@ -1,107 +1,221 @@
 
 
-import http.server as _http
-import pathlib as _pathlib
-import sys as _sys
+# A small web server. Python's own takes longer to load than a whole Naga program
+import _socket
+import _thread
+import os as _os
+import time as _time
 
+_ICON = b"""@ICON@"""
 _PAGE = b"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Naga</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
+:root { color-scheme: light dark }
 body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }
+button, input { font: inherit; padding: .3rem .7rem }
 label { display: block; margin: .5rem 0 }
-.error { color: #b00020 }
+.error { color: light-dark(#b00020, #ff8a9a) }
 </style>
 <body></body>
 <script type="module" src="/client.js"></script>
 </html>
 """
+_FOLDER = _os.path.dirname(_os.path.abspath(__file__))
+_MAX_HEAD = 32_000
 _MAX_REQUEST = 1_000_000
+_MAX_SECONDS = 30
+_MAX_CONNECTIONS = 200
+_CALLS_PER_MINUTE = 120  # for each visitor, when online
+_STATUS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+           413: "Content Too Large", 415: "Unsupported Media Type", 429: "Too Many Requests",
+           500: "Internal Server Error", 503: "Service Unavailable"}
+_hosts = ["127.0.0.1", "localhost"]
+_online = False
+_visits = {}
+_connections = []
 
 
-class _Handler(_http.BaseHTTPRequestHandler):
-    timeout = 30
-
-    def _send(self, status, kind, body):
-        self.send_response(status)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _error(self, status, message):
-        self.close_connection = True
-        self._send(status, "application/json", _json.dumps({"error": message}).encode())
-
-    def _is_local(self):
-        # Stops another website pointing its own address at this computer
-        return self.headers.get("Host", "").rsplit(":", 1)[0] in ("127.0.0.1", "localhost")
-
-    def do_GET(self):
-        if not self._is_local():
-            self._error(403, "wrong host")
-        elif self.path == "/":
-            self._send(200, "text/html", _PAGE)
-        elif self.path == "/client.js":
-            self._send(200, "text/javascript", (_pathlib.Path(__file__).parent / "client.js").read_bytes())
-        else:
-            self._error(404, "not found")
-
-    def do_POST(self):
-        if not self._is_local():
-            return self._error(403, "wrong host")
-        if self.headers.get_content_type() != "application/json":
-            return self._error(415, "send application/json")
-        # The name is only ever looked up in this table
-        found = _functions.get(self.path.removeprefix("/call/"))
-        if found is None or not self.path.startswith("/call/"):
-            return self._error(404, "no such server function")
-        length = self.headers.get("Content-Length", "")
-        if not (length.isascii() and length.isdigit()) or int(length) > _MAX_REQUEST:
-            return self._error(413, "the request is too big")
-        function, amount = found
-        try:
-            values = _json.loads(self.rfile.read(int(length)))
-        except (ValueError, RecursionError):
-            return self._error(400, "that isn't JSON")
-        if type(values) is not list or len(values) != amount:
-            return self._error(400, f"this function needs {amount} values")
-        try:
-            result = function(*values)
-        except Exception as problem:
-            print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
-            return self._error(500, str(problem) or type(problem).__name__)
-        try:
-            body = _json.dumps({"result": result}, allow_nan=False).encode()
-        except (TypeError, ValueError, RecursionError):
-            message = "only numbers, strings, true/false, null, lists and dictionaries can be sent to the client"
-            return self._error(500, message)
-        self._send(200, "application/json", body)
-
-    def log_message(self, *args):
-        pass
+class _Refuse(Exception):
+    pass
 
 
-class _Server(_http.ThreadingHTTPServer):
-    # Windows would let two programs share one port, and requests could reach the wrong one
-    allow_reuse_address = _sys.platform != "win32"
+def _json():
+    # Loaded after the server has started, because it's slow
+    import json
+
+    return json
 
 
-def _start(port):
-    # Only this computer can connect. See stage 9 in COMPILER.md before changing that
+def _receive(connection, size, end):
+    connection.settimeout(max(0.01, end - _time.monotonic()))
+    data = connection.recv(size)
+    if not data:
+        raise ConnectionError
+    return data
+
+
+def _read_head(connection, end):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > _MAX_HEAD:
+            raise _Refuse(413, "the request is too big")
+        data += _receive(connection, 8192, end)
+    head, body = data.split(b"\r\n\r\n", 1)
+    first, *lines = head.decode("latin-1").split("\r\n")
+    parts = first.split(" ")
+    if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+        raise _Refuse(400, "that isn't a web request")
+    headers = {}
+    for line in lines:
+        name, colon, value = line.partition(":")
+        name = name.lower()
+        # Anything unclear is refused, because guessing is how servers get tricked
+        if not colon or not name or name != name.strip() or name in headers and name in ("host", "content-length"):
+            raise _Refuse(400, "that isn't a web request")
+        headers[name] = value.strip()
+    if "transfer-encoding" in headers:
+        raise _Refuse(400, "send a Content-Length")
+    return parts[0], parts[1], headers, body
+
+
+def _call(connection, path, headers, body, end):
+    if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise _Refuse(415, "send application/json")
+    # The name is only ever looked up in this table
+    found = _functions.get(path.removeprefix("/call/")) if path.startswith("/call/") else None
+    if found is None:
+        raise _Refuse(404, "no such server function")
+    length = headers.get("content-length", "")
+    if not (length.isascii() and length.isdigit()) or len(length) > 9 or int(length) > _MAX_REQUEST:
+        raise _Refuse(413, "the request is too big")
+    while len(body) < int(length):
+        body += _receive(connection, 65536, end)
+    function, amount = found
+    json = _json()
     try:
-        server = _Server(("127.0.0.1", port), _Handler)
+        values = json.loads(body[: int(length)])
+    except (ValueError, RecursionError):
+        raise _Refuse(400, "that isn't JSON") from None
+    if type(values) is not list or len(values) != amount:
+        raise _Refuse(400, f"this function needs {amount} values")
+    try:
+        result = function(*values)
+    except Exception as problem:
+        print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
+        raise _Refuse(500, _message(problem)) from None
+    try:
+        return json.dumps({"result": result}, allow_nan=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        message = "only numbers, strings, true/false, null, lists and dictionaries can be sent to the client"
+        raise _Refuse(500, message) from None
+
+
+def _file(path):
+    if path == "/":
+        return "text/html", _PAGE
+    if path == "/icon.svg":
+        return "image/svg+xml", _ICON
+    if path == "/client.js":
+        with open(_os.path.join(_FOLDER, "client.js"), "rb") as file:
+            return "text/javascript", file.read()
+    folder = _os.path.join(_FOLDER, "packages")
+    name = path.removeprefix("/packages/")
+    if path.startswith("/packages/") and _os.path.isdir(folder) and name in _os.listdir(folder):
+        with open(_os.path.join(folder, name), "rb") as file:
+            return "text/javascript", file.read()
+    raise _Refuse(404, "not found")
+
+
+def _check_visitor(address, headers):
+    # Stops another website pointing its own address at this server
+    if headers.get("host", "").rsplit(":", 1)[0].lower() not in _hosts:
+        raise _Refuse(403, "wrong host")
+    if _online:
+        # The hosting company's server adds the visitor's address at the end
+        visitor = headers.get("x-forwarded-for", address).split(",")[-1].strip()
+        minute = int(_time.monotonic() // 60)
+        if _visits.get("minute") != minute:
+            _visits.clear()
+            _visits["minute"] = minute
+        _visits[visitor] = _visits.get(visitor, 0) + 1
+        if _visits[visitor] > _CALLS_PER_MINUTE:
+            raise _Refuse(429, "too many requests. Wait a minute")
+
+
+def _answer(connection, address):
+    status, kind, body = 200, "application/json", b""
+    end = _time.monotonic() + _MAX_SECONDS
+    try:
+        try:
+            if len(_connections) > _MAX_CONNECTIONS:
+                raise _Refuse(503, "the server is busy")
+            method, path, headers, body = _read_head(connection, end)
+            if method == "GET":
+                _check_visitor(address, {"host": headers.get("host", "")} if not _online else headers)
+                kind, body = _file(path)
+            elif method == "POST":
+                _check_visitor(address, headers)
+                body = _call(connection, path, headers, body, end)
+            else:
+                raise _Refuse(405, "use GET or POST")
+        except _Refuse as problem:
+            status, message = problem.args
+            body = _json().dumps({"error": message}).encode()
+        head = (
+            f"HTTP/1.1 {status} {_STATUS[status]}\r\nContent-Type: {kind}; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
+            "Referrer-Policy: no-referrer\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+        )
+        connection.settimeout(_MAX_SECONDS)
+        connection.sendall(head.encode() + body)
+        # Closing while the browser is still sending would lose the answer
+        connection.shutdown(_socket.SHUT_WR)
+        connection.settimeout(1)
+        for _ in range(64):
+            if not connection.recv(65536):
+                break
+    except OSError:
+        pass  # the visitor left
+    finally:
+        connection.close()
+        _connections.pop()
+
+
+def _start(port, hosts=()):
+    global _online
+    _online = bool(hosts)
+    _hosts.extend(host.lower() for host in hosts)
+    server = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    # Windows would let two programs share one port, and requests could reach the wrong one
+    if _sys.platform != "win32":
+        server.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    try:
+        server.bind(("0.0.0.0" if _online else "127.0.0.1", port))
     except OSError:
         _sys.exit(f"port {port} is already used. Stop the other program, or pick another: --port {port + 1}")
-    print(f"running at http://127.0.0.1:{server.server_port} (Ctrl+C to stop)", flush=True)
+    server.listen(128)
+    print(f"running at http://127.0.0.1:{server.getsockname()[1]} (Ctrl+C to stop)", flush=True)
+    _thread.start_new_thread(_json, ())
+    # Waking up now and then lets Ctrl+C work on Windows
+    server.settimeout(0.5)
     try:
-        server.serve_forever()
+        while True:
+            try:
+                number, address = server._accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                continue  # the visitor left before we answered
+            _connections.append(None)
+            _thread.start_new_thread(_answer, (_socket.socket(fileno=number), address[0]))
     except KeyboardInterrupt:
         pass
 
 
 if __name__ == "__main__":
-    _start(int(_sys.argv[1]) if len(_sys.argv) > 1 else 8000)
+    # server.py [port] [web address...]. A web address puts it online
+    _start(int(_sys.argv[1]) if len(_sys.argv) > 1 else int(_os.environ.get("PORT", 8000)), _sys.argv[2:])

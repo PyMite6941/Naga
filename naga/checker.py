@@ -9,7 +9,7 @@ PACKAGE = re.compile(r"(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*", re.ASCI
 # Words from Python and JavaScript, and what to write instead
 HABITS = {
     "True": "true", "False": "false", "None": "null", "undefined": "null",
-    "console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
+    "throw": "fail(message)", "raise": "fail(message)", "console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
 }  # fmt: skip
 BIGGEST_NUMBER = 9_007_199_254_740_991
 
@@ -18,32 +18,50 @@ def count(number, thing):
     return f"{number} {thing}" if number == 1 else f"{number} {thing}s"
 
 
-def check(tree):
-    return Checker(tree).check()
+def check(tree, needs_main=True):
+    return Checker(tree, needs_main).check()
 
 
 class Checker:
-    def __init__(self, tree):
+    def __init__(self, tree, needs_main=True):
+        self.needs_main = needs_main
         self.tree = tree
-        self.top = {}  # name -> import or function node
+        self.top = {}  # name -> import, function or shared variable
         self.scopes = []
         self.side = None
         self.loops = 0
 
     def check(self):
-        _, _, imports, functions = self.tree
+        _, _, imports, functions, shared = self.tree
         for item in imports:
             self.import_(item)
         for item in functions:
             self.add_top(item[3], item)
+        for item in shared:
+            # Checked in order, so each one can only use the ones above it
+            _, line, self.side, name, value = item
+            self.scopes = [{}]
+            self.expr(value)
+            if self.side == "client" and self.calls_server(value):
+                raise NagaError(line, "a client let can't call a server fn. Set it to null, and load it in main.")
+            self.add_top(name, item)
         for item in functions:
             self.function(item)
+        if not self.needs_main:
+            return self.tree
         main = self.top.get("main")
-        if main is None or main[0] != "fn" or main[2] != "client":
-            raise NagaError(1, "every program needs a 'client fn main()'. That is where it starts.")
+        if main is None or main[0] != "fn":
+            raise NagaError(1, "every program needs a 'client fn main()' for a page, or a 'server fn main()' for the terminal.")
         if main[4]:
             raise NagaError(main[1], "main can't have parameters, because nothing calls it with values.")
         return self.tree
+
+    def calls_server(self, item):
+        if not isinstance(item, (tuple, list)):
+            return False
+        if item[:1] == ("call",) and item[2][0] == "name" and self.top.get(item[2][2], " ")[0] == "fn":
+            return True
+        return any(self.calls_server(part) for part in item)
 
     def import_(self, item):
         kind, line, package, alias = item
@@ -119,10 +137,17 @@ class Checker:
         elif kind == "for":
             self.expr(item[3])
             self.loop(item[4], item[2], line)
+        elif kind == "try":
+            self.block(item[2])
+            self.block(item[4], item[3], line)
         elif kind == "assign":
             target = item[2]
             if target[0] == "name" and self.find(target[2]) is None:
                 name = target[2]
+                if name in self.top and self.top[name][0] == "shared":
+                    self.expr(target)
+                    self.expr(item[3])
+                    return
                 if name in self.top or name in BUILTINS:
                     raise NagaError(line, f"'{name}' is a function or an import, so it can't be changed.")
                 raise NagaError(line, f"'{name}' doesn't exist here. Create it first: let {name} = ...")
@@ -130,7 +155,7 @@ class Checker:
             self.expr(item[3])
         elif kind == "expr":
             self.expr(item[2])
-        elif not self.loops:
+        elif kind != "type" and not self.loops:
             raise NagaError(line, f"'{kind}' only works inside a loop.")
 
     # Expressions
@@ -170,7 +195,7 @@ class Checker:
     def call(self, item):
         _, line, function, arguments = item
         name = function[2] if function[0] == "name" and self.find(function[2]) is None else None
-        if name in BUILTINS:
+        if name in BUILTINS and name not in self.top:
             sides, least, most = BUILTINS[name]
             if self.side not in sides:
                 other = {"show": "print(x)", "print": "show(x)"}.get(name)
@@ -209,6 +234,8 @@ class Checker:
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")
+        if item[0] == "shared" and item[2] != self.side:
+            raise NagaError(line, f"'{name}' is a {item[2]} let, so a {self.side} fn can't use it. Pass the value in instead.")
         if item[0] == "fn" and item[2] != self.side:
             fix = "Wrap it in a client fn first." if self.side == "client" else "Return a value to the client instead."
             raise NagaError(line, f"'{name}' is a {item[2]} fn, so a {self.side} fn can't pass it around. {fix}")
