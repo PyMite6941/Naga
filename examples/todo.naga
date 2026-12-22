@@ -1,0 +1,38 @@
+# A to-do list. The tasks are saved on the server, so they are still there after a refresh
+import python json
+import python pathlib
+
+server fn load() {
+    let file = pathlib.Path("todo.json")
+    if not file.exists() { return [] }
+    return json.loads(file.read_text("utf-8"))
+}
+
+server fn save(tasks) {
+    pathlib.Path("todo.json").write_text(json.dumps(tasks), "utf-8")
+}
+
+client fn main() {
+    draw()
+}
+
+client fn draw() {
+    clear()
+    let tasks = load()
+    if not tasks { show("Nothing to do!") }
+    for task in tasks { show("- " + task) }
+
+    let box = input("New task")
+    button("Add", add, box)
+    button("Clear all", clear_all)
+}
+
+client fn add(box) {
+    if value(box) { save(load() + [value(box)]) }
+    draw()
+}
+
+client fn clear_all() {
+    save([])
+    draw()
+}

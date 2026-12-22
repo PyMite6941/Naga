@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Naga: a cobra hood with curly braces on it">
+<title>Naga: a cobra hood with curly braces on it</title>
+<path d="M128 20C160 20 172 40 186 62C206 92 220 112 210 142C200 172 168 176 160 236H96C88 176 56 172 46 142C36 112 50 92 70 62C84 40 96 20 128 20Z" fill="#12806A"/>
+<circle cx="108" cy="58" r="8" fill="#F0A830"/><circle cx="148" cy="58" r="8" fill="#F0A830"/>
+<path d="M110 98C96 98 96 108 96 116C96 126 92 132 82 132C92 132 96 138 96 148C96 156 96 166 110 166M146 98C160 98 160 108 160 116C160 126 164 132 174 132C164 132 160 138 160 148C160 156 160 166 146 166" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="11"/>
+</svg>

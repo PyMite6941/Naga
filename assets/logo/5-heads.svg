@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Naga: a serpent with five heads">
+<title>Naga: a serpent with five heads</title>
+<path d="M110 214C96 176 58 176 38 146" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="26"/>
+<g transform="translate(36 140) rotate(-52)"><path d="M0 -30C14 -30 22 -14 22 2C22 16 12 22 0 22C-12 22 -22 16 -22 2C-22 -14 -14 -30 0 -30Z" fill="#12806A"/><circle cx="-8" cy="-4" r="4.5" fill="#fff"/><circle cx="8" cy="-4" r="4.5" fill="#fff"/></g>
+<path d="M146 214C160 176 198 176 218 146" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="26"/>
+<g transform="translate(220 140) rotate(52)"><path d="M0 -30C14 -30 22 -14 22 2C22 16 12 22 0 22C-12 22 -22 16 -22 2C-22 -14 -14 -30 0 -30Z" fill="#12806A"/><circle cx="-8" cy="-4" r="4.5" fill="#fff"/><circle cx="8" cy="-4" r="4.5" fill="#fff"/></g>
+<path d="M118 214C112 150 88 128 76 92" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="26"/>
+<g transform="translate(74 84) rotate(-24)"><path d="M0 -30C14 -30 22 -14 22 2C22 16 12 22 0 22C-12 22 -22 16 -22 2C-22 -14 -14 -30 0 -30Z" fill="#F0A830"/><circle cx="-8" cy="-4" r="4.5" fill="#0B2A26"/><circle cx="8" cy="-4" r="4.5" fill="#0B2A26"/></g>
+<path d="M138 214C144 150 168 128 180 92" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#F0A830" stroke-width="26"/>
+<g transform="translate(182 84) rotate(24)"><path d="M0 -30C14 -30 22 -14 22 2C22 16 12 22 0 22C-12 22 -22 16 -22 2C-22 -14 -14 -30 0 -30Z" fill="#F0A830"/><circle cx="-8" cy="-4" r="4.5" fill="#0B2A26"/><circle cx="8" cy="-4" r="4.5" fill="#0B2A26"/></g>
+<path d="M128 214V66" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="26"/>
+<g transform="translate(128 56) rotate(0)"><path d="M0 -30C14 -30 22 -14 22 2C22 16 12 22 0 22C-12 22 -22 16 -22 2C-22 -14 -14 -30 0 -30Z" fill="#12806A"/><circle cx="-8" cy="-4" r="4.5" fill="#fff"/><circle cx="8" cy="-4" r="4.5" fill="#fff"/></g>
+<path d="M92 226H164" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="#12806A" stroke-width="28"/>
+</svg>
