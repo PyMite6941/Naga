@@ -1,0 +1,259 @@
+import decimal as _decimal
+import json as _json
+
+_PLAIN = (int, float, str, bool, type(None), list, dict)
+
+
+def _num(x):
+    return type(x) in (int, float)
+
+
+def _whole(x):
+    return _num(x) and x == x and abs(x) != float("inf") and x == int(x)
+
+
+def _own(a, b):
+    # Things from python packages (arrays, dates...) follow their own rules
+    return type(a) not in _PLAIN or type(b) not in _PLAIN
+
+
+def _add(a, b):
+    if (_num(a) and _num(b)) or (type(a) is type(b) and type(a) in (str, list)) or _own(a, b):
+        return a + b
+    if str in (type(a), type(b)):
+        raise TypeError("+ can't join text and something else. Use str(x) first")
+    raise TypeError("+ needs two numbers, two strings or two lists")
+
+
+def _grow(a, b):
+    # += adds to the same list instead of making a new one
+    if type(a) is list and type(b) is list:
+        a.extend(b)
+        return a
+    return _add(a, b)
+
+
+def _sub(a, b):
+    if (_num(a) and _num(b)) or _own(a, b):
+        return a - b
+    raise TypeError("- needs two numbers")
+
+
+def _mul(a, b):
+    if (_num(a) and _num(b)) or _own(a, b):
+        return a * b
+    if type(b) in (str, list):
+        a, b = b, a
+    if type(a) in (str, list) and _whole(b):
+        return a * int(b)
+    raise TypeError("* needs two numbers, or text or a list and a whole number")
+
+
+def _div(a, b):
+    if _own(a, b):
+        return a / b
+    if not (_num(a) and _num(b)):
+        raise TypeError("/ needs two numbers")
+    if b == 0:
+        raise ValueError("division by zero")
+    return a / b
+
+
+def _mod(a, b):
+    if _own(a, b):
+        return a % b
+    if not (_num(a) and _num(b)):
+        raise TypeError("% needs two numbers")
+    if b == 0:
+        raise ValueError("division by zero")
+    return a % b
+
+
+def _floor(a, b):
+    if _own(a, b):
+        return a // b
+    if not (_num(a) and _num(b)):
+        raise TypeError("// needs two numbers")
+    if b == 0:
+        raise ValueError("division by zero")
+    return a // b
+
+
+def _neg(a):
+    if _num(a) or type(a) not in _PLAIN:
+        return -a
+    raise TypeError("- needs a number")
+
+
+def _comparable(a, b):
+    if not ((_num(a) and _num(b)) or (type(a) is str and type(b) is str) or _own(a, b)):
+        raise TypeError("< and > need two numbers or two strings")
+
+
+def _less(a, b):
+    _comparable(a, b)
+    return bool(a < b)
+
+
+def _more(a, b):
+    _comparable(a, b)
+    return bool(a > b)
+
+
+def _less_eq(a, b):
+    _comparable(a, b)
+    return bool(a <= b)
+
+
+def _more_eq(a, b):
+    _comparable(a, b)
+    return bool(a >= b)
+
+
+def _eq(a, b):
+    if (_num(a) and _num(b)) or _own(a, b):
+        return bool(a == b)
+    if type(a) is not type(b):
+        return False
+    if type(a) is list:
+        return len(a) == len(b) and all(_eq(x, y) for x, y in zip(a, b))
+    if type(a) is dict:
+        return a.keys() == b.keys() and all(_eq(a[key], b[key]) for key in a)
+    return a == b
+
+
+def _place(box, key):
+    if _whole(key) and -len(box) <= key < len(box):
+        return int(key)
+    raise ValueError("index out of range")
+
+
+def _get(box, key):
+    if type(box) is dict:
+        if type(key) is not str:
+            raise TypeError("dictionary keys must be strings")
+        if key in box:
+            return box[key]
+        raise ValueError(f"key not found: {key}")
+    if type(box) in (list, str, tuple):
+        return box[_place(box, key)]
+    if type(box) in _PLAIN:
+        raise TypeError("[ ] needs a list, a string or a dictionary")
+    return box[key]
+
+
+def _slice(box, start, stop):
+    if not all(x is None or _whole(x) for x in (start, stop)):
+        raise TypeError("[ : ] needs whole numbers")
+    if type(box) in (int, float, bool, type(None), dict):
+        raise TypeError("[ : ] needs a list or a string")
+    return box[None if start is None else int(start) : None if stop is None else int(stop)]
+
+
+def _has(x, box):
+    if type(box) in (list, tuple):
+        return any(_eq(x, item) for item in box)
+    if type(box) is str and type(x) is not str:
+        raise TypeError("only text can be in a string")
+    if type(box) is dict:
+        return type(x) is str and x in box
+    if type(box) in (int, float, bool, type(None)):
+        raise TypeError("in needs a list, a string or a dictionary")
+    return bool(x in box)
+
+
+def _set(box, key, value):
+    if type(box) is dict:
+        if type(key) is not str:
+            raise TypeError("dictionary keys must be strings")
+        box[key] = value
+    elif type(box) is list:
+        box[_place(box, key)] = value
+    elif type(box) in _PLAIN:
+        raise TypeError("only a list or a dictionary can be changed with [ ]")
+    else:
+        box[key] = value
+
+
+def _iter(x):
+    if type(x) is dict:
+        return list(x)
+    if type(x) in (int, float, bool, type(None)):
+        raise TypeError("for needs a list, a string or a dictionary")
+    return x
+
+
+def _steps(start, stop=None, step=1):
+    if stop is None:
+        start, stop = 0, start
+    if not (_whole(start) and _whole(stop) and _whole(step)):
+        raise TypeError("range needs whole numbers")
+    if step == 0:
+        raise ValueError("range can't move in steps of 0")
+    return range(int(start), int(stop), int(step))
+
+
+def _range(*numbers):
+    return list(_steps(*numbers))
+
+
+def _len(x):
+    if type(x) in (int, float, bool, type(None)):
+        raise TypeError("len needs a list, a string or a dictionary")
+    return len(x)
+
+
+def _push(box, x):
+    if type(box) is not list:
+        raise TypeError("push needs a list")
+    box.append(x)
+
+
+def _number_text(x):
+    # Writes numbers the way JavaScript does: 2 and not 2.0
+    if type(x) is int:
+        return str(x)
+    if x != x:
+        return "NaN"
+    if abs(x) == float("inf"):
+        return "Infinity" if x > 0 else "-Infinity"
+    if x == 0:
+        return "0"
+    _, digits, power = _decimal.Decimal(repr(abs(x))).as_tuple()
+    text = "".join(map(str, digits)).lstrip("0")
+    point = len(text) + power
+    text = text.rstrip("0")
+    if len(text) <= point <= 21:
+        text += "0" * (point - len(text))
+    elif 0 < point <= 21:
+        text = text[:point] + "." + text[point:]
+    elif -6 < point <= 0:
+        text = "0." + "0" * -point + text
+    else:
+        sign = "+" if point > 0 else "-"
+        text = text[0] + ("." + text[1:] if len(text) > 1 else "") + f"e{sign}{abs(point - 1)}"
+    return "-" + text if x < 0 else text
+
+
+def _str(x):
+    return x if type(x) is str else _inside(x)
+
+
+def _inside(x):
+    if type(x) is str:
+        return _json.dumps(x, ensure_ascii=False)
+    if type(x) is bool:
+        return "true" if x else "false"
+    if x is None:
+        return "null"
+    if _num(x):
+        return _number_text(x)
+    if type(x) in (list, tuple):
+        return "[" + ", ".join(map(_inside, x)) + "]"
+    if type(x) is dict:
+        return "{" + ", ".join(f"{_inside(key)}: {_inside(value)}" for key, value in x.items()) + "}"
+    return str(x)
+
+
+def _print(x):
+    print(_str(x), flush=True)
