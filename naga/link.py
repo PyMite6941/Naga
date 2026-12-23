@@ -8,7 +8,7 @@ import os
 from naga.checker import check
 from naga.errors import NagaError
 from naga.lexer import lex
-from naga.parser import node, parse
+from naga.parser import Node, node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 # A page can't call these directly. Otherwise a visitor could pick any file or address
@@ -72,7 +72,7 @@ class Linker:
 
     def link(self, tree, prefix=None):
         """Gives back the tree with every library name written in full."""
-        _, line, imports, functions, shared = tree
+        _, line, imports, functions, shared, classes = tree
         found = next((item for item in imports if item[0] == "private"), None)
         if found:
             if prefix:
@@ -87,18 +87,22 @@ class Linker:
         for item in imports:
             if item[0] == "import_naga":
                 library, inside = self.library(item[2], item[1])
-                sides = {x[3]: x for x in [*inside[3], *inside[4]]}
+                sides = {x[3]: x for x in [*inside[3], *inside[4], *inside[5]]}
                 names[item[3]] = library, sides
             else:
                 kept.append(item)
+        if self.private and (found or not self.is_own(prefix)):
+            tree = self.keep_page(tree, names)
+            _, line, _, functions, shared, classes = tree
         if not names and not prefix:
             return tree
-        own = {item[3] for item in [*imports, *functions, *shared] if item[3] not in names} if prefix else set()
+        own = {item[3] for item in [*imports, *functions, *shared, *classes] if item[3] not in names} if prefix else set()
+        own -= {"self", "super"}  # these mean something else in a class
         rename = Renamer(prefix, own, names)
-        for item in [*kept, *functions, *shared]:
+        for item in [*kept, *functions, *shared, *classes]:
             rename.check_new(item[3], item[1], names)
         rename.built_in = {name for path, (name, _) in self.libraries.items() if os.path.dirname(path) == OWN}
-        for item in functions:
+        for item in [*functions, *(method for item in classes for method in item[6])]:
             for parameter in item[4]:
                 rename.check_new(parameter, item[1], [*names, *own])
         return (
@@ -106,32 +110,57 @@ class Linker:
             [(*item[:3], rename.full(item[3])) for item in kept],
             [(*item[:3], rename.full(item[3]), item[4], rename.body(item[5], item[2])) for item in functions],
             [(*item[:3], rename.full(item[3]), rename.expr(item[4], item[2])) for item in shared],
+            [
+                (
+                    *item[:3], rename.full(item[3]), rename.expr(item[4], item[2]), rename.expr(item[5], item[2]),
+                    [(*method[:5], rename.body(method[5], item[2])) for method in item[6]],
+                )
+                for item in classes
+            ],
         )  # fmt: skip
 
     def keep_private(self, tree):
         """Refuses everything that could send something to another computer."""
-        names = set()
-        for kind, line, package, alias in tree[2]:
+        for kind, line, package, _ in tree[2]:
             if kind == "import_python":
                 raise NagaError(line, f"a private program can't use Python packages, because '{package}' could go online by itself.")
             if kind == "import_js":
                 raise NagaError(line, "a private program can't use js imports, because they could go online by themselves.")
-            if kind == "import_naga":
-                names.add(alias)
-                if package == "internet" and os.path.dirname(self.find(package, line)) == OWN:
-                    raise NagaError(line, "a private program can't use the internet.")
-        for item in [*tree[3], *tree[4]]:
-            if item[2] == "client":
-                self.keep_page(item[4:], names)
+            if kind == "import_naga" and package == "internet" and os.path.dirname(self.find(package, line)) == OWN:
+                raise NagaError(line, "a private program can't use the internet.")
 
-    def keep_page(self, item, names):
-        if not isinstance(item, (tuple, list)):
-            return
-        if len(item) == 4 and item[0] == "attr" and type(item[1]) is int:
-            if item[3] not in HARMLESS and not (item[2][0] == "name" and item[2][2] in names):
-                raise NagaError(item[1], f"a private program can't use .{item[3]} on the page, because it could reach the whole browser.")
-        for part in item:
-            self.keep_page(part, names)
+    def is_own(self, name):
+        return name and os.path.dirname(self.find(name, 1)) == OWN
+
+    def keep_page(self, tree, names):
+        """Only lets the page's code use harmless names after a dot, and what the program's own objects have."""
+        members = {
+            part[2] if part[0] == "field" else part[3]
+            for inside in [tree, *(library for _, library in self.libraries.values())]
+            for item in inside[5]
+            for part in [*item[5], *item[6]]
+        }
+
+        def look(item):
+            if type(item) is list:
+                return [look(part) for part in item]
+            if not isinstance(item, tuple):
+                return item
+            if len(item) == 4 and item[0] == "attr" and type(item[1]) is int and item[3] not in HARMLESS:
+                box = item[2]
+                if not (box[0] == "name" and (box[2] in names or box[2] == "super")):
+                    if item[3] not in members:
+                        raise NagaError(item[1], f"a private program can't use .{item[3]} on the page, because it could reach the whole browser.")
+                    # Checked again when it runs, because something from the browser could have the same name
+                    item = Node(("attr", item[1], Node(("mine", box[1], look(box))), item[3]))
+                    item.depth = item[2].depth = box.depth
+                    return item
+            result = type(item)(map(look, item))
+            if type(item) is Node:
+                result.depth = item.depth
+            return result
+
+        return (*tree[:3], *([look(item) if item[2] in ("client", "both") else item for item in part] for part in tree[3:]))
 
     def program(self, text):
         return self.combine(self.link(parse(lex(text))))
@@ -150,13 +179,28 @@ class Linker:
                 if name in everything:
                     wanted.add(name)
                     waiting.append(everything[name])
-        parts = [[], [], []]
+        parts = [[], [], [], []]
         for _, inside in self.libraries.values():
             for whole, more in zip(parts, inside[2:]):
                 whole += [item for item in more if item[3] in wanted]
         for whole, more in zip(parts, tree[2:]):
             whole += more
         return ("program", 1, *parts)
+
+
+def in_order(classes):
+    """The classes, with each one after the class that it extends."""
+    by_name, result = {item[3]: item for item in classes}, []
+
+    def add(item):
+        if item not in result:
+            if item[4] is not None and item[4][2] in by_name:
+                add(by_name[item[4][2]])
+            result.append(item)
+
+    for item in classes:
+        add(item)
+    return result
 
 
 def names_in(item, found):

@@ -5,7 +5,7 @@ LEVELS |= dict.fromkeys(("==", "!=", "<", ">", "<=", ">="), 4)
 
 def write_naga(tree):
     _, _, imports, functions, shared, *rest = tree
-    comments = rest[0] if rest else {}
+    comments = next((part for part in rest if type(part) is dict), {})
     lines = [f"# {text}".rstrip() for text in comments.get("", [])]
     for kind, _, package, alias in imports:
         if kind == "import_naga":

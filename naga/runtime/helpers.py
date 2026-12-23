@@ -3,6 +3,79 @@ import sys as _sys
 _PLAIN = (int, float, str, bool, type(None), list, dict)
 
 
+class _Object:
+    # What every class in a Naga program extends. __naga__ has the name, the side, and the first value of every variable
+    __naga__ = ("", "both", {})
+
+    def __init__(self, *given):
+        self.__fill__({} if hasattr(self, "init") else dict(zip(self.__naga__[2], given)))
+        if hasattr(self, "init"):
+            self.init(*given)
+
+    def __fill__(self, given):
+        for name, first in self.__naga__[2].items():
+            self.__dict__[name] = given[name] if name in given else first and first()
+
+    def __getattr__(self, name):
+        raise AttributeError(f".{name} doesn't exist here")
+
+    def __setattr__(self, name, value):
+        if name not in self.__naga__[2]:
+            raise AttributeError(f".{name} can't be changed here" if hasattr(self, name) else f".{name} doesn't exist here")
+        self.__dict__[name] = value
+
+
+_classes = {}
+
+
+def _class(name, above, side, firsts, methods):
+    def method(word, run, amount):
+        def call(self, *given):
+            if len(given) != amount:
+                raise TypeError(f"'{word}' needs {amount} argument{'' if amount == 1 else 's'}")
+            return run(self, *given)
+
+        return call
+
+    inside = {word: method(word, *found) for word, found in methods.items()}
+    made = type(name, (above,), {**inside, "__naga__": (name, side, {**above.__naga__[2], **firsts})})
+    _classes[name] = made
+    return made
+
+
+# Objects cross the network, and are saved, as a dictionary with the name of their class in it
+_MARK = "naga class"
+
+
+def _pack(x, saving=False):
+    if not isinstance(x, _Object):
+        raise TypeError
+    name, side, firsts = x.__naga__
+    if side != "both" and not saving:
+        raise _Local(f"'{name}' is a {side} class, so its objects can't be sent. Without the word '{side}', a class works on both sides.")
+    return {_MARK: name, **{field: getattr(x, field) for field in firsts}}
+
+
+class _Local(RuntimeError):
+    pass
+
+
+def _unpack(x, saving=False):
+    if not _classes:
+        return x
+    if type(x) is list:
+        return [_unpack(item, saving) for item in x]
+    if type(x) is not dict:
+        return x
+    x = {key: _unpack(value, saving) for key, value in x.items()}
+    made = _classes.get(x.get(_MARK)) if type(x.get(_MARK)) is str else None
+    if made is None or made.__naga__[1] != "both" and not saving:
+        return x
+    result = made.__new__(made)
+    result.__fill__(x)
+    return result
+
+
 def _num(x):
     return type(x) in (int, float)
 
@@ -13,7 +86,16 @@ def _whole(x):
 
 def _own(a, b):
     # Things from python packages (arrays, dates...) follow their own rules
-    return type(a) not in _PLAIN or type(b) not in _PLAIN
+    return _foreign(a) or _foreign(b)
+
+
+def _foreign(x):
+    return type(x) not in _PLAIN and not isinstance(x, _Object)
+
+
+def _single(x):
+    # Something without anything inside that [ ] or for could give
+    return type(x) in (int, float, bool, type(None)) or isinstance(x, _Object)
 
 
 def _add(a, b):
@@ -79,7 +161,7 @@ def _floor(a, b):
 
 
 def _neg(a):
-    if _num(a) or type(a) not in _PLAIN:
+    if _num(a) or _foreign(a):
         return -a
     raise TypeError("- needs a number")
 
@@ -136,7 +218,7 @@ def _get(box, key):
         raise ValueError(f"key not found: {key}")
     if type(box) in (list, str, tuple):
         return box[_place(box, key)]
-    if type(box) in _PLAIN:
+    if not _foreign(box):
         raise TypeError("[ ] needs a list, a string or a dictionary")
     return box[key]
 
@@ -144,7 +226,7 @@ def _get(box, key):
 def _slice(box, start, stop):
     if not all(x is None or _whole(x) for x in (start, stop)):
         raise TypeError("[ : ] needs whole numbers")
-    if type(box) in (int, float, bool, type(None), dict):
+    if type(box) is dict or _single(box):
         raise TypeError("[ : ] needs a list or a string")
     return box[None if start is None else int(start) : None if stop is None else int(stop)]
 
@@ -156,7 +238,7 @@ def _has(x, box):
         raise TypeError("only text can be in a string")
     if type(box) is dict:
         return type(x) is str and x in box
-    if type(box) in (int, float, bool, type(None)):
+    if _single(box):
         raise TypeError("in needs a list, a string or a dictionary")
     return bool(x in box)
 
@@ -168,7 +250,7 @@ def _set(box, key, value):
         box[key] = value
     elif type(box) is list:
         box[_place(box, key)] = value
-    elif type(box) in _PLAIN:
+    elif not _foreign(box):
         raise TypeError("only a list or a dictionary can be changed with [ ]")
     else:
         box[key] = value
@@ -177,7 +259,7 @@ def _set(box, key, value):
 def _iter(x):
     if type(x) is dict:
         return list(x)
-    if type(x) in (int, float, bool, type(None)):
+    if _single(x):
         raise TypeError("for needs a list, a string or a dictionary")
     return x
 
@@ -197,7 +279,7 @@ def _range(*numbers):
 
 
 def _len(x):
-    if type(x) in (int, float, bool, type(None)):
+    if _single(x):
         raise TypeError("len needs a list, a string or a dictionary")
     return len(x)
 
@@ -240,7 +322,8 @@ def _str(x):
     return x if type(x) is str else _inside(x)
 
 
-def _inside(x):
+def _inside(x, short=False):
+    # An object inside another one is only its name, because objects often know each other
     if type(x) is str:
         import json as _json
 
@@ -252,9 +335,12 @@ def _inside(x):
     if _num(x):
         return _number_text(x)
     if type(x) in (list, tuple):
-        return "[" + ", ".join(map(_inside, x)) + "]"
+        return "[" + ", ".join(_inside(item, short) for item in x) + "]"
     if type(x) is dict:
-        return "{" + ", ".join(f"{_inside(key)}: {_inside(value)}" for key, value in x.items()) + "}"
+        return "{" + ", ".join(f"{_inside(key)}: {_inside(value, short)}" for key, value in x.items()) + "}"
+    if isinstance(x, _Object):
+        name, _, firsts = x.__naga__
+        return name if short else f"{name} {_inside({field: getattr(x, field) for field in firsts}, True)}"
     return str(x)
 
 
@@ -264,7 +350,7 @@ def _fail(x):
 
 def _need_type(x, kind, name):
     kinds = {int: "num", float: "num", str: "str", bool: "bool", list: "list", dict: "dict", type(None): "null"}
-    found = kinds.get(type(x), "something else")
+    found = x.__naga__[0] if isinstance(x, _Object) else kinds.get(type(x), "something else")
     if found != kind:
         raise TypeError(f"'{name}' has to be a {kind}, but it got {found}")
 
@@ -305,7 +391,7 @@ def _kept(name, first):
     try:
         with open(_saved_file(), encoding="utf-8") as file:
             old = json.load(file)
-        return old[name] if name in old else first()
+        return _unpack(old[name], True) if name in old else first()
     except FileNotFoundError:
         return first()
     except (ValueError, TypeError):
@@ -320,7 +406,7 @@ def _keep():
     import os
 
     try:
-        text = json.dumps({name: read() for name, read in _saved.items()}, ensure_ascii=False, allow_nan=False)
+        text = json.dumps({name: read() for name, read in _saved.items()}, ensure_ascii=False, allow_nan=False, default=lambda x: _pack(x, True))
     except (TypeError, ValueError):
         raise RuntimeError("only numbers, strings, true/false, null, lists and dictionaries can be sent to the client") from None
     if text != _kept_text:

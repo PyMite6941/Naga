@@ -52,6 +52,20 @@ GROQ_API_KEY=your-key-here
 
 **Before you go online:** anyone who opens a page with `ai.chat` or `ai.ask` on it can use your AI and spend your money, and can change the instructions too. Put the call in your own `server fn`, and check who is asking with `accounts.who`.
 
+## ui
+
+Windows, tables, charts and forms, as objects. Only for the page. [Build an app](ui.md) shows all of them.
+
+```naga
+import naga ui
+
+client fn main() {
+    let window = ui.Window("Tea")
+    window.add(ui.Table([{"kind": "Green", "price": 3}, {"kind": "Black", "price": 2}]))
+    window.open()
+}
+```
+
 ## search
 
 Finds the parts of your own files that fit a question. It doesn't need an AI.
@@ -105,6 +119,7 @@ Only for server code.
 | `files.read(path)` | the text in a file |
 | `files.write(path, text)` | replaces a file |
 | `files.append(path, text)` | adds to the end |
+| `files.rows(path)` | the rows of a `.csv` file, as dictionaries. Numbers become numbers, except ones like `007` |
 | `files.load(path, other)` | a list or dictionary that was saved, or `other` if there's no file yet |
 | `files.save(path, data)` | saves a list or dictionary |
 | `files.exists(path)`, `files.names(folder)`, `files.delete(path)` | what they say |

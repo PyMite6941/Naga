@@ -67,27 +67,14 @@ type Server struct {
 
 func calledFunctions(tree *Tree) map[string]bool {
 	found := map[string]bool{}
-	var visit func(n *Node)
-	visit = func(n *Node) {
-		if n == nil {
-			return
-		}
-		if n.kind == nCall && n.a.kind == nName {
-			found[n.a.text] = true
-		}
-		visit(n.a)
-		visit(n.b)
-		visit(n.c)
-		for _, items := range [][]*Node{n.items, n.other} {
-			for _, item := range items {
-				visit(item)
-			}
-		}
-	}
-	for _, item := range tree.functions {
-		if item.side == "client" {
-			for _, n := range item.body {
-				visit(n)
+	for _, items := range [][]*Item{tree.functions, tree.classes} {
+		for _, item := range items {
+			if item.side == "client" {
+				walk(item.code(), func(n *Node) {
+					if n.kind == nCall && n.a.kind == nName {
+						found[n.a.text] = true
+					}
+				})
 			}
 		}
 	}
@@ -183,6 +170,9 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 		}
 	}()
 	message, failed := th.attempt(func() {
+		for i := range values {
+			values[i] = th.revive(values[i], false)
+		}
 		result := th.call(Value{p: fn}, values)
 		answer = writeJSON(th, []byte(`{"result": `), result, 0)
 		if len(s.live) > 0 {
@@ -223,6 +213,9 @@ func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, va
 		}
 	}()
 	message, failed := th.attempt(func() {
+		for i := range values {
+			values[i] = th.revive(values[i], false)
+		}
 		th.stream(fn, values, func(x Value) bool { return send(writeJSON(th, []byte(`{"value": `), x, 0)) })
 	})
 	if problem, broken := th.attempt(func() {

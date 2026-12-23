@@ -38,6 +38,9 @@ type Func struct {
 	body       []Stmt
 	native     func(th *Thread, a []Value) Value
 	id         int // for python
+
+	self   *Object // for a method that was taken from its object
+	method *Func
 }
 
 type Global struct{ v Value }
@@ -53,6 +56,7 @@ type Program struct {
 	functions   map[string]*Func
 	streams     map[string]bool // the functions with yield
 	globals     map[string]*Global
+	classes     map[string]*Class
 	linker      *Linker
 	folder      string
 	words       []string
@@ -66,7 +70,7 @@ type Program struct {
 }
 
 func newProgram(linker *Linker, folder string, words []string) *Program {
-	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, wake: make(chan struct{})}
+	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, classes: map[string]*Class{}, wake: make(chan struct{})}
 }
 
 // Unlocks, and tells the pages that something could have changed
@@ -87,6 +91,7 @@ type Thread struct {
 	ticks   int
 	line    *Line           // the connection to python, if it was used
 	context context.Context // ends when the visitor leaves, or nil
+	saving  bool            // is this for the file with saved variables?
 }
 
 const maxCalls = 10_000
@@ -223,6 +228,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 			}
 		}
 	}
+	p.defineClasses(tree.classes)
 	for _, item := range tree.functions {
 		if item.side == "server" {
 			p.define(item)
@@ -236,7 +242,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 	for _, item := range tree.shared {
 		if item.side != "client" {
 			if old := p.saved.old; item.side == "saved" && old != nil && old.find(item.name) >= 0 {
-				p.globals[item.name].v = old.values[old.find(item.name)]
+				p.globals[item.name].v = th.revive(old.values[old.find(item.name)], true)
 			} else {
 				p.globals[item.name].v = p.evaluate(th, item.value)
 			}
@@ -309,6 +315,7 @@ func (p *Program) evaluate(th *Thread, n *Node) Value {
 type compiler struct {
 	program *Program
 	slots   map[string]int // variable -> its place in the frame
+	class   *Class         // the class that this code is in
 }
 
 func (c *compiler) slot(name string) int {
@@ -515,8 +522,16 @@ func (c *compiler) assign(n *Node) Stmt {
 		return func(f *Frame) flow { global.v = value(f); return goOn }
 	case nAttr:
 		box, name := c.expr(n.a.a), n.a.text
+		if i := c.ownField(n.a); i >= 0 {
+			return func(f *Frame) flow { v := value(f); f.v[0].p.(*Object).fields[i] = v; return goOn }
+		}
 		return func(f *Frame) flow {
 			b, v := box(f), value(f)
+			switch b := b.p.(type) {
+			case *Object:
+				b.set(name, v)
+				return goOn
+			}
 			switch b.p.(type) {
 			case *PyObject:
 				f.th.python("setattr", name, b, v)
@@ -534,6 +549,16 @@ func (c *compiler) assign(n *Node) Stmt {
 		set(f.th, b, k, value(f))
 		return goOn
 	}
+}
+
+// The place of self.name, or -1. A class that extends this one has its own fields after these, so it's always the same
+func (c *compiler) ownField(n *Node) int {
+	if c.class != nil && n.a.kind == nName && n.a.text == "self" {
+		if i, found := c.class.places[n.text]; found {
+			return i
+		}
+	}
+	return -1
 }
 
 func (c *compiler) all(items []*Node) []Expr {
@@ -650,7 +675,12 @@ func (c *compiler) expr(n *Node) Expr {
 			stop = c.expr(n.c)
 		}
 		return func(f *Frame) Value { b, from := box(f), start(f); return slice(f.th, b, from, stop(f)) }
+	case nMine:
+		return c.expr(n.a)
 	case nAttr:
+		if i := c.ownField(n); i >= 0 {
+			return func(f *Frame) Value { return f.v[0].p.(*Object).fields[i] }
+		}
 		box, name := c.expr(n.a), n.text
 		return func(f *Frame) Value { return attribute(f.th, box(f), name) }
 	case nCall:
@@ -722,6 +752,10 @@ func (c *compiler) call(n *Node) Expr {
 		if _, found := builtins[n.a.text]; found {
 			return callBuiltin(n.a.text, arguments)
 		}
+		if c.program.classes[n.a.text] != nil {
+			name := n.a.text // looked up each time, because the shell can replace it
+			return func(f *Frame) Value { return f.th.make(f.th.program.classes[name], collect(f, arguments)) }
+		}
 		if fn := c.program.functions[n.a.text]; fn != nil {
 			return func(f *Frame) Value {
 				if fn.parameters != len(arguments) {
@@ -751,11 +785,29 @@ func collect(f *Frame, arguments []Expr) []Value {
 }
 
 func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
+	if n.a.a.kind == nName && n.a.a.text == "super" {
+		above, name := c.class.above, n.a.text
+		return func(f *Frame) Value { return f.th.callOn(f.v[0], above.method(name), collect(f, arguments)) }
+	}
 	box, name := c.expr(n.a.a), n.a.text
 	return func(f *Frame) Value {
 		b := box(f)
 		if isPython(b) {
 			return f.th.python("method", name, append([]Value{b}, collect(f, arguments)...)...)
+		}
+		if object, is := b.p.(*Object); is {
+			if fn := object.class.method(name); fn != nil {
+				if fn.parameters != len(arguments) {
+					fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+				}
+				inner := f.th.enter(fn.slots)
+				inner.v[0] = b
+				for i, argument := range arguments {
+					inner.v[i+1] = argument(f)
+				}
+				return fn.run(inner)
+			}
+			return f.th.call(object.get(name), collect(f, arguments))
 		}
 		method := findMethod(b, name)
 		return method(f.th, b, collect(f, arguments))

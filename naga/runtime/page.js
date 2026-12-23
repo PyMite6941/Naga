@@ -7,14 +7,124 @@ function _element(tag, text, parent = _parent ?? document.body) {
     return element;
 }
 function _show(x) {
+    if (_foreign(x) && typeof x.nodeType === "number") {
+        (_parent ?? document.body).append(x);
+        return x;
+    }
+    if (_own(x) && typeof x.draw === "function") return _place_object(x);
     return _element("p", _str(x)); // so the program can change it later
+}
+
+// Objects with a draw function. Each one has a box on the page, and is drawn again when something it holds changes
+let _page_lets = () => [];
+let _drawing = null, _waiting = false;
+const _boxes = new WeakMap(), _placed = new Set();
+function _place_object(x) {
+    if (!_boxes.has(x)) {
+        const names = [];
+        for (let made = x.constructor; made._name; made = Object.getPrototypeOf(made)) names.push(made._name.replace(".", "-"));
+        const box = _element("div", "");
+        box.className = names.join(" ");
+        _boxes.set(x, { box, seen: null });
+    }
+    const { box } = _boxes.get(x);
+    (_parent ?? document.body).append(box);
+    _placed.add(x);
+    _touch();
+    return box;
+}
+function _changing(x) {
+    if (x === _drawing) throw new Error("draw can't change the object, because every change draws it again. Do it in another fn.");
+}
+// Many changes right after each other are drawn once
+function _touch() {
+    if (_waiting || _placed.size === 0) return;
+    _waiting = true;
+    setTimeout(() => _draw_changed().catch(_report).finally(() => { _waiting = false; }), 0);
+}
+async function _draw_changed() {
+    // Drawing one can add others, and this loop reaches those too
+    for (const x of _placed) {
+        const view = _boxes.get(x);
+        if (!view.box.isConnected) continue;
+        const now = _look(x);
+        if (now !== view.seen) {
+            view.seen = now;
+            await _draw(x, view.box);
+        }
+    }
+    for (const x of _placed) if (!_boxes.get(x).box.isConnected) _placed.delete(x);
+}
+// Text that's different when something the object holds is different
+const _numbers_of = new WeakMap();
+let _last_number = 0;
+function _number_of(x) {
+    if (!_numbers_of.has(x)) _numbers_of.set(x, ++_last_number);
+    return _numbers_of.get(x);
+}
+function _look(x) {
+    const met = new Set();
+    try {
+        return JSON.stringify([_live_version, _page_lets(), x], (key, value) => {
+            if (_num(value) && !Number.isFinite(value)) return String(value);
+            if (typeof value !== "object" && typeof value !== "function" || value === null || Array.isArray(value) || _dict(value)) return value;
+            if (!_own(value) || met.has(value)) return "#" + _number_of(value);
+            met.add(value);
+            return { ...value, "": _number_of(value) };
+        });
+    } catch {
+        return null; // a list that holds itself
+    }
+}
+async function _draw(x, box) {
+    // Text that someone is typing, and the place they're at, have to survive this
+    const old = _controls(box), at = old.indexOf(document.activeElement);
+    const made = document.createElement("div"), before = _parent;
+    _parent = made;
+    _drawing = x;
+    try {
+        await x.draw();
+    } catch (error) {
+        _report(error);
+    } finally {
+        _parent = before;
+        _drawing = null;
+    }
+    const now = _controls(made);
+    box.replaceChildren(...made.childNodes);
+    now.forEach((control, i) => {
+        const older = old[i];
+        const given = _state(control);
+        if (older && older !== control && older.type === control.type && _label(older) === _label(control)) {
+            if (_given.get(older) === given && _state(older) !== given) _state(control, _state(older));
+        }
+        if (older !== control) _given.set(control, given);
+    });
+    if (at >= 0 && now[at] && _label(now[at]) === _label(old[at])) {
+        now[at].focus();
+        if (old[at] !== now[at] && _text(old[at].value) && typeof old[at].selectionStart === "number") {
+            now[at].setSelectionRange(old[at].selectionStart, old[at].selectionEnd);
+        }
+    }
+}
+const _given = new WeakMap(); // what a control had in it before anyone used it
+const _controls = box => [...(box.querySelectorAll?.("input, select, textarea, button") ?? [])];
+const _label = control => control.labels?.[0]?.firstChild?.textContent ?? control.textContent;
+function _state(control, value) {
+    const name = control.type === "checkbox" || control.type === "radio" ? "checked" : "value";
+    return value === undefined ? control[name] : (control[name] = value);
 }
 function _report(error) {
     console.error(error);
+    const missing = /\.(\w+) is not a function$/.exec(error?.message);
+    if (missing) error = `there is no .${missing[1]}() here. In a client fn, text and lists have JavaScript's functions, and a dictionary has none`;
     _element("p", "Error: " + (error?.message ?? error)).className = "error";
 }
 function _button(text, run, ...values) {
     if (typeof run !== "function") throw new Error("button needs a client fn, like button(\"Go\", save)");
+    if (run._needs !== undefined && run._needs !== values.length) {
+        throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, but this button gives it ${values.length}`);
+    }
     const button = _element("button", _str(text));
     // Off while it runs, so a double click can't do the work twice
     button.addEventListener("click", async () => {
@@ -25,8 +135,9 @@ function _button(text, run, ...values) {
             _report(error);
         }
         button.disabled = false;
+        _touch();
     });
-    return null;
+    return button;
 }
 function _input(text) {
     const label = _element("label", _str(text) + " ");
@@ -43,6 +154,7 @@ function _clear() {
 }
 
 async function _ask_server(name, values) {
+    if (_drawing !== null) throw new Error("draw can't call a server fn, because it runs again and again. Call it in another fn, and keep the answer in a variable of the class.");
     if (_parent !== null) throw new Error("a live block can't call a server fn, because it runs again and again. Use a live let instead.");
     const body = JSON.stringify(values.map(_sendable));
     try {
@@ -59,7 +171,7 @@ async function _call_server(name, values) {
     const answer = await reply.json().catch(_no_server);
     if ("live" in answer) await _use_live(answer.live);
     if ("error" in answer) throw new Error(answer.error);
-    return answer.result;
+    return _receive(answer.result);
 }
 // For a server fn with yield. Every line of the answer is JSON, and the last one has no value in it
 async function* _stream_server(name, values) {
@@ -78,7 +190,7 @@ async function* _stream_server(name, values) {
                 if ("live" in news) await _use_live(news.live);
                 if ("error" in news) throw new Error(news.error);
                 if (!("value" in news)) return;
-                yield news.value;
+                yield await _receive(news.value);
             }
         }
     } finally {
@@ -90,14 +202,17 @@ async function* _stream_server(name, values) {
 let _live = {}, _live_version = -1, _blocks = [];
 const _live_get = name => _live[name];
 function _freeze(x) {
-    if (typeof x === "object" && x !== null) Object.values(Object.freeze(x)).forEach(_freeze);
+    if (typeof x === "object" && x !== null) Object.values(Object.freeze(x)).forEach(_freeze); // objects too
     return x;
 }
 async function _use_live(news) {
     // An older message can arrive after a newer one
     if (news.version <= _live_version) return;
     _live_version = news.version;
-    _live = _freeze(news.values);
+    const values = await _receive(news.values);
+    if (news.version !== _live_version) return;
+    _live = _freeze(values);
+    _touch();
     for (const run of [..._blocks]) await run();
 }
 function _start_live() {
@@ -130,5 +245,6 @@ async function _every(seconds, run) {
     while (true) {
         await new Promise(resolve => setTimeout(resolve, seconds * 1000));
         await run();
+        _touch();
     }
 }

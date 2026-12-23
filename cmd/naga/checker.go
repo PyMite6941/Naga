@@ -29,6 +29,7 @@ const npmPattern = `^(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*$`
 var checkerHabits = map[string]string{
 	"True": "true", "False": "false", "None": "null", "undefined": "null", "throw": "fail(message)", "raise": "fail(message)",
 	"console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
+	"this": "self", "new": "the class's name on its own, like Dog(...)",
 }
 
 const pythonWords = " False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield "
@@ -49,6 +50,9 @@ type Checker struct {
 	live   bool // inside a live block?
 	atTop  bool // in a variable outside a function?
 	yields bool // in a function with yield?
+
+	inside  *Item // the class that this code is in
+	drawing bool  // in the draw of a client class?
 }
 
 func newChecker() *Checker { return &Checker{top: map[string]*Item{}} }
@@ -61,11 +65,20 @@ func check(tree *Tree, needsMain bool) *Checker {
 	for _, item := range tree.functions {
 		c.addTop(item)
 	}
+	for _, item := range tree.classes {
+		c.addTop(item)
+	}
+	for _, item := range tree.classes {
+		c.shape(item)
+	}
 	for _, item := range tree.shared {
 		c.shared(item)
 	}
 	for _, item := range tree.functions {
 		c.function(item)
+	}
+	for _, item := range tree.classes {
+		c.class(item)
 	}
 	if needsMain {
 		main := c.top["main"]
@@ -169,6 +182,9 @@ func (c *Checker) create(name string, line int) {
 	if _, found := builtins[name]; found {
 		mistake(line, "'%s' is a built-in function. Pick another name.", name)
 	}
+	if c.inside != nil && (name == "self" || name == "super") {
+		mistake(line, "'%s' means something else in a class. Pick another name.", name)
+	}
 	older := c.find(name)
 	if item := c.top[name]; item != nil {
 		older = item.line
@@ -216,6 +232,9 @@ func (c *Checker) statement(n *Node) {
 		if c.live {
 			mistake(n.line, "a live block can't be inside another one.")
 		}
+		if c.drawing {
+			mistake(n.line, "draw doesn't need a live block, because it already runs again when something changes.")
+		}
 		loops := c.loops
 		c.loops, c.live = 0, true
 		c.block(n.items, "", 0)
@@ -231,6 +250,9 @@ func (c *Checker) statement(n *Node) {
 			c.expr(n.a)
 		}
 	case nYield:
+		if c.inside != nil {
+			mistake(n.line, "yield doesn't work in a class. Use a server fn.")
+		}
 		if c.side != "server" {
 			mistake(n.line, "yield only works in a server fn. Use show(x) here.")
 		}
@@ -266,6 +288,14 @@ func (c *Checker) statement(n *Node) {
 			}
 			mistake(n.line, "'%s' doesn't exist here. Create it first: let %s = ...", name, name)
 		}
+		if c.ofSelf(n.a) == "self" {
+			if c.drawing {
+				mistake(n.line, "draw can't change the object, because every change draws it again. Do it in another fn.")
+			}
+			if _, method := c.member(c.inside, name); method != nil {
+				mistake(n.line, "'%s' is a fn, so it can't be changed.", name)
+			}
+		}
 		c.expr(n.a)
 		c.expr(n.b)
 	case nBreak, nContinue:
@@ -291,6 +321,13 @@ func (c *Checker) expr(n *Node) {
 		}
 	case nCall:
 		c.call(n, false)
+	case nAttr:
+		if c.ofSelf(n) == "self" {
+			if field, method := c.member(c.inside, n.text); field == nil && method == nil {
+				mistake(n.line, "'%s' doesn't have '%s'. Add it at the top of the class: let %s = null", c.inside.name, n.text, n.text)
+			}
+		}
+		c.expr(n.a)
 	default:
 		for _, part := range [3]*Node{n.a, n.b, n.c} {
 			if part != nil {
@@ -319,6 +356,9 @@ func (c *Checker) call(n *Node, inFor bool) {
 	}
 	target := c.top[name]
 	if isBuiltin {
+		if rule.sides != "both" && c.side == "both" {
+			mistake(n.line, "'%s' doesn't work in a class for both sides. Write '%s class' to use it.", name, rule.sides)
+		}
 		if rule.sides != "both" && rule.sides != c.side {
 			fix := "Only a " + rule.sides + " fn can use it."
 			if name == "show" {
@@ -336,6 +376,13 @@ func (c *Checker) call(n *Node, inFor bool) {
 			mistake(n.line, "'%s' needs %s, but got %d.", name, amount, len(n.items))
 		}
 	} else if target != nil && target.kind == iFn {
+		if c.side == "both" {
+			c.cannotShare(name, n.line)
+		}
+		if c.drawing && target.side == "server" {
+			mistake(n.line, "draw can't call a server fn, because it runs again and again. "+
+				"Call it in another fn, and keep the answer in a variable of the class.")
+		}
 		if c.side == "server" && target.side == "client" {
 			mistake(n.line, "'%s' is a client fn, so a server fn can't call it. Return a value to the client instead.", name)
 		}
@@ -347,6 +394,20 @@ func (c *Checker) call(n *Node, inFor bool) {
 		}
 		if !inFor && isStream(target) {
 			oneAtATime(name, n.line)
+		}
+	} else if target != nil && target.kind == iClass {
+		if target.side != "both" && target.side != c.side {
+			if c.side == "both" {
+				c.cannotShare(name, n.line)
+			}
+			mistake(n.line, "'%s' is a %s class, so a %s fn can't use it. Without the word '%s', a class works on both sides.",
+				name, target.side, c.side, target.side)
+		}
+		c.makes(target, n.line, len(n.items))
+	} else if word := c.ofSelf(n.a); word != "" {
+		c.ownMethod(n.a, n.line, len(n.items), "argument")
+		if word == "self" {
+			c.expr(n.a)
 		}
 	} else {
 		c.expr(n.a)
@@ -361,12 +422,17 @@ func (c *Checker) call(n *Node, inFor bool) {
 			mistake(n.line, "'%s' needs %s, but this button gives it %d. Add them after the function: button(\"Go\", %s)", target.name,
 				count(len(target.parameters), "value"), given, strings.Join(append([]string{target.name}, target.parameters...), ", "))
 		}
+	} else if name == "button" && c.ofSelf(n.items[1]) == "self" {
+		c.ownMethod(n.items[1], n.line, len(n.items)-2, "value")
 	}
 }
 
 func (c *Checker) name(name string, line int) {
 	if c.find(name) != 0 {
 		return
+	}
+	if c.inside != nil && name == "super" {
+		mistake(line, "super only works like this: super.init(...)")
 	}
 	if _, found := builtins[name]; found {
 		mistake(line, "'%s' is a built-in function, so it can only be called: %s(...)", name, name)
@@ -377,6 +443,12 @@ func (c *Checker) name(name string, line int) {
 			mistake(line, "'%s' doesn't exist in Naga. Use %s.", name, fix)
 		}
 		mistake(line, "'%s' doesn't exist here. Check the spelling, or create it with let.", name)
+	}
+	if item.kind == iClass {
+		mistake(line, "'%s' is a class, so make an object with it: %s(...)", name, name)
+	}
+	if c.side == "both" {
+		c.cannotShare(name, line)
 	}
 	switch {
 	case item.isLive():

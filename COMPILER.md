@@ -38,13 +38,16 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = ("private" | import | shared | every | function)*
+program    = ("private" | import | shared | every | function | class)*
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
 shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
 every      = ("server" | "client") "every" num block
 function   = ("server" | "client") "fn" name "(" parameters? ")" block
+class      = ("server" | "client")? "class" name ("extends" name ("." name)?)? "{" (field | method)* "}"
+field      = "let" name ("=" expr)?
+method     = "fn" name "(" parameters? ")" block
 parameters = name (":" type)? ("," name (":" type)?)*
 type       = "num" | "str" | "bool" | "list" | "dict"
 block      = "{" statement* "}"
@@ -85,10 +88,12 @@ Every node is a tuple: its kind, its line, then its parts.
 
 | Node | Parts |
 |---|---|
-| `program` | imports, functions, shared variables |
+| `program` | imports, functions, shared variables, classes |
 | `import_python`, `import_js`, `import_naga` | package, name |
 | `shared` | side, name, value |
 | `fn` | side, name, parameters, body |
+| `class` | side (`both` without a word), name, what it extends or None, fields, methods |
+| `field` | name, value or None |
 | `let` | name, value |
 | `assign` | target, value |
 | `return` | value or None |
@@ -109,6 +114,7 @@ Every node is a tuple: its kind, its line, then its parts.
 | `index` | box, key |
 | `slice` | box, start or None, stop or None |
 | `attr` | box, name |
+| `mine` | value (only in private programs: checks that it's one of the program's own objects) |
 
 ## Names
 
@@ -127,8 +133,31 @@ Every node is a tuple: its kind, its line, then its parts.
 - Every program needs a `main` with no parameters. A `client fn main()` makes a page, and a `server fn main()` makes a terminal program.
 - A `let` outside a function belongs to its side. It can only use the ones above it, and a `client let` can't call the server.
 - Types are checked each time the function is called, so a server fn also checks what visitors send.
-- Only numbers, strings, `true`/`false`, `null`, lists and dictionaries can cross the network. They are copied.
+- Only numbers, strings, `true`/`false`, `null`, lists, dictionaries and objects of a class for both sides can cross the network. They are copied.
 - Functions can be passed around inside their own side.
+
+## Classes
+
+- `class`, `extends`, `self` and `super` are only special in these places. They still work as names elsewhere.
+- `server class` and `client class` stay on their side. Without a word, a class works on both, so it can only use its own values, `len`, `str`, `range`, `push`, `fail`, and other classes for both sides.
+- `Dog(...)` makes an object. Without `init`, the values fill the fields in order, with the fields of the class above first. With `init`, each field gets its first value or `null`, and then `init` runs. First values are worked out again for each object.
+- Every field is written at the top of the class. `self.typo` is a mistake while compiling, and `dog.typo` an error while running.
+- `super.name(...)` calls the class above the one that it's written in. A method that replaces another one needs the same number of values, except `init`.
+- `dog.say` without `( )` is a function that remembers its object, so it can be given to `button`.
+- Objects are always true. Two objects are only equal if they're the same one. `str(dog)` is `Dog {"name": "Rex"}`, and objects inside it are only a name, because objects often know each other.
+- A class can't be used as a value, and `yield` doesn't work in one.
+- On the network and in a saved file, an object is `{"naga class": "Dog", "name": "Rex"}`. When it comes in, its fields are filled without `init`, extra ones are dropped and missing ones get their first value. An unknown class stays a dictionary. A visitor can send any values, so a server fn has to check them.
+- Python packages can't get Naga's objects.
+
+## Objects on the page
+
+- An object with a `draw` method can be given to `show`. It gets one `<div>`, which has the names of its classes as its CSS classes.
+- Every change to a field, and to a list or dictionary with `push`, `[ ] =` or `+=`, asks for one redraw, a moment later. So do the end of a button's fn, an `every`, and new live values.
+- Then each object on the page is compared with how it looked the last time: its fields, everything inside those, the live variables and every `client let`. It's only drawn if something is different.
+- `draw` can't change its own object, call a server fn, or have a live block.
+- What's typed, the focus and the cursor's place are moved to the new elements.
+- What JavaScript's own functions do to a list isn't noticed until something else changes.
+- `naga/library/ui.naga` is written in Naga with these rules.
 
 ## Live
 
@@ -158,7 +187,7 @@ Every node is a tuple: its kind, its line, then its parts.
 
 `private` means that the program can't send anything to another computer. It's checked in three places:
 
-1. **Before it runs.** No `import python`, no `import js`, and no `internet` library, also in your own libraries. In a client fn, only names from a fixed list can come after a dot, because `box.ownerDocument` would lead to the whole browser.
+1. **Before it runs.** No `import python`, no `import js`, and no `internet` library, also in your own libraries. In a client fn, only names from a fixed list, and names in the program's own classes, can come after a dot, because `box.ownerDocument` would lead to the whole browser.
 2. **On the server.** Requests only go to this computer. They don't use a proxy, and don't follow a redirect. Paths like `\\computer\folder` are refused. `ai` ignores keys, only uses Ollama, and skips Ollama's models that run at a company. `--online` is refused.
 3. **On the page.** The browser gets a `Content-Security-Policy` that only allows this program's own address.
 
@@ -249,6 +278,10 @@ A built program with a page starts its server on a free port, and opens Edge or 
 
 Only on Windows for now, where Python can be moved to another folder. `pack.py` lists the files: Python without its tests, the environment's packages, and the program's own `.py` files, found without running them. They're put in front of the program's JSON as a zip. The first `import python` unpacks it into the cache folder, under a name made from what's in it, and later starts use that. This Python runs with `-I`, so files and settings on that computer can't change it.
 
+## New projects
+
+`naga new myapp kind` copies `naga/new/kind` into a new folder, with a `naga.json`, a README and a `.gitignore`, and starts a git repository unless it's already in one. It never replaces a file. `naga run` and `naga build` without a file use `app.naga`, or the only `.naga` file in the folder. The Python version has the second part, but not `naga new`.
+
 ## Setup
 
 `naga setup` copies itself to `%LOCALAPPDATA%\Programs\Naga` or `~/.local/bin`, and adds that folder to the user's own PATH. It never needs an administrator. `install.ps1` and `install.sh` download the newest release, check it against `checksums.txt`, and run it.
@@ -302,4 +335,5 @@ Rules for the converter:
 - [x] 10. The native version, `naga build` and `naga setup`
 - [x] 11. Live variables, `every`, windows, and Python inside built programs
 - [x] 12. Private AI apps: `yield`, `saved let`, `private`, `search`, AI answers in pieces and as data
-- [ ] 13. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 13. Classes, objects that draw themselves, the `ui` library and `naga new`
+- [ ] 14. Classes in the converters, types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

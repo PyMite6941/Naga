@@ -78,13 +78,14 @@ func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__"
 
 type jsWriter struct {
 	servers   map[string]*Item
+	classes   map[string]bool
 	live      map[string]bool
 	temporary int
 	out       strings.Builder
 }
 
 func writeJS(tree *Tree, packages []string) string {
-	w := &jsWriter{servers: map[string]*Item{}, live: map[string]bool{}}
+	w := &jsWriter{classes: map[string]bool{}, servers: map[string]*Item{}, live: map[string]bool{}}
 	for _, name := range liveNames(tree) {
 		w.live[name] = true
 	}
@@ -110,6 +111,16 @@ func writeJS(tree *Tree, packages []string) string {
 		}
 	}
 	lines = append(lines, own("runtime/helpers.js"), own("runtime/page.js"))
+	drawn, lets := false, []string{}
+	for _, item := range tree.classes {
+		w.classes[item.name] = true
+		drawn = drawn || item.side == "client"
+	}
+	for _, item := range inOrder(tree.classes) {
+		if item.side != "server" {
+			lines = append(lines, "", w.class(item))
+		}
+	}
 	temporaries := 0
 	for _, item := range tree.shared {
 		if item.side == "client" {
@@ -119,6 +130,7 @@ func writeJS(tree *Tree, packages []string) string {
 				add("let _t%d;", temporaries+1)
 			}
 			lines = append(lines, text)
+			lets = append(lets, mangle(item.name))
 		}
 	}
 	for _, item := range tree.functions {
@@ -133,17 +145,14 @@ func writeJS(tree *Tree, packages []string) string {
 		w.out.Reset()
 		w.block(item.body, "    ")
 		lines = append(lines, "", "async function "+mangle(item.name)+"("+strings.Join(names, ", ")+") {")
-		if w.temporary > 0 {
-			var made []string
-			for i := range w.temporary {
-				made = append(made, "_t"+strconv.Itoa(i+1))
-			}
-			add("    let %s;", strings.Join(made, ", "))
-		}
-		if w.out.Len() > 0 {
-			lines = append(lines, strings.TrimSuffix(w.out.String(), "\n"))
+		if inside := w.temporaries("    ") + w.out.String(); inside != "" {
+			lines = append(lines, strings.TrimSuffix(inside, "\n"))
 		}
 		lines = append(lines, "    return null;", "}")
+	}
+	if drawn {
+		// Objects on the page are drawn again when one of these changes too
+		lines = append(lines, "", "_page_lets = () => ["+strings.Join(lets, ", ")+"];")
 	}
 	start := "main_()"
 	if len(w.live) > 0 {
@@ -159,12 +168,26 @@ func writeJS(tree *Tree, packages []string) string {
 	return strings.Join(append(lines, "", start+".catch(_report);", ""), "\n")
 }
 
+// The line that creates the temporaries
+func (w *jsWriter) temporaries(space string) string {
+	if w.temporary == 0 {
+		return ""
+	}
+	var made []string
+	for i := range w.temporary {
+		made = append(made, "_t"+strconv.Itoa(i+1))
+	}
+	return space + "let " + strings.Join(made, ", ") + ";\n"
+}
+
 // The live variables that the page uses. Only these are sent to it
 func liveNames(tree *Tree) (names []string) {
 	used := map[string]bool{}
-	for _, item := range tree.functions {
-		if item.side == "client" {
-			walk(item.body, func(n *Node) { used[n.text] = used[n.text] || n.kind == nName })
+	for _, items := range [][]*Item{tree.functions, tree.classes} {
+		for _, item := range items {
+			if item.side == "client" {
+				walk(item.code(), func(n *Node) { used[n.text] = used[n.text] || n.kind == nName })
+			}
 		}
 	}
 	for _, item := range tree.shared {
@@ -363,17 +386,25 @@ func (w *jsWriter) expr(n *Node) string {
 			parts[2] = w.expr(n.c)
 		}
 		return "_slice(" + strings.Join(parts, ", ") + ")"
+	case nMine:
+		return "_mine(" + w.expr(n.a) + ")"
 	case nAttr:
 		return "_attr(" + w.expr(n.a) + ", " + quoteJS(n.text) + ")"
 	case nCall:
 		arguments := w.all(n.items)
 		if n.a.kind == nAttr {
+			if n.a.a.kind == nName && n.a.a.text == "super" {
+				return "(await super." + n.a.text + "(" + arguments + "))"
+			}
 			// Called directly on its box, so 'this' is right
 			return "(await (" + w.expr(n.a.a) + ")." + n.a.text + "(" + arguments + "))"
 		}
 		if n.a.kind == nName {
 			if _, found := builtins[n.a.text]; found {
 				return "_" + n.a.text + "(" + arguments + ")"
+			}
+			if w.classes[n.a.text] {
+				return "(await _new(" + mangle(n.a.text) + ", [" + arguments + "]))"
 			}
 			if w.servers[n.a.text] != nil {
 				return "(await _call_server(" + quoteJS(n.a.text) + ", [" + arguments + "]))"

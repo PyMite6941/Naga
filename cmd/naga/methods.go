@@ -31,6 +31,9 @@ func attribute(th *Thread, box Value, name string) Value {
 	if isPython(box) {
 		return th.python("attr", name, box)
 	}
+	if object, is := box.p.(*Object); is {
+		return object.get(name)
+	}
 	method := findMethod(box, name)
 	return Value{p: &Func{name: name, parameters: -1, native: func(th *Thread, a []Value) Value { return method(th, box, a) }}}
 }

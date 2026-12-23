@@ -12,13 +12,14 @@ from naga.lexer import lex
 from naga.link import Linker
 from naga.parser import Parser
 from naga.runtime import PYTHON
-from naga.write_python import block, expr, function, mangle
+from naga.write_python import block, class_, expr, function, mangle
 
 HELP = """Type Naga and press Enter. A line that isn't finished yet, like one ending in {, continues on the next one.
 
   2 + 3                         shows the answer
   let name = "Ana"              variables stay until you leave
   fn double(x) { return x * 2 }
+  class Dog { let name }        then: Dog("Rex")
   import python math            any Python package
   import naga files             Naga's own: ai, files, internet, accounts
   run app.naga                  runs a whole program
@@ -50,6 +51,8 @@ class Shell:
                     # fn on its own means server fn here
                     side = type(parser.now)("keyword", "server", parser.now.line)
                     parts.append((parser.function(side), False))
+                elif parser.is_class():
+                    parts.append((parser.class_("both", parser.now.line), False))
                 elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
                     parser.next()  # with no page, it's the same as let
                     parts.append((parser.statement(), True))
@@ -59,6 +62,8 @@ class Shell:
                         raise NagaError(side.line, "the shell has no page, so client code needs a .naga file.")
                     if parser.is_at("let"):
                         parts.append((parser.statement(), True))
+                    elif parser.is_class():
+                        parts.append((parser.class_(side.text, side.line), False))
                     else:
                         parts.append((parser.function(side), False))
                 else:
@@ -90,12 +95,12 @@ class Shell:
             imports.append(part)
         # A statement is checked as if it were inside a function
         whole = ("fn", line, "server", " ", [], [part]) if is_statement else part
-        lists = [[*imports], [], []]
-        lists[0 if kind.startswith("import") else 1 if whole[0] == "fn" else 2] += [whole] if kind != "import_naga" else []
+        lists = [[*imports], [], [], []]
+        lists[0 if kind.startswith("import") else {"fn": 1, "shared": 2, "class": 3}[whole[0]]] += [whole] if kind != "import_naga" else []
         linked = self.linker.link(("program", 1, *lists))
 
         library_parts = [x for _, inside in self.linker.libraries.values() for group in inside[2:] for x in group]
-        checker = Checker(("program", 1, [], [], []))
+        checker = Checker(("program", 1, [], [], [], []))
         checker.side = "server"
         checker.top = {item[3]: item for item in library_parts} | self.top
         new = next((item for group in linked[2:] for item in group), None)
@@ -120,6 +125,10 @@ class Shell:
             if item[3] != " ":
                 checker.add_top(item[3], item)
             checker.function(item)
+        elif item[0] == "class":
+            checker.add_top(item[3], item)
+            checker.shape(item)
+            checker.class_(item)
         elif item[0] == "shared":
             checker.scopes = [{}]
             checker.expr(item[4])
@@ -139,6 +148,8 @@ class Shell:
         elif item[0] == "fn":
             names = shared if shared is not None else {name for name, x in self.top.items() if x[0] == "shared"}
             text = "\n".join(function(item, names))
+        elif item[0] == "class":
+            text = "\n".join(class_(item, {name for name, x in self.top.items() if x[0] == "shared"} | (shared or set())))
         else:
             text = f"{mangle(item[3])} = {expr(item[4])}"
         exec(compile(text, "<shell>", "exec"), self.space)

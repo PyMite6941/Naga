@@ -251,6 +251,8 @@ func (k *packer) add(out []byte, v Value) []byte {
 	case *PyObject:
 		out = append(strconv.AppendInt(append(out, `["o",`...), int64(x.id), 10), ']')
 		return out
+	case *Object:
+		fail("an object can't be given to Python. Give it the values it needs")
 	case *Func:
 		if x.id == 0 {
 			k.bridge.functions = append(k.bridge.functions, x)

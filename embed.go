@@ -3,5 +3,5 @@ package naga
 
 import "embed"
 
-//go:embed naga/*.py naga/library/*.naga naga/runtime/*.py naga/runtime/*.js naga/runtime/*.svg naga/convert/*.py
+//go:embed naga/*.py naga/library/*.naga naga/runtime/*.py naga/runtime/*.js naga/runtime/*.svg naga/convert/*.py naga/new
 var Files embed.FS

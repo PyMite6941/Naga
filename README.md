@@ -49,17 +49,31 @@ naga hello.naga
 
 | Command | Does |
 |---|---|
+| `naga new myapp` | makes a folder with everything to start an app |
+| `naga run`, `naga run --window` | runs the program in this folder |
 | `naga` | opens the shell, to try things one line at a time |
-| `naga app.naga` | compiles and runs a program right away |
-| `naga app.naga --window` | the same, in a window of its own |
-| `naga build app.naga` | makes one file that runs by itself, as a window if it has a page |
+| `naga app.naga` | compiles and runs any program right away |
+| `naga build` | makes one file that runs by itself, as a window if it has a page |
 | `naga setup` | installs `naga`, and shows which extras you have |
 | `naga env` | makes one folder for Python and npm packages |
 | `naga add python requests`, `naga add js three` | adds a package |
 | `naga convert app.py` | turns Python or JavaScript (`.js`) into Naga |
 
+## An app in three commands
+
+```
+naga new myapp
+cd myapp
+naga run --window
+```
+
+<img src="docs/images/spending.png" width="720" alt="A spending app with two numbers, a form and a bar chart">
+
+It's made of objects, like in Java: `self.table.rows = newest` changes the table on the screen. [How it works](https://pymite6941.github.io/Naga/ui.html)
+
 ## What makes it nice
 
+- **Classes on both sides.** An object can go from the page to the server and back, and still has its functions. Windows, tables and charts are objects too.
 - **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
 - **Private AI apps.** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours, and [`examples/ask.naga`](examples/ask.naga) answers questions about your own notes in about 40 lines.
 - **AI that fits the language.** Answers appear word by word with `for piece in ai.stream(question) { }`, and `ai.data(text, {"shop": "str", "total": "num"})` gives you values instead of text.
@@ -79,7 +93,7 @@ naga hello.naga
 
 ## Still young
 
-There are no classes, and nobody outside the project has checked its security. Read [Go online](https://pymite6941.github.io/Naga/online.html) before you put a program on the internet. The [rulebook](COMPILER.md) has the exact rules and what's next.
+Nobody outside the project has checked its security. Read [Go online](https://pymite6941.github.io/Naga/online.html) before you put a program on the internet. The [rulebook](COMPILER.md) has the exact rules and what's next.
 
 ## Help out
 

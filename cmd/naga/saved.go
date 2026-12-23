@@ -52,6 +52,8 @@ func (p *Program) keep(th *Thread, often time.Duration) {
 	if !p.saved.ready || len(p.saved.names) == 0 || often > 0 && often < 5*time.Second && time.Since(p.saved.at) < 5*time.Second {
 		return
 	}
+	th.saving = true
+	defer func() { th.saving = false }()
 	out := []byte("{")
 	for i, name := range p.saved.names {
 		if i > 0 {

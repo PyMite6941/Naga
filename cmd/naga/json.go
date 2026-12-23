@@ -92,6 +92,8 @@ func writeJSON(th *Thread, out []byte, v Value, depth int) []byte {
 			fail(cannotSend)
 		}
 		return append(out, answer...)
+	case *Object:
+		return writeObject(th, out, x, depth)
 	case *Func:
 		fail(cannotSend)
 	}

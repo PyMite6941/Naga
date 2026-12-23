@@ -73,7 +73,7 @@ def test_settings_come_from_env_file(folder, monkeypatch):
     "words, message",
     [
         (["nope"], "no command called 'nope'"),
-        (["run"], "which file"),
+        (["convert"], "which file"),
         (["nope.naga"], "can't find nope.naga"),
         (["a.naga", "--port", "x"], "needs a number"),
         (["a.naga", "--port"], "needs a value"),
