@@ -135,6 +135,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 		return nil, &refusal{404, "no such server function"}
 	}
 	if r.ContentLength < 0 || r.ContentLength > maxRequest || r.ContentLength == 0 {
+		// Closing while the browser is still sending would lose the answer, so a bit too much is read and dropped
+		if r.ContentLength > 0 && r.ContentLength < 10*maxRequest {
+			io.Copy(io.Discard, r.Body)
+		}
 		return nil, &refusal{413, "the request is too big"}
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
