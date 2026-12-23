@@ -111,6 +111,8 @@ client fn main() {
 
 ## All the objects
 
+Each of them also works as a [tag](tags.md): `<ui.Card title="Today">{table}</ui.Card>`.
+
 **They hold other things.** `add` gives back what you added, so you can keep it in a variable.
 
 | Object | Does |
@@ -132,6 +134,7 @@ All of them except `Tabs` also have `empty()`, which takes everything out.
 | `ui.Progress(part, label)` | `part`, from 0 to 1 |
 | `ui.Table(rows)` | `rows`, a list of dictionaries or objects. Also `columns`, a list of the ones to show, and `picked`, a fn that gets the row someone clicks on |
 | `ui.BarChart(title, rows)` | `rows`, a list like for a table, or a dictionary like `{"Tea": 3}` |
+| `ui.Picture(source, about)` | `source`: a file next to the program, an address, or a [matplotlib picture](data.md). `about` says what's on it |
 | `ui.LineChart(title, rows)` | `rows`. Point at the line, or use the arrow keys, to see each value |
 
 A table sorts when you click on a column's name, and starts with 50 rows and a button for the rest. In a chart, the first column has the names, and each other column with numbers gets its own colour, up to 8. Every chart has its numbers in a table below it, for people who can't see the chart.

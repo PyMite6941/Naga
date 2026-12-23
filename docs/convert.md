@@ -28,6 +28,8 @@ Each feature is tested by running a program before and after, and comparing the 
 |---|---|---|
 | Functions, loops, if | yes | yes |
 | Default and named arguments | yes | defaults |
+| Named arguments for packages, like `indent=2` | yes | - |
+| Colours for the terminal, like `\033[31m` | yes, as `\[red]` | - |
 | Comprehensions | yes | - |
 | `map`, `filter`, `reduce` and friends | - | yes |
 | f-strings, template text | yes | yes |

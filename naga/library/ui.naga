@@ -66,7 +66,9 @@ client fn _style() {
 client fn _make(tag, name, text) {
     let element = web.document.createElement(tag)
     if name { element.className = name }
-    if text != null { element.textContent = text }
+    if text == null { return element }
+    # Only text with colours in it needs more than this
+    if web.String.fromCharCode(27) in str(text) { element.append(<span>{text}</span>) } else { element.textContent = text }
     return element
 }
 
@@ -437,6 +439,17 @@ client fn _merge(pairs) {
 
 # Charts
 
+# An image. source is a file next to the program, an address, or what data.picture gives. about says what's on it,
+# for people who can't see it
+client class Picture {
+    let source = null
+    let about = ""
+
+    fn draw() {
+        if self.source { show(<img src={self.source} alt={self.about} style="display: block; max-width: 100%; border-radius: 8px"/>) }
+    }
+}
+
 # rows is like for a table: the first column has the names, and every other column with numbers is drawn.
 # A dictionary like {"Tea": 3, "Cake": 5} works too
 client class Chart {
@@ -580,6 +593,11 @@ client class LineChart extends Chart {
         let every = web.Math.max(1, web.Math.ceil(len(rows) * 80 / web.Math.max(80, self.wide - 68)))
         for i in range(0, len(rows), every) {
             let label = _shape("text", {"x": self.left(i, len(rows)), "y": 220, "text-anchor": "middle"})
+            # The last one has no room on its right
+            if i == len(rows) - 1 and i > 0 {
+                label.setAttribute("x", str(self.wide))
+                label.setAttribute("text-anchor", "end")
+            }
             label.textContent = str(_cell(rows[i], name))
             drawing.append(label)
         }

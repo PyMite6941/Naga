@@ -31,7 +31,20 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 | `name` | a letter or `_`, then letters, digits or `_` |
 | `keyword` | `import python js as server client fn let return yield if elif else while for in break continue try catch and or not true false null` |
 | `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
+| `tag`, `attr`, `tagend`, `words`, `close` | the parts of `<p class="a">text</p>`: `p`, `class`, `>` or `/>`, `text`, `p` |
 | comment | `#` to the end of the line (thrown away, but the converters keep them) |
+
+**Colours.** `\[red]` and `\[\red]` in a text become what a terminal understands (`ESC[31m` and `ESC[39m`), so from
+there on it's normal text that can be joined, sent and saved. Closing goes back to the colour around it, if that's in the
+same text. `markup.py` and `markup.go` have the names. `print` leaves the codes out when nobody is looking at a terminal,
+and the page turns them into `<span>`s with a style from its own fixed list.
+
+**Tags.** A `<` with a letter right after it starts a tag, unless there's a value in front of it, because then it compares:
+`a <b`. From there until the tag is closed, the lexer reads text, and only `{ }` has Naga code in it.
+
+- Every tag has to be closed. The lexer checks that, so the parser doesn't have to.
+- New lines and the spaces around them become one space, or nothing at the start and end, like in JSX.
+- `&lt; &gt; &amp; &quot; &apos; &nbsp;` are the only entities. The text of `<style>` is kept as it is.
 
 ## Grammar
 
@@ -72,9 +85,12 @@ compare    = add (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in" | "not" "in") ad
 add        = multiply (("+" | "-") multiply)*
 multiply   = minus (("*" | "/" | "//" | "%") minus)*
 minus      = "-" minus | postfix
-postfix    = atom ( "(" values? ")" | "[" expr "]" | "[" expr? ":" expr? "]" | "." word )*
+postfix    = atom ( "(" arguments? ")" | "[" expr "]" | "[" expr? ":" expr? "]" | "." word )*
 atom       = num | str | "true" | "false" | "null" | name
-           | "(" expr ")" | "[" values? "]" | "{" pairs? "}"
+           | "(" expr ")" | "[" values? "]" | "{" pairs? "}" | tag
+arguments  = values | (values ",")? name "=" expr ("," name "=" expr)*
+tag        = "<" what attribute* ("/>" | ">" (words | "{" expr "}" | tag)* "</" what ">")
+attribute  = word ("=" (str | "{" expr "}"))?
 pairs      = str ":" expr ("," str ":" expr)*
 ```
 
@@ -111,6 +127,9 @@ Every node is a tuple: its kind, its line, then its parts.
 | `bin` | symbol, left, right (also `and`, `or`, `in`, and `+=` inside an `assign`) |
 | `not`, `neg` | value |
 | `call` | function, arguments |
+| `named` | name, value (the last arguments of a call, and the attributes of a tag) |
+| `tag` | name (or a `name` or `attr` node for a class), attributes, what's inside it |
+| `handler` | a function, or a call that runs later (the value of `onclick` and the others) |
 | `index` | box, key |
 | `slice` | box, start or None, stop or None |
 | `attr` | box, name |
@@ -158,6 +177,14 @@ Every node is a tuple: its kind, its line, then its parts.
 - What's typed, the focus and the cursor's place are moved to the new elements.
 - What JavaScript's own functions do to a list isn't noticed until something else changes.
 - `naga/library/ui.naga` is written in Naga with these rules.
+
+## Tags
+
+- `<p>...</p>` is a value: a new element of the page. So it only works in client code. It has nothing to do with `show`, which puts it somewhere.
+- Text and numbers in `{ }` become text, elements are moved there, objects with `draw` are drawn there, and lists are taken apart. `null`, `true` and `false` are nothing.
+- An attribute that's `false` or `null` is left out, and `true` is empty. `value`, `checked` and `selected` are also set as properties.
+- `onclick={f(x)}` runs `f(x)` at each click, and `onclick={f}` runs `f()`. A button is off while its fn runs. A form never loads the page again.
+- A name with a capital letter or a dot is a class. The attributes fill its fields, or go to `init` by name. What's inside goes to `add`, one at a time.
 
 ## Live
 
@@ -221,6 +248,12 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 - Dictionary keys are always strings. In the browser, keys that look like whole numbers come first.
 - Things that come from packages follow their own rules: `.name` and `+` do whatever that package does.
 
+**Packages compare in their own way.** `column > 5` gives a whole column if the package says so. Only `if`, `and`, `or`, `not`
+and `in` need true or false.
+
+**Named values** (`sep=";"`) only work in calls like `box.name(...)` in server code, on something from a Python package. That's
+checked while running, because only then it's known what the box is.
+
 # Libraries
 
 `import naga ai` looks for `ai.naga` next to the program, then in `naga_env/libraries`, then in `naga/library`.
@@ -228,8 +261,9 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 - `link.py` puts the library's name in front of everything in it, so `ask` becomes `ai.ask`. A dot can't be typed in a name, so nothing clashes. In the output it's `_ai__ask_`.
 - Every library is checked on its own first, so a mistake in it is reported there.
 - Only the parts that a program uses are added. This also keeps the other server fns off the network.
+- A library's variable with the same name as something in the program gets a dot at its end (`numbers.`), so they never clash.
 - Names that start with `_` are private.
-- `files`, `internet`, `search`, `system` and `time` can't be called from a client fn, because a visitor could change what they're given.
+- `data`, `files`, `internet`, `search`, `system` and `time` can't be called from a client fn, because a visitor could change what they're given.
 - `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
 
 # Running the Python version
@@ -270,13 +304,16 @@ Where the two versions differ:
 - A list that's given to Python is copied, and what the function changed is copied back when it's done.
 - Whole numbers that are too long for the page stay in Python, so they stay exact.
 
+- Tables, columns, arrays and pictures become normal values when they're sent to the page, with `_plain` in `helpers.py`. It looks at what a thing can do, so Naga doesn't need the packages.
+- matplotlib doesn't open windows in a program with a page (`MPLBACKEND=Agg`).
+
 ## Windows
 
 A built program with a page starts its server on a free port, and opens Edge or Chrome with `--app` and a profile folder of its own. That makes the browser stay until its window is closed, and then the program stops. `--port`, `--online` or `PORT` make it a normal server instead. On Windows, `naga build` changes one number in the `.exe` so that no terminal opens.
 
 ## Python inside a built program
 
-Only on Windows for now, where Python can be moved to another folder. `pack.py` lists the files: Python without its tests, the environment's packages, and the program's own `.py` files, found without running them. They're put in front of the program's JSON as a zip. The first `import python` unpacks it into the cache folder, under a name made from what's in it, and later starts use that. This Python runs with `-I`, so files and settings on that computer can't change it.
+Only on Windows for now, where Python can be moved to another folder. `pack.py` lists the files: Python without its tests, the environment's packages, and the program's own `.py` files, found without running them. Tests of packages stay out, and what Python already compiled goes in, marked so that Python doesn't compare it with the dates of the unpacked files. They're put in front of the program's JSON as a zip. The first `import python` unpacks it into the cache folder, under a name made from what's in it, and later starts use that. This Python runs with `-I`, so files and settings on that computer can't change it.
 
 ## New projects
 
@@ -295,7 +332,8 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 - HTTPS is left to the hosting company or a server like Caddy.
 - Files are only served from a fixed list of names.
 - npm install scripts are turned off, and package names are checked before they reach `pip` or `npm`.
-- The page uses `textContent`, never `innerHTML`, so text can't run as code.
+- The page never uses `innerHTML`, so text can't run as code. That's also true for everything in the `{ }` of a tag.
+- Tags can't be a `<script>` or have `srcdoc`, and an address can't start with `javascript:`. In a private program, tags and attributes that open an address are refused.
 
 # The converter
 
@@ -336,4 +374,5 @@ Rules for the converter:
 - [x] 11. Live variables, `every`, windows, and Python inside built programs
 - [x] 12. Private AI apps: `yield`, `saved let`, `private`, `search`, AI answers in pieces and as data
 - [x] 13. Classes, objects that draw themselves, the `ui` library and `naga new`
-- [ ] 14. Classes in the converters, types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 14. Tags, colours in text, named values for packages, and data science
+- [ ] 15. Classes in the converters, types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

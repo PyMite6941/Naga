@@ -249,6 +249,18 @@ func readRows(source string) Value {
 	return list(rows)
 }
 
+// Tables and pictures from Python packages. bridge.py knows what to do with them
+func plainData(th *Thread, a []Value) Value {
+	if !isPython(a[0]) {
+		fail("this needs something from a Python package, like a pandas table")
+	}
+	value, ok := readJSON(writeJSON(th, nil, a[0], 0))
+	if !ok {
+		fail(cannotSend)
+	}
+	return value
+}
+
 func said(a []Value, i int) string { return a[i].p.(string) }
 
 func init() {
@@ -261,6 +273,9 @@ func init() {
 			return value
 		},
 		"json.write": func(th *Thread, a []Value) Value { return text(string(writeJSON(th, nil, a[0], 0))) },
+
+		"data.rows":    plainData,
+		"data.picture": plainData,
 
 		"files.read": func(th *Thread, a []Value) Value {
 			place := th.place(a[0])

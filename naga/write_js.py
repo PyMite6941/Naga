@@ -13,7 +13,7 @@ def write_js(tree, packages=()):
     _, _, imports, functions, shared, classes = tree
     servers = {item[3]: yields(item[5]) for item in functions if item[2] == "server"}
     live = live_names(tree)
-    writer = Writer(servers, live, {item[3] for item in classes})
+    writer = Writer(servers, live, {item[3]: item for item in classes})
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
     for kind, _, package, alias in imports:
         if kind == "import_js" and package == JS_GLOBALS:
@@ -134,7 +134,7 @@ class Writer:
         if kind == "every":
             return []
         if kind == "type":
-            return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}");']
+            return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2].rstrip(".")}");']
         if kind == "expr":
             text = self.expr(item[2])
             # A line starting with { would be read as a block
@@ -194,6 +194,10 @@ class Writer:
             return f"_attr({self.expr(item[2])}, {json.dumps(item[3])})"
         if kind == "call":
             return self.call(item)
+        if kind == "tag":
+            return self.tag(item)
+        if kind == "handler":
+            return self.handler(item[2])
         if item[2] in ("and", "or"):
             # The left side is kept in a temporary, so it only runs once
             self.temporary += 1
@@ -201,9 +205,37 @@ class Writer:
             test = f"_true({name} = {self.expr(item[3])})"
             right = self.expr(item[4])
             return f"({test} ? {right} : {name})" if item[2] == "and" else f"({test} ? {name} : {right})"
-        if item[2] == "!=":
+        if item[2] == "!=":  # Python has its own, for packages
             return f"(!_eq({self.expr(item[3])}, {self.expr(item[4])}))"
         return f"{HELPERS[item[2]]}({self.expr(item[3])}, {self.expr(item[4])})"
+
+    def tag(self, item):
+        _, _, what, attributes, children = item
+        given = ", ".join(f"[{json.dumps(name)}]: {self.expr(value)}" for _, _, name, value in attributes)
+        inside = f"{{{given}}}, [{self.all(children)}]"
+        if type(what) is str:
+            return f"_tag({json.dumps(what)}, {inside})"
+        return f"(await _tagged({mangle(what[2])}, {self.first_names(what[2])}, {inside}))"
+
+    def first_names(self, name):
+        # What init wants, in order. null if there is no init
+        while name is not None:
+            item = self.classes[name]
+            for method in item[6]:
+                if method[3] == "init":
+                    return json.dumps([word.rstrip(".") for word in method[4]])
+            name = item[4] and item[4][2]
+        return "null"
+
+    def handler(self, item):
+        if item[0] != "call":
+            return self.expr(item)
+        # Runs when someone clicks, so it can't share its temporaries with the code around it
+        before, self.temporary = self.temporary, 0
+        text = self.expr(item)
+        inside = "".join(line.strip() + " " for line in self.temporaries(0))
+        self.temporary = before
+        return f"async () => {{ {inside}{text}; }}"
 
     def call(self, item):
         function, arguments = item[2], self.all(item[3])

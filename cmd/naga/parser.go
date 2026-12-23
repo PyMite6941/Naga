@@ -44,13 +44,16 @@ const (
 	nEvery
 	nYield
 	nMine
+	nNamed
+	nTag
+	nHandler
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
 //	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
 //	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
-//	assign a = b, expr a, yield a, mine a, type text is typ, live items, every typ seconds
+//	assign a = b, expr a, yield a, mine a, named text = a, handler a, tag (see markup.go), type text is typ, live items, every typ seconds
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -145,6 +148,9 @@ func sized(n *Node) *Node {
 		}
 	}
 	for _, part := range n.items {
+		deepest = max(deepest, part.depth)
+	}
+	for _, part := range n.other {
 		deepest = max(deepest, part.depth)
 	}
 	n.depth = deepest + 1
@@ -585,7 +591,7 @@ func (p *Parser) postfix() *Node {
 		switch {
 		case p.continues("("):
 			line := p.next().line
-			value = sized(&Node{kind: nCall, line: line, a: value, items: p.values(")")})
+			value = sized(&Node{kind: nCall, line: line, a: value, items: p.arguments()})
 		case p.continues("["):
 			line := p.next().line
 			p.inside++
@@ -617,6 +623,32 @@ func (p *Parser) postfix() *Node {
 	}
 }
 
+// Like values, but some can have a name: read(path, sep=";"). Only Python packages have these. The checker makes sure
+func (p *Parser) arguments() []*Node {
+	p.inside++
+	var items []*Node
+	named := false
+	for !p.isAt(")") {
+		after := p.tokens[min(p.position+1, len(p.tokens)-1)]
+		if p.now.kind == tName && after.kind == tSymbol && after.text == "=" {
+			name := p.next()
+			p.next()
+			items = append(items, sized(&Node{kind: nNamed, line: name.line, text: name.text, a: p.expr()}))
+			named = true
+		} else if named {
+			mistake(p.now.line, "values without a name have to come before the ones with a name.")
+		} else {
+			items = append(items, p.expr())
+		}
+		if !p.take(",") {
+			break
+		}
+	}
+	p.need(")", "at the end of the list")
+	p.inside--
+	return items
+}
+
 func (p *Parser) values(closing string) []*Node {
 	p.inside++
 	var items []*Node
@@ -634,6 +666,8 @@ func (p *Parser) values(closing string) []*Node {
 func (p *Parser) atom() *Node {
 	token := p.now
 	switch token.kind {
+	case tTag:
+		return p.tag()
 	case tNum, tStr, tName:
 		p.next()
 		kind := nNum

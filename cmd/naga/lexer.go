@@ -46,6 +46,11 @@ const (
 	tName
 	tKeyword
 	tSymbol
+	tTag
+	tAttr
+	tTagEnd
+	tWords
+	tClose
 )
 
 // For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
@@ -82,9 +87,27 @@ func isWord(c byte) bool {
 	return c == '_' || isDigit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+type lexer struct {
+	source  string
+	tokens  []Token
+	i, line int
+}
+
+func (x *lexer) add(kind tokenKind, text string) {
+	x.tokens = append(x.tokens, Token{kind, text, x.line})
+}
+
 func lex(source string) []Token {
-	tokens := make([]Token, 0, len(source)/4+1)
-	line, i := 1, 0
+	x := &lexer{source: source, tokens: make([]Token, 0, len(source)/4+1), line: 1}
+	x.code(0)
+	x.add(tEnd, "")
+	return x.tokens
+}
+
+// Reads Naga code until the end of the file, or until the } that ends a value in a tag
+func (x *lexer) code(depth int) {
+	source, tokens, line, i := x.source, x.tokens, x.line, x.i
+	first, braces := line, 0
 	for i < len(source) {
 		c := source[i]
 		start := i
@@ -157,22 +180,43 @@ func lex(source string) []Token {
 				character, _ := utf8.DecodeRuneInString(source[i:])
 				mistake(line, "'%c' is not part of Naga.", character)
 			}
+			if c == '<' && size == 1 && i+1 < len(source) && isLetter(source[i+1]) {
+				if x.tokens = tokens; x.startsValue() {
+					x.line, x.i = line, i
+					x.markup(depth)
+					tokens, line, i = x.tokens, x.line, x.i
+					continue
+				}
+			}
 			i += size
 			tokens = append(tokens, Token{tSymbol, source[start:i], line})
+			if depth > 0 && c == '{' {
+				braces++
+			} else if depth > 0 && c == '}' {
+				if braces--; braces < 0 {
+					x.tokens, x.line, x.i = tokens, line, i
+					return
+				}
+			}
 		}
 	}
-	return append(tokens, Token{tEnd, "", line})
+	if depth > 0 {
+		mistake(first, "this '{' is never closed. Add a '}'.")
+	}
+	x.tokens, x.line, x.i = tokens, line, i
 }
 
 func lexString(source string, start, line int) (string, int) {
 	quote := source[start]
 	var out []byte
-	escaped := false
-	bad := ""
+	escaped, colours := false, false
 	from := start + 1
 	for i := from; i < len(source) && source[i] != '\n'; i++ {
 		c := source[i]
-		if c == quote && bad == "" {
+		if c == quote {
+			if colours {
+				return colour(source[start+1:i], line, unescape), i + 1
+			}
 			if !escaped {
 				return source[from:i], i + 1
 			}
@@ -192,6 +236,14 @@ func lexString(source string, start, line int) (string, int) {
 		case 't':
 			swap = '\t'
 		case '"', '\'', '\\':
+		case '[':
+			size := colourSize(source[i:])
+			if size == 0 {
+				mistake(line, "%s", "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\.")
+			}
+			colours = true
+			i += size - 1
+			continue
 		default:
 			character, _ := utf8.DecodeRuneInString(source[i+1:])
 			mistake(line, "\\%c is not allowed in text. Use \\\" \\\\ \\n or \\t.", character)
@@ -203,4 +255,8 @@ func lexString(source string, start, line int) (string, int) {
 	}
 	mistake(line, "this text is never closed. Add a %c at the end.", quote)
 	return "", 0
+}
+
+func unescape(text string) string {
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, "'", `\n`, "\n", `\t`, "\t").Replace(text)
 }

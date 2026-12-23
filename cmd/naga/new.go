@@ -18,6 +18,7 @@ var kinds = []struct{ name, about, run string }{
 	{"app", "a window made of objects, with a form, a chart, a table and data that's kept", "naga run --window"},
 	{"ai", "a private AI that answers questions about your own notes (needs Ollama)", "naga run --window"},
 	{"python", "a window whose numbers come from a normal .py file (needs Python)", "naga run --window"},
+	{"data", "tables, charts and pictures with pandas and matplotlib (needs Python)", "naga run --window"},
 	{"terminal", "a program without a page", "naga run"},
 }
 
@@ -68,10 +69,9 @@ func newProject(words []string) error {
 	contents := map[string]string{
 		".gitignore": ignored,
 		"naga.json":  "{\n    \"python\": {},\n    \"js\": {}\n}\n",
-		"README.md": "# " + name + "\n\nMade with [Naga](https://pymite6941.github.io/Naga/).\n\n```\n" + run + "\nnaga build\n```\n\n" +
-			"The first one runs it. The second one makes one file in `build` that works on computers without Naga.\n",
 	}
 	var order []string
+	packages := false
 	from := "naga/new/" + wanted
 	err = fs.WalkDir(naga.Files, from, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -79,12 +79,24 @@ func newProject(words []string) error {
 		}
 		data, err := naga.Files.ReadFile(path)
 		order = append(order, strings.TrimPrefix(path, from+"/"))
+		if path == from+"/naga.json" { // in its usual place in the list
+			order = order[:len(order)-1]
+			contents["naga.json"] = strings.ReplaceAll(string(data), "\r\n", "\n")
+			packages = true
+			return err
+		}
 		contents[order[len(order)-1]] = strings.ReplaceAll(string(data), "\r\n", "\n")
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	install, about := "", "The first one runs it. The second one"
+	if packages {
+		install, about = "naga install\n", "The first one gets the Python packages, and the second one runs it. The third one"
+	}
+	contents["README.md"] = "# " + name + "\n\nMade with [Naga](https://pymite6941.github.io/Naga/).\n\n```\n" + install + run + "\nnaga build\n```\n\n" +
+		about + " makes one file in `build` that works on computers without Naga.\n"
 	order = append(order, "naga.json", "README.md", ".gitignore")
 	if folder == "." {
 		for _, path := range order {
@@ -115,6 +127,9 @@ func newProject(words []string) error {
 			folder = `"` + folder + `"`
 		}
 		fmt.Println("  cd " + folder)
+	}
+	if packages {
+		fmt.Println("  naga install")
 	}
 	fmt.Println("  " + run)
 	return nil

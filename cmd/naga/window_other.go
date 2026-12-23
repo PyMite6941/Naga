@@ -24,3 +24,5 @@ func holdFile(path string) bool {
 }
 
 var held *os.File // kept here, so Go doesn't close it
+
+func showColours(out *os.File) bool { return true }

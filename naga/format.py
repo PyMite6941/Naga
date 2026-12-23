@@ -1,4 +1,6 @@
 # tree -> tidy Naga source, the reverse of the parser
+from naga.markup import COLOURS, STYLES
+
 LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "%": 6}
 LEVELS |= dict.fromkeys(("==", "!=", "<", ">", "<=", ">="), 4)
 
@@ -32,6 +34,10 @@ def write_naga(tree):
 def quote(text):
     for plain, escaped in (("\\", "\\\\"), ('"', '\\"'), ("\n", "\\n"), ("\t", "\\t")):
         text = text.replace(plain, escaped)
+    if "\x1b[" in text:
+        # Colours for the terminal have names in Naga
+        for name, code in (*COLOURS.items(), *((name, start) for name, (start, _) in STYLES.items())):
+            text = text.replace(f"\x1b[{code}m", f"\\[{name}]")
     return f'"{text}"'
 
 
@@ -106,6 +112,8 @@ def piece(item):
         return f"-{expr(item[2], 7)}", 7
     if kind == "call":
         return f"{expr(item[2], 8)}({', '.join(map(expr, item[3]))})", 8
+    if kind == "named":
+        return f"{item[2]}={expr(item[3])}", 9
     if kind == "index":
         return f"{expr(item[2], 8)}[{expr(item[3])}]", 8
     if kind == "slice":

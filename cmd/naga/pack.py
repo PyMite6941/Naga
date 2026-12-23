@@ -4,6 +4,7 @@ import importlib.util
 import json
 import modulefinder
 import os
+import subprocess
 import sys
 import sysconfig
 
@@ -52,6 +53,18 @@ modules = [
 files = []
 
 
+def fresh(path, compiled):
+    # Is this still what Python would make from that file?
+    try:
+        with open(compiled, "rb") as file:
+            head = file.read(16)
+        now = os.stat(path)
+    except OSError:
+        return False
+    times = [int(now.st_mtime) & 0xFFFFFFFF, now.st_size & 0xFFFFFFFF]
+    return head[:4] == importlib.util.MAGIC_NUMBER and head[4:] == b"\0" * 4 + b"".join(x.to_bytes(4, "little") for x in times)
+
+
 def add(source, target, skip=()):
     for place, folders, found in os.walk(source):
         start = os.path.relpath(place, source).replace(os.sep, "/")
@@ -60,6 +73,10 @@ def add(source, target, skip=()):
         for name in sorted(found):
             if not name.endswith((".pyc", ".pdb", ".lib")) and f"{start}/{name}" not in skip:
                 files.append([f"{start}/{name}", os.path.join(place, name)])
+                # What Python already compiled makes the first start much faster
+                compiled = f"__pycache__/{name[:-3]}.{sys.implementation.cache_tag}.pyc"
+                if name.endswith(".py") and fresh(os.path.join(place, name), os.path.join(place, compiled)):
+                    files.append([f"{start}/{compiled}", os.path.join(place, compiled)])
 
 
 # Windows and tests for Python itself are big, and a Naga program has its own page
@@ -77,5 +94,12 @@ add(os.path.join(base, "DLLs"), "DLLs", skip)
 if window:
     add(os.path.join(base, "tcl"), "tcl")
 if own:
-    add(packages, "Lib/site-packages", {"Lib/site-packages/pip"})
+    subprocess.run([sys.executable, "-I", "-m", "compileall", "-qq", "-j", "0", "-x", r"[\\/]tests[\\/]", packages], stdout=subprocess.DEVNULL)
+    # The tests of big packages are more than half of their files
+    tests = {
+        f"Lib/site-packages/{os.path.relpath(os.path.join(place, 'tests'), packages)}".replace(os.sep, "/")
+        for place, folders, _ in os.walk(packages)
+        if "tests" in folders and place != packages
+    }
+    add(packages, "Lib/site-packages", tests | {"Lib/site-packages/pip"})
 print(json.dumps({"files": files, "modules": sorted(modules)}))

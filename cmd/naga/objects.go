@@ -370,24 +370,45 @@ func (c *Checker) class(item *Item) {
 	c.inside = nil
 }
 
+// The values that an object is made with, and which of them it can't do without
+func (c *Checker) fields(item *Item) (names, needed []string) {
+	if _, first := c.member(item, "init"); first != nil {
+		for _, name := range first.parameters {
+			names = append(names, strings.TrimSuffix(name, ".")) // see stepAside
+		}
+		return names, names
+	}
+	if above := c.above(item); above != nil {
+		names, needed = c.fields(above)
+	}
+	for _, field := range item.fields {
+		names = append(names, field.text)
+		if field.a == nil {
+			needed = append(needed, field.text)
+		}
+	}
+	return names, needed
+}
+
+func (c *Checker) canMake(item *Item, line int) {
+	if item.side == "both" || item.side == c.side {
+		return
+	}
+	if c.side == "both" {
+		c.cannotShare(item.name, line)
+	}
+	mistake(line, "'%s' is a %s class, so a %s fn can't use it. Without the word '%s', a class works on both sides.",
+		item.name, item.side, c.side, item.side)
+}
+
 // Checks how many values an object is made with
 func (c *Checker) makes(item *Item, line, amount int) {
-	var names []string
+	names, needed := c.fields(item)
 	least := 0
-	if _, first := c.member(item, "init"); first != nil {
-		names, least = first.parameters, len(first.parameters)
-	} else {
-		var chain []*Item
-		for one := item; one != nil; one = c.above(one) {
-			chain = append([]*Item{one}, chain...)
-		}
-		for _, one := range chain {
-			for _, field := range one.fields {
-				names = append(names, field.text)
-				if field.a == nil {
-					least = len(names)
-				}
-			}
+	for i, name := range names {
+		if len(needed) > 0 && name == needed[len(needed)-1] {
+			least = i + 1
+			break
 		}
 	}
 	if amount < least || amount > len(names) {

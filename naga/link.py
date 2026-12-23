@@ -12,8 +12,10 @@ from naga.parser import Node, node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 # A page can't call these directly. Otherwise a visitor could pick any file or address
-SERVER_ONLY = {"files", "internet", "search", "system", "time"}
+SERVER_ONLY = {"data", "files", "internet", "search", "system", "time"}
 # What a private program can use from something on the page. Anything else could reach the whole browser
+PRIVATE_TAGS = {"meta", "link", "base", "iframe", "object", "embed", "animate", "set"}
+PRIVATE_ATTRIBUTES = {"href", "xlink:href", "action", "formaction", "ping"}
 HARMLESS = set(
     "append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower "
     "isspace isupper items join keys ljust lower lstrip partition pop push remove removeprefix removesuffix replace reverse rfind "
@@ -146,6 +148,10 @@ class Linker:
                 return [look(part) for part in item]
             if not isinstance(item, tuple):
                 return item
+            if len(item) == 5 and item[0] == "tag" and type(item[1]) is int:
+                for what, refused in [(item[2], PRIVATE_TAGS), *((part[2], PRIVATE_ATTRIBUTES) for part in item[3])]:
+                    if type(what) is str and type(item[2]) is str and what.lower() in refused:
+                        raise NagaError(item[1], f"a private program can't use {what} in a tag, because it could open another address.")
             if len(item) == 4 and item[0] == "attr" and type(item[1]) is int and item[3] not in HARMLESS:
                 box = item[2]
                 if not (box[0] == "name" and (box[2] in names or box[2] == "super")):
@@ -183,9 +189,28 @@ class Linker:
         for _, inside in self.libraries.values():
             for whole, more in zip(parts, inside[2:]):
                 whole += [item for item in more if item[3] in wanted]
+        # A library's own variables can't get in the way of the program's names
+        taken = {item[3] for part in tree[2:] for item in part}
+        parts = [[step_aside(item, taken) for item in part] for part in parts]
         for whole, more in zip(parts, tree[2:]):
             whole += more
         return ("program", 1, *parts)
+
+
+def step_aside(item, taken):
+    """Adds a . to the end of every variable with a taken name. No program can write that, so it's always free."""
+    if type(item) is list:
+        return [part + "." if type(part) is str and part in taken else step_aside(part, taken) for part in item]
+    if not isinstance(item, tuple):
+        return item
+    place = {"name": 2, "let": 2, "for": 2, "type": 2, "try": 3}.get(item[0]) if type(item[1]) is int else None
+    result = [
+        part + "." if i == place and type(part) is str and part in taken else step_aside(part, taken) for i, part in enumerate(item)
+    ]
+    result = type(item)(result)
+    if hasattr(item, "depth"):
+        result.depth = item.depth
+    return result
 
 
 def in_order(classes):

@@ -321,6 +321,8 @@ func (c *Checker) expr(n *Node) {
 		}
 	case nCall:
 		c.call(n, false)
+	case nTag:
+		c.tag(n)
 	case nAttr:
 		if c.ofSelf(n) == "self" {
 			if field, method := c.member(c.inside, n.text); field == nil && method == nil {
@@ -348,6 +350,7 @@ func (c *Checker) expr(n *Node) {
 }
 
 func (c *Checker) call(n *Node, inFor bool) {
+	c.named(n)
 	name, isBuiltin := "", false
 	var rule builtin
 	if n.a.kind == nName && c.find(n.a.text) == 0 {
@@ -396,13 +399,7 @@ func (c *Checker) call(n *Node, inFor bool) {
 			oneAtATime(name, n.line)
 		}
 	} else if target != nil && target.kind == iClass {
-		if target.side != "both" && target.side != c.side {
-			if c.side == "both" {
-				c.cannotShare(name, n.line)
-			}
-			mistake(n.line, "'%s' is a %s class, so a %s fn can't use it. Without the word '%s', a class works on both sides.",
-				name, target.side, c.side, target.side)
-		}
+		c.canMake(target, n.line)
 		c.makes(target, n.line, len(n.items))
 	} else if word := c.ofSelf(n.a); word != "" {
 		c.ownMethod(n.a, n.line, len(n.items), "argument")

@@ -167,7 +167,7 @@ def as_index(x):
 
 def as_json(x):
     try:
-        return json.dumps(x, allow_nan=False)
+        return json.dumps(x, allow_nan=False, default=HELP["_pack"])
     except (TypeError, ValueError, RecursionError):
         return None
 
@@ -183,6 +183,7 @@ WORK = {
     "help": lambda name, *a: HELP[name](*a),
     "call": lambda name, function, *a: function(*a),
     "method": lambda name, box, *a: getattr(box, name)(*a),
+    "named": lambda name, box, named, *a: getattr(box, name)(*a, **named),
     "attr": lambda name, box: getattr(box, name),
     "setattr": lambda name, box, value: setattr(box, name, value),
     "true": lambda name, x: bool(x),

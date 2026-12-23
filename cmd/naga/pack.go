@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -58,6 +59,10 @@ func packPython(folder string, names []string) (packed []byte, modules map[strin
 	contents := make([][]byte, len(found.Files))
 	if err := together(len(contents), func(i int) (err error) {
 		contents[i], err = os.ReadFile(found.Files[i][1])
+		if strings.HasSuffix(found.Files[i][0], ".pyc") && len(contents[i]) > 16 {
+			// Says "don't compare me with the date of the .py file", because unpacking changes the dates
+			copy(contents[i][4:16], []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+		}
 		return err
 	}); err != nil {
 		return nil, nil, err

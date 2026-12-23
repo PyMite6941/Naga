@@ -138,6 +138,19 @@ client fn greet(box) {
 Anything after the function's name in `button` is given to that function when it's clicked.
 [todo.naga](https://github.com/PyMite6941/Naga/blob/main/examples/todo.naga) is a full app: a to-do list that saves on the server.
 
+HTML works too, right in the code, and so do colours in text:
+
+```naga
+client fn main() {
+    let name = "Ann"
+    show(<p>Hi <b>{name}</b>! <button onclick={bye(name)}>Leave</button></p>)
+}
+
+client fn bye(name) { show("\[red]Bye " + name + "\[\red]") }
+```
+
+[Tags and colours](tags.md) has the rest.
+
 ## 7. Variables for the whole file
 
 A `let` outside a function can be used by every function on its own side.
@@ -290,6 +303,8 @@ This makes one file in the `build` folder, with everything in it. Whoever gets i
 
 ## Next
 
+- [Tags and colours](tags.md): HTML inside Naga
+- [Data science](data.md) with pandas and matplotlib
 - [Build an app](ui.md) with tables, charts and tabs
 - [Libraries](libraries.md): AI, accounts, files and internet
 - [Packages](packages.md): everything on PyPI and npm

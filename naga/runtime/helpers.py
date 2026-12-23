@@ -49,11 +49,57 @@ _MARK = "naga class"
 
 def _pack(x, saving=False):
     if not isinstance(x, _Object):
-        raise TypeError
+        return _plain(x)
     name, side, firsts = x.__naga__
     if side != "both" and not saving:
         raise _Local(f"'{name}' is a {side} class, so its objects can't be sent. Without the word '{side}', a class works on both sides.")
     return {_MARK: name, **{field: getattr(x, field) for field in firsts}}
+
+
+def _plain(x):
+    """Turns things from data packages into values that a page can use. Without packages: whatever has the right functions."""
+    if hasattr(x, "gcf") or hasattr(x, "get_figure"):  # all of pyplot, or one part of a picture
+        x = x.gcf() if hasattr(x, "gcf") else x.get_figure()
+    if hasattr(x, "savefig"):
+        return _picture(x)
+    if hasattr(x, "to_json") and hasattr(x, "index"):  # pandas
+        if hasattr(x, "to_frame"):
+            x = x.to_frame("value" if x.name is None else str(x.name))
+        # The numbers of the rows aren't data, unless they have a name
+        if x.index.name is not None or x.index.dtype.kind not in "iu":
+            x = x.reset_index()
+        import json
+
+        # Only the day, if every time is midnight
+        days = {name: x[name].astype(str).where(x[name].notna(), None) for name, kind in x.dtypes.items() if kind.kind in "Mm"}
+        x = x.assign(**{str(name): column for name, column in days.items()}) if days else x
+        return json.loads(x.to_json(orient="records", double_precision=15))
+    for name in ("to_dicts", "to_list", "tolist"):  # polars, then numpy
+        if hasattr(x, name):
+            return _no_odd(getattr(x, name)())
+    if hasattr(x, "isoformat"):
+        return str(x)
+    raise TypeError
+
+
+def _no_odd(x):
+    # A missing number is NaN in Python packages, and null in Naga
+    if type(x) is float and x - x != 0:
+        return None
+    if type(x) is list:
+        return [_no_odd(item) for item in x]
+    return {key: _no_odd(item) for key, item in x.items()} if type(x) is dict else x
+
+
+def _picture(figure):
+    import base64
+    import io
+
+    file = io.BytesIO()
+    figure.savefig(file, format="png", dpi=150, bbox_inches="tight")
+    if plots := _sys.modules.get("matplotlib.pyplot"):
+        plots.close(figure)  # or it stays in memory until the program stops
+    return "data:image/png;base64," + base64.b64encode(file.getvalue()).decode()
 
 
 class _Local(RuntimeError):
@@ -171,35 +217,54 @@ def _comparable(a, b):
         raise TypeError("< and > need two numbers or two strings")
 
 
+def _named(x):
+    if not _foreign(x):
+        raise TypeError("values with a name only work for functions from Python packages")
+    return x
+
+
+def _verdict(x):
+    # Comparing a whole column gives a column. Everything else gives true or false
+    return bool(x) if type(x).__name__ in ("bool", "bool_") else x
+
+
 def _less(a, b):
     _comparable(a, b)
-    return bool(a < b)
+    return _verdict(a < b)
 
 
 def _more(a, b):
     _comparable(a, b)
-    return bool(a > b)
+    return _verdict(a > b)
 
 
 def _less_eq(a, b):
     _comparable(a, b)
-    return bool(a <= b)
+    return _verdict(a <= b)
 
 
 def _more_eq(a, b):
     _comparable(a, b)
-    return bool(a >= b)
+    return _verdict(a >= b)
 
 
 def _eq(a, b):
+    return _verdict(a == b) if _own(a, b) else _equal(a, b)
+
+
+def _ne(a, b):
+    return _verdict(a != b) if _own(a, b) else not _equal(a, b)
+
+
+def _equal(a, b):
     if (_num(a) and _num(b)) or _own(a, b):
         return bool(a == b)
     if type(a) is not type(b):
         return False
     if type(a) is list:
-        return len(a) == len(b) and all(_eq(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b))
     if type(a) is dict:
-        return a.keys() == b.keys() and all(_eq(a[key], b[key]) for key in a)
+        return a.keys() == b.keys() and all(_equal(a[key], b[key]) for key in a)
     return a == b
 
 
@@ -233,7 +298,7 @@ def _slice(box, start, stop):
 
 def _has(x, box):
     if type(box) in (list, tuple):
-        return any(_eq(x, item) for item in box)
+        return any(_equal(x, item) for item in box)
     if type(box) is str and type(x) is not str:
         raise TypeError("only text can be in a string")
     if type(box) is dict:
@@ -430,4 +495,23 @@ def _run_main(main):
 
 
 def _print(x):
-    print(_str(x), flush=True)
+    text = _str(x)
+    print(_painted(text) if "\x1b" in text else text, flush=True)
+
+
+def _painted(text):
+    # Colours are only for people. A file or another program gets normal text
+    import os
+    import re
+
+    if not _sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+        return re.sub(r"\x1b\[[0-9;]*m", "", text)
+    if os.name == "nt":
+        import ctypes
+
+        # Old Windows terminals need to be told about colours
+        kernel, mode = ctypes.windll.kernel32, ctypes.c_ulong()
+        out = kernel.GetStdHandle(-11)
+        if kernel.GetConsoleMode(out, ctypes.byref(mode)):
+            kernel.SetConsoleMode(out, mode.value | 4)
+    return text + "\x1b[0m"

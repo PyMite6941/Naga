@@ -216,6 +216,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 		}
 	}
 	program := newProgram(linker, app.folder, words)
+	program.page = isPage
 	if app.PythonSize > 0 {
 		program.unpack = app.unpackPython
 	}
@@ -248,7 +249,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 		message, failed = problem, true
 	}
 	if failed {
-		return errors.New("error: " + message)
+		return errors.New(painted(os.Stderr, "error: "+message))
 	}
 	if !isPage {
 		return nil

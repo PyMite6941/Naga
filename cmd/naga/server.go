@@ -373,7 +373,7 @@ func (s *Server) headers(w http.ResponseWriter, kind string) {
 	header.Set("Cache-Control", "no-cache")
 	if s.private {
 		// The browser itself refuses to talk to anything but this program
-		header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; "+
+		header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "+
 			"connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
 	}
 }

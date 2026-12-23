@@ -717,7 +717,7 @@ class PythonConverter(Lowerer):
             if node.keywords:
                 raise Unsupported(node.lineno, "print in Naga has no sep or end.")
             return self.print(node)
-        if node.keywords:
+        if node.keywords and not isinstance(function, ast.Attribute):
             raise Unsupported(
                 node.lineno, f"Naga calls don't have named arguments like {node.keywords[0].arg}=. Give the values in order."
             )
@@ -728,8 +728,11 @@ class PythonConverter(Lowerer):
             return call(name("len"), self.expr(node.args[0]))
         if self.is_builtin(function, "range") and node.args:
             return call(name("range"), *self.all(node.args))
-        lowered = self.all([function.value if isinstance(function, ast.Attribute) else function, *node.args])
+        lowered = self.all([function.value if isinstance(function, ast.Attribute) else function, *node.args, *(item.value for item in node.keywords)])
         first = lowered[0]
+        # Only packages have these. Naga says so if it turns out to be something else
+        plain = 1 + len(node.args)
+        lowered[plain:] = [("named", node.lineno, item.arg, value) for item, value in zip(node.keywords, lowered[plain:])]
         if isinstance(function, ast.Attribute):
             first = self.attr(first, function.attr, node.lineno)
         return call(first, *lowered[1:])
