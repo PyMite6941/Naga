@@ -1,5 +1,5 @@
 # Reading and writing files. Only server code can use it
-import python json
+import naga json
 import python os
 import python pathlib
 
@@ -41,9 +41,9 @@ server fn delete(path: str) {
 # Any list or dictionary, saved by save. Gives back other if there is no file yet
 server fn load(path: str, other) {
     if not exists(path) { return other }
-    return json.loads(read(path))
+    return json.read(read(path))
 }
 
 server fn save(path: str, data) {
-    write(path, json.dumps(data))
+    write(path, json.write(data))
 }

@@ -18,11 +18,11 @@ Without it, anyone in between can read passwords. Naga doesn't do HTTPS itself, 
 **With a hosting company.** Many of them run a Python program from a GitHub repo, add HTTPS, and choose the port in a setting called `PORT`, which Naga reads. Use these commands, with the address they give you:
 
 ```
-pip install git+https://github.com/PyMite6941/Naga && naga install
-naga app.naga --online your-app.example.com
+curl -fsSL https://raw.githubusercontent.com/PyMite6941/Naga/main/install.sh | sh -s && ~/.local/bin/naga install
+~/.local/bin/naga app.naga --online your-app.example.com
 ```
 
-Leave out `naga install` if you have no `naga.json`. Put your keys in the company's settings page, not in the repo.
+Leave out `naga install` if you have no `naga.json`. You can also upload a program that you made with `naga build` on the same kind of computer. Put your keys in the company's settings page, not in the repo.
 
 **With your own server.** [Caddy](https://caddyserver.com) gets HTTPS by itself. This is its whole `Caddyfile`:
 
@@ -49,7 +49,7 @@ client fn main() { save("Ana", 12) }
 ```
 
 - [ ] **AI is behind a log in**, or strangers can spend your money.
-- [ ] **`.env`, `accounts.db` and your data files aren't in the repo.** Add them to `.gitignore`.
+- [ ] **`.env`, `accounts.json` and your data files aren't in the repo.** Add them to `.gitignore`.
 - [ ] **You have a copy of your data.** Some hosting companies delete files each time the program restarts.
 
 ## What Naga does for you

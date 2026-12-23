@@ -1,0 +1,22 @@
+# Dates and waiting. Only server code can use it
+import python time as clocks
+
+# Seconds since the start of 1970
+server fn now() {
+    return clocks.time()
+}
+
+server fn sleep(seconds: num) {
+    if seconds < 0 { fail("can't wait less than 0 seconds") }
+    clocks.sleep(seconds)
+}
+
+# Today, like 2026-12-31
+server fn date() {
+    return clocks.strftime("%Y-%m-%d")
+}
+
+# The time of day, like 18:30
+server fn clock() {
+    return clocks.strftime("%H:%M")
+}

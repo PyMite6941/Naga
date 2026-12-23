@@ -165,7 +165,7 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 - `files` and `internet` can't be called from a client fn, because a visitor could change what they're given.
 - `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
 
-# Running
+# Running the Python version
 
 `naga app.naga` compiles into `build/app`, and keeps the finished program in `build/app/cache`. The cache holds the
 contents of every file that was read, and is only used if they're all the same. `main.py` imports as little as
@@ -175,6 +175,37 @@ possible, because most of the time to start a small program is imports. `runtime
 page loads them from `/packages/`. A package that isn't there comes from esm.sh.
 
 The shell (`shell.py`) uses the same steps on one statement at a time, with every `let` as a `server let`.
+
+# The native version
+
+`cmd/naga` is written in Go. It does every step itself, so it needs neither Python nor Node.js:
+
+```
+app.naga -> tokens -> tree -> link -> check -> small Go functions that call each other -> run
+                                            -> JavaScript for the page
+```
+
+- `run.go` turns every piece of code into one Go function once, and then only calls them. There's no file to write or load, so `naga app.naga` is compiled again each time.
+- `naga build` copies the `naga` program, and adds your source and libraries to the end. When it starts, it looks there first. It isn't machine code made from your program.
+- The Python version stays, as a second opinion. The tests and `tests/fuzz_native.py` run the same programs in both.
+
+Where the two versions differ:
+
+- Numbers are the page's numbers. Python's whole numbers can be longer than 16 digits, and the native ones lose accuracy there, like in JavaScript.
+- Text, lists and dictionaries have Python's most used methods, listed in `methods.go`. Others give an error.
+- Only one thread runs Naga code at a time. It takes turns in long loops, and while waiting for files, the internet or Python.
+
+## Python packages
+
+`import python` starts Python next to the program, and talks to it over a connection that only this computer can reach, with a secret word. `bridge.py` explains the messages. Naga keeps a handle for everything that isn't a plain value, and Python does all the work on it with the rules in `helpers.py`.
+
+- A list that nothing in Python holds on to is copied over. Any other list stays in Python, so changing it changes the real one.
+- A list that's given to Python is copied, and what the function changed is copied back when it's done.
+- Whole numbers that are too long for the page stay in Python, so they stay exact.
+
+## Setup
+
+`naga setup` copies itself to `%LOCALAPPDATA%\Programs\Naga` or `~/.local/bin`, and adds that folder to the user's own PATH. It never needs an administrator. `install.ps1` and `install.sh` download the newest release, check it against `checksums.txt`, and run it.
 
 # Security
 
@@ -222,4 +253,5 @@ Rules for the converter:
 - [x] 8. Buttons, boxes and functions as values
 - [x] Converting from Python and JavaScript
 - [x] 9. Types, `try`, shared variables, libraries, the shell, environments, going online
-- [ ] 10. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, a quicker launcher
+- [x] 10. The native version, `naga build` and `naga setup`
+- [ ] 11. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

@@ -29,27 +29,39 @@ client fn guess(box) {
 
 ## Install
 
-Needs Python 3.10 or newer, and nothing else.
+**Windows** (in PowerShell)
 
 ```
-pip install git+https://github.com/PyMite6941/Naga
+irm https://raw.githubusercontent.com/PyMite6941/Naga/main/install.ps1 | iex
+```
+
+**Mac and Linux**
+
+```
+curl -fsSL https://raw.githubusercontent.com/PyMite6941/Naga/main/install.sh | sh
+```
+
+One file, no Python or Node.js needed. Then:
+
+```
 naga hello.naga
 ```
 
 | Command | Does |
 |---|---|
 | `naga` | opens the shell, to try things one line at a time |
-| `naga app.naga` | runs a program |
-| `naga env` | makes one folder with a Python `venv` and `node_modules` in it |
+| `naga app.naga` | compiles and runs a program right away |
+| `naga build app.naga` | makes one file that runs by itself |
+| `naga setup` | installs `naga`, and shows which extras you have |
+| `naga env` | makes one folder for Python and npm packages |
 | `naga add python requests`, `naga add js three` | adds a package |
 | `naga convert app.py` | turns Python or JavaScript (`.js`) into Naga |
-| `naga build app.naga` | writes plain `server.py` and `client.js` files |
 
 ## What makes it nice
 
 - **Libraries with both halves.** `import naga ai` brings the chat box *and* the server code behind it. `accounts` does the same for logging in.
 - **The same answer on both sides.** Python and JavaScript disagree on `[]`, `-1 % 5` and more. Naga gives one answer, and the tests run every rule in both.
-- **Compiles almost instantly.** About 1 ms for a small app and 80 ms for 2,000 lines, and only when a file changed.
+- **Starts almost instantly.** Compiling and starting a small program takes about 20 ms, where starting Python or Node.js takes about 60 to 80.
 - **Errors that help.** Type `&&`, `const`, `def` or `None` and Naga tells you its word for it.
 - **Converts your old code.** The converter is tested by running programs before and after, and comparing the answers.
 
@@ -68,8 +80,9 @@ There are no classes, and nobody outside the project has checked its security. R
 ```
 git clone https://github.com/PyMite6941/Naga
 cd Naga
+go build -o naga.exe ./cmd/naga
 pip install -e . pytest
 python -m pytest
 ```
 
-Some tests need [Node.js](https://nodejs.org) and are skipped without it. MIT licence.
+The native version is written in Go, in `cmd/naga`. The Python version in `naga/` follows the same rules, holds the converters, and is there to check the native one against. Some tests need [Go](https://go.dev) or [Node.js](https://nodejs.org), and are skipped without them. MIT licence.

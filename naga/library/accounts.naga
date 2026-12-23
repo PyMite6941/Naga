@@ -1,51 +1,47 @@
-# Names and passwords. Everything is kept in accounts.db, and passwords are only kept scrambled
+# Names and passwords. Everything is kept in accounts.json, and passwords are only kept scrambled
 #
 # client fn main() { accounts.start(home) }
 # client fn home(token) { show(secret(token)) }
 # server fn secret(token) { return "Hello " + accounts.who(token) }
+import naga files
+import naga time
 import python hashlib
 import python hmac
 import python secrets
-import python sqlite3
-import python time
+import python threading
 import js "js:globals" as web
 
 server let _DAY = 24 * 60 * 60
+server let _FILE = "accounts.json"
+server let _data = null
+server let _lock = threading.Lock()
 
-server fn _open() {
-    let data = sqlite3.connect("accounts.db")
-    data.execute("create table if not exists people (name text primary key, salt blob, password blob)")
-    data.execute("create table if not exists tokens (token text primary key, name text, ends real)")
-    data.execute("create table if not exists tries (name text, at real)")
-    return data
-}
+# Only one visitor at a time can change the accounts
+server fn _hold() { _lock.acquire() }
 
-server fn _change(command, values) {
-    let data = _open()
-    try {
-        data.execute(command, values)
-        data.commit()
-    } catch problem {
-        data.close()
-        fail(problem)
-    }
-    data.close()
-}
+server fn _free() { _lock.release() }
 
-server fn _find(command, values) {
-    let data = _open()
-    let row = data.execute(command, values).fetchone()
-    data.close()
-    return row
+server fn _read() {
+    if _data == null { _data = files.load(_FILE, {"people": {}, "tokens": {}, "tries": []}) }
+    return _data
 }
 
 server fn _scramble(password, salt) {
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600000)
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 600000).hex()
 }
 
-# Only this is stored, so a stolen accounts.db can't be used to log in
+# Only this is stored, so a stolen accounts.json can't be used to log in
 server fn _short(token) {
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+}
+
+server fn _secret() {
+    return secrets.token_hex(32)
+}
+
+# Takes just as long for a nearly right answer, so nobody can guess it bit by bit
+server fn _same(a, b) {
+    return hmac.compare_digest(a, b)
 }
 
 server fn _clean(name) {
@@ -56,43 +52,99 @@ server fn sign_up(name: str, password: str) {
     name = _clean(name)
     if not name or len(name) > 50 { fail("pick a name with 1 to 50 letters") }
     if len(password) < 8 or len(password) > 200 { fail("pick a password with 8 to 200 letters") }
-    if _find("select name from people where name = ?", [name]) { fail("that name is taken") }
-    let salt = secrets.token_bytes(16)
-    _change("insert into people values (?, ?, ?)", [name, salt, _scramble(password, salt)])
+    if name in _read()["people"] { fail("that name is taken") }
+    let salt = _secret()
+    _add_person(name, {"salt": salt, "password": _scramble(password, salt)})
     return log_in(name, password)
+}
+
+server fn _add_person(name, person) {
+    _hold()
+    try {
+        let people = _read()["people"]
+        if name in people { fail("that name is taken") }
+        people[name] = person
+        files.save(_FILE, _data)
+    } catch problem {
+        _free()
+        fail(problem)
+    }
+    _free()
+}
+
+# Written down before checking the password, so many tries at the same time all count
+server fn _count_try(name) {
+    _hold()
+    try {
+        let data = _read()
+        let recent = []
+        let amount = 0
+        for try_ in data["tries"] {
+            if try_[1] > time.now() - 15 * 60 {
+                push(recent, try_)
+                if try_[0] == name { amount += 1 }
+            }
+        }
+        if amount >= 10 { fail("too many tries. Wait 15 minutes") }
+        push(recent, [name, time.now()])
+        data["tries"] = recent
+        files.save(_FILE, data)
+    } catch problem {
+        _free()
+        fail(problem)
+    }
+    _free()
+}
+
+server fn _add_token(name, token) {
+    _hold()
+    try {
+        let data = _read()
+        let tries = []
+        for try_ in data["tries"] { if try_[0] != name { push(tries, try_) } }
+        data["tries"] = tries
+        let tokens = {}
+        for key in data["tokens"] { if data["tokens"][key]["ends"] > time.now() { tokens[key] = data["tokens"][key] } }
+        tokens[_short(token)] = {"name": name, "ends": time.now() + 30 * _DAY}
+        data["tokens"] = tokens
+        files.save(_FILE, data)
+    } catch problem {
+        _free()
+        fail(problem)
+    }
+    _free()
 }
 
 # Gives back a token, which proves who someone is for the next 30 days
 server fn log_in(name: str, password: str) {
     name = _clean(name)
-    let now = time.time()
     if len(password) > 200 or len(name) > 50 { fail("wrong name or password") }
-    _change("delete from tries where at < ?", [now - 15 * 60])
-    if _find("select count(*) from tries where name = ?", [name])[0] >= 10 {
-        fail("too many tries. Wait 15 minutes")
-    }
-    # Written down before checking, so many tries at the same time all count
-    _change("insert into tries values (?, ?)", [name, now])
-    let person = _find("select salt, password from people where name = ?", [name])
+    _count_try(name)
     # Unknown names take just as long, so nobody can find out which names exist
-    let found = person or [name.encode("utf-8"), name.encode("utf-8")]
-    if not hmac.compare_digest(_scramble(password, found[0]), found[1]) { fail("wrong name or password") }
-    _change("delete from tries where name = ?", [name])
-    _change("delete from tokens where ends < ?", [now])
-    let token = secrets.token_urlsafe(32)
-    _change("insert into tokens values (?, ?, ?)", [_short(token), name, now + 30 * _DAY])
+    let person = _read()["people"].get(name, {"salt": "nobody", "password": "nobody"})
+    if not _same(_scramble(password, person["salt"]), person["password"]) { fail("wrong name or password") }
+    let token = _secret()
+    _add_token(name, token)
     return token
 }
 
 # The name that belongs to a token. Stops if the token is wrong or too old
 server fn who(token: str) {
-    let row = _find("select name from tokens where token = ? and ends > ?", [_short(token), time.time()])
-    if not row { fail("log in first") }
-    return row[0]
+    let found = _read()["tokens"].get(_short(token), null)
+    if not found or found["ends"] < time.now() { fail("log in first") }
+    return found["name"]
 }
 
 server fn log_out(token: str) {
-    _change("delete from tokens where token = ?", [_short(token)])
+    _hold()
+    try {
+        _read()["tokens"].pop(_short(token), null)
+        files.save(_FILE, _data)
+    } catch problem {
+        _free()
+        fail(problem)
+    }
+    _free()
 }
 
 # Shows boxes for logging in, then calls your function with the token

@@ -1,0 +1,59 @@
+# Working with numbers
+import python math as numbers
+
+server fn floor(x: num) { return x // 1 }
+
+server fn ceil(x: num) { return -(-x // 1) }
+
+# Halves go up: 2.5 becomes 3
+server fn round(x: num) { return (x + 0.5) // 1 }
+
+server fn abs(x: num) {
+    if x < 0 { return -x }
+    return x
+}
+
+server fn min(items: list) {
+    if not items { fail("the list is empty") }
+    let best = items[0]
+    for x in items { if x < best { best = x } }
+    return best
+}
+
+server fn max(items: list) {
+    if not items { fail("the list is empty") }
+    let best = items[0]
+    for x in items { if x > best { best = x } }
+    return best
+}
+
+server fn sum(items: list) {
+    let total = 0
+    for x in items { total = total + x }
+    return total
+}
+
+server fn pi() { return 3.141592653589793 }
+
+server fn sqrt(x: num) { return _work("sqrt", x, 0) }
+
+server fn power(x: num, times: num) { return _work("pow", x, times) }
+
+server fn sin(x: num) { return _work("sin", x, 0) }
+
+server fn cos(x: num) { return _work("cos", x, 0) }
+
+server fn tan(x: num) { return _work("tan", x, 0) }
+
+server fn log(x: num) { return _work("log", x, 0) }
+
+server fn _work(name, x, y) {
+    try {
+        if name == "sqrt" { return numbers.sqrt(x) }
+        if name == "pow" { return numbers.pow(x, y) }
+        if name == "sin" { return numbers.sin(x) }
+        if name == "cos" { return numbers.cos(x) }
+        if name == "tan" { return numbers.tan(x) }
+        return numbers.log(x)
+    } catch { fail("that has no answer") }
+}

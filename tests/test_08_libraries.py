@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from naga.compile import compile_source
@@ -56,7 +58,7 @@ def test_only_what_is_used_is_included(folder):
 @pytest.mark.parametrize(
     "source, words",
     [
-        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet"]),
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet, json, math, random, system, time"]),
         ("import naga shapes\nserver fn main() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
         ("import naga shapes\nserver fn main() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
         ("import naga shapes\nserver fn main() { print(shapes) }", ["line 2", "is a library"]),
@@ -77,7 +79,7 @@ def test_mistakes(folder, source, words):
     fails(source, *words, folder=folder)
 
 
-@pytest.mark.parametrize("name", ["ai", "files", "internet", "accounts"])
+@pytest.mark.parametrize("name", ["accounts", "ai", "files", "internet", "json", "math", "random", "system", "time"])
 def test_naga_libraries_have_no_mistakes(name):
     compile_source(f"import naga {name}{MAIN}")
 
@@ -117,11 +119,12 @@ server fn pick(q) { return ai.pick(q, ["Happy", "sad"]) }"""
     space = load_server(compile_source(source + MAIN)[0])
     sent = []
 
-    def send(connection, method, path, headers, body):
-        sent.append((connection.host, path, headers, body))
-        return answer(path) if callable(answer) else answer
+    def fetch(address, headers, body):
+        _, _, host, path = address.split("/", 3)
+        sent.append((host, "/" + path, headers, body and json.loads(body)))
+        return [200, json.dumps(answer(path) if callable(answer) else answer)]
 
-    space["_ai___send_"] = send
+    space["_ai___fetch_"] = fetch
     return space, sent
 
 
@@ -150,18 +153,10 @@ def test_groq_and_ollama(monkeypatch):
 
 
 def test_a_wrong_key_is_not_shown_to_visitors(monkeypatch):
-    class Reply:
-        status = 401
-        def read(self): return b"the key abc is wrong"
-
-    class Connection:
-        def request(self, *values): pass
-        def getresponse(self): return Reply()
-        def close(self): pass
-
     space = load_server(compile_source("import naga ai\nserver fn f() { return ai.ask('') }" + MAIN)[0])
+    space["_ai___fetch_"] = lambda *values: [401, "the key abc is wrong"]
     with pytest.raises(RuntimeError) as caught:
-        space["_ai___send_"](Connection(), "POST", "/", {}, {})
+        space["_ai___send_"]("https://x/", {}, {})
     assert "key" in str(caught.value) and "abc" not in str(caught.value)
 
 
@@ -193,8 +188,8 @@ server fn leave(t) { accounts.log_out(t) }"""
     space = load_server(text)
     token = space["join_"](" Ana ", "correct horse")
     assert space["who_"](token) == "ana"
-    assert b"correct horse" not in (tmp_path / "accounts.db").read_bytes()
-    assert token.encode() not in (tmp_path / "accounts.db").read_bytes()
+    assert b"correct horse" not in (tmp_path / "accounts.json").read_bytes()
+    assert token.encode() not in (tmp_path / "accounts.json").read_bytes()
     again = space["enter_"]("ANA", "correct horse")
     space["leave_"](token)
     assert space["who_"](again) == "ana"
@@ -212,7 +207,7 @@ def test_guessing_passwords_is_stopped(tmp_path, monkeypatch):
     source = "import naga accounts\nserver fn enter(n, p) { return accounts.log_in(n, p) }"
     space = load_server(compile_source(source + MAIN)[0])
     # The real one is slow on purpose
-    space["_accounts___scramble_"] = lambda password, salt: b"no"
+    space["_accounts___scramble_"] = lambda password, salt: "no"
     messages = [call(space) for _ in range(11)]
     assert messages[9] == "wrong name or password" and "too many" in messages[10]
 
@@ -266,3 +261,21 @@ def test_types_match_on_both_sides(kind):
 )
 def test_more_mistakes(source, words):
     fails(source, *words)
+
+
+def test_small_libraries():
+    source = """import naga json
+import naga math
+import naga random
+import naga time
+server fn numbers() {
+    return [math.floor(-2.5), math.ceil(2.1), math.round(2.5), math.abs(-3), math.min([3, 1]), math.max([3, 1]), math.sum([1, 2]), math.sqrt(9), math.power(2, 3)]
+}
+server fn others() {
+    return [json.read(json.write({"a": [1, null]})), len(random.mixed([1, 2, 3])), random.pick([5]), random.number(2, 2), len(time.date()), len(time.clock())]
+}
+server fn no_root() { return math.sqrt(-1) }
+server fn bad() { return json.read("{") }"""
+    answers = call_server(compile_source(source + MAIN)[0], [(name, []) for name in ("numbers", "others", "no_root", "bad")])
+    assert answers == [["ok", [-3, 3, 3, 3, 1, 3, 3, 3, 8]], ["ok", [{"a": [1, None]}, 3, 5, 2, 10, 5]],
+                       ["error", "that has no answer"], ["error", "that isn't JSON"]]

@@ -1,0 +1,241 @@
+// The naga command
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+)
+
+const version = "0.3.0"
+
+const help = `Naga: one language for the whole web app
+
+naga                        open the shell, to try things out, one line at a time
+naga app.naga               run a program right away
+naga build app.naga         make one file that runs by itself, in the build folder
+naga setup                  install naga on this computer, and see what else you could use
+naga convert app.py         turn a .py or .js file into a .naga file (needs Python)
+naga env                    make an environment for this folder, in naga_env
+naga add python requests    add a package from PyPI
+naga add js three           add a package from npm
+naga install                add everything listed in naga.json
+naga js app.naga            show the JavaScript that the page runs
+
+Options for running
+  --port 8001               use another port
+  --online example.com      let other computers connect, using that web address
+Options for build and convert
+  --out name                choose the name of the new file
+  --force                   (convert) replace the new file if it exists
+Options for setup
+  --folder path             install somewhere else
+  --no-path                 don't change which folders the terminal looks in`
+
+func main() {
+	// Programs are short, or wait most of the time. Cleaning up less often makes them quicker
+	debug.SetGCPercent(400)
+	app, err := builtApp()
+	if err == nil {
+		if app != nil {
+			err = runBuilt(app, os.Args[1:])
+		} else {
+			err = command(os.Args[1:])
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func runBuilt(app *App, words []string) error {
+	linker, tree, err := app.compile()
+	if err != nil {
+		return err
+	}
+	if !app.isPage(tree) {
+		// Everything belongs to the program, even words like --port
+		return app.run(linker, tree, nil, words)
+	}
+	options, rest, err := splitWords(words, false)
+	if err != nil {
+		return err
+	}
+	return app.run(linker, tree, options, rest)
+}
+
+func command(words []string) error {
+	if len(words) == 0 || words[0] == "shell" {
+		return shell()
+	}
+	first, rest := words[0], words[1:]
+	switch first {
+	case "-h", "--help", "help":
+		fmt.Println(help)
+		return nil
+	case "-V", "--version", "version":
+		fmt.Println("Naga", version)
+		return nil
+	case "env", "add", "install":
+		return environment(first, rest)
+	case "setup":
+		return setup(rest)
+	}
+	if strings.HasSuffix(first, ".naga") {
+		first, rest = "run", words
+	}
+	switch first {
+	case "run", "build", "convert", "js":
+	default:
+		return fmt.Errorf("there is no command called '%s'. Try: naga help", first)
+	}
+	if len(rest) == 0 {
+		return fmt.Errorf("which file? Like this: naga %s app.naga", first)
+	}
+	path := rest[0]
+	options, rest, err := splitWords(rest[1:], first == "run")
+	if err != nil {
+		return err
+	}
+	if first != "run" && len(rest) > 0 {
+		return fmt.Errorf("didn't expect '%s'. Try: naga help", rest[0])
+	}
+	if first == "convert" {
+		return convert(path, options)
+	}
+	app, err := openApp(path)
+	if err != nil {
+		return err
+	}
+	if first == "build" {
+		out, usesPython, err := app.build(options["--out"])
+		if err != nil {
+			return err
+		}
+		fmt.Println("made", out)
+		if usesPython {
+			fmt.Println("note: it uses a Python package, so the computer that runs it needs Python and that package too")
+		}
+		return nil
+	}
+	linker, tree, err := app.compile()
+	if err != nil {
+		return err
+	}
+	if first == "js" {
+		fmt.Print(writeJS(tree, app.Versions))
+		return nil
+	}
+	return app.run(linker, tree, options, rest)
+}
+
+// Separates our options from everything else, which is given to the program
+func splitWords(words []string, forProgram bool) (options map[string]string, rest []string, err error) {
+	options = map[string]string{}
+	for i := 0; i < len(words); i++ {
+		switch word := words[i]; {
+		case word == "--port" || word == "--out" || word == "--online" || word == "--folder":
+			if i+1 == len(words) {
+				return nil, nil, fmt.Errorf("%s needs a value after it", word)
+			}
+			i++
+			options[word] = words[i]
+		case word == "--force" || word == "--no-path":
+			options[word] = "yes"
+		case word == "--" && forProgram:
+			return options, append(rest, words[i+1:]...), nil
+		default:
+			rest = append(rest, word)
+		}
+	}
+	return options, rest, nil
+}
+
+func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words []string) (err error) {
+	readSettings(app.folder)
+	isPage := app.isPage(tree)
+	port := 8000
+	if isPage {
+		if len(words) > 0 {
+			return fmt.Errorf("didn't expect '%s'. Try: naga help", words[0])
+		}
+		given := options["--port"]
+		if given == "" {
+			given = os.Getenv("PORT")
+		}
+		if given != "" {
+			if port, err = strconv.Atoi(given); err != nil || port < 0 || port > 65535 {
+				return errors.New("--port needs a number, like 8001")
+			}
+		}
+	} else if given, found := options["--port"]; found {
+		if _, err := strconv.ParseUint(given, 10, 16); err != nil {
+			return errors.New("--port needs a number, like 8001")
+		}
+	}
+	program := newProgram(linker, app.folder, words)
+	program.lock.Lock()
+	th := &Thread{program: program}
+	defer stopOnExit()
+	message, failed := th.attempt(func() {
+		program.load(th, tree)
+		if !isPage {
+			th.call(Value{p: program.functions["main"]}, nil)
+		}
+	})
+	if failed {
+		return errors.New("error: " + message)
+	}
+	if !isPage {
+		return nil
+	}
+	server := &Server{program: program, calls: map[string]*Func{}, client: writeJS(tree, app.Versions), packages: app.file,
+		hosts: []string{"127.0.0.1", "localhost"}}
+	for name := range calledFunctions(tree) {
+		if fn := program.functions[name]; fn != nil {
+			server.calls[name] = fn
+		}
+	}
+	if host := options["--online"]; host != "" {
+		server.online = true
+		server.hosts = append(server.hosts, host)
+	}
+	return server.start(port)
+}
+
+// Python's sys.exit stops the whole program
+func stopOnExit() {
+	problem := recover()
+	if code, ok := problem.(exit); ok {
+		os.Exit(int(code))
+	}
+	if problem != nil {
+		panic(problem)
+	}
+}
+
+// Keys and passwords can be kept in a .env file. Real environment variables win
+func readSettings(folder string) {
+	data, err := os.ReadFile(filepath.Join(folder, ".env"))
+	if err != nil {
+		return
+	}
+	for _, line := range splitLines(strings.TrimPrefix(string(data), "\ufeff")) {
+		name, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !found || name == "" || name[0] == '#' {
+			continue
+		}
+		if len(value) > 1 && value[0] == value[len(value)-1] && (value[0] == '"' || value[0] == '\'') {
+			value = value[1 : len(value)-1]
+		}
+		if _, set := os.LookupEnv(name); !set {
+			os.Setenv(name, value)
+		}
+	}
+}

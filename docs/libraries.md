@@ -1,6 +1,6 @@
 ---
 title: Libraries
-description: AI, accounts, files and internet for Naga, and how to write your own
+description: AI, accounts, files, internet and more for Naga, and how to write your own
 ---
 
 # Libraries
@@ -76,7 +76,7 @@ client fn home(token) {
 | `accounts.log_in(name, password)` | both | gives a token that lasts 30 days |
 | `accounts.log_out(token)` | both | ends that token |
 
-Everything is kept in `accounts.db`. Passwords and tokens are only stored scrambled, and 10 wrong passwords in 15 minutes locks a name for a while. There are no emails, so a forgotten password can't be reset yet.
+Everything is kept in `accounts.json`. Passwords and tokens are only stored scrambled, and 10 wrong passwords in 15 minutes locks a name for a while. There are no emails, so a forgotten password can't be reset yet.
 
 ## files
 
@@ -100,6 +100,31 @@ Only for server code.
 | `internet.get(url)` | the text of a page |
 | `internet.get_json(url)` | the data a web service answers with |
 | `internet.post_json(url, data)` | sends data, and gives back the answer |
+
+## Small ones
+
+| Function | Where | Does |
+|---|---|---|
+| `math.floor(x)`, `ceil`, `round`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `log` | server | what they say |
+| `math.power(x, times)`, `math.pi()` | server | |
+| `math.min(list)`, `math.max(list)`, `math.sum(list)` | server | |
+| `random.number(1, 6)` | server | a whole number, where both ends can come up |
+| `random.pick(list)`, `random.mixed(list)` | server | one thing, or a new list in another order |
+| `time.now()` | server | seconds since 1970 |
+| `time.date()`, `time.clock()` | server | text like `2026-12-31` and `18:30` |
+| `time.sleep(seconds)` | server | waits |
+| `json.read(text)`, `json.write(data)` | server | between text and lists or dictionaries |
+| `system.words()` | server | what was typed after the program's name |
+| `system.ask(question)` | server | asks in the terminal |
+| `system.setting(name)` | server | an environment variable, or a line from `.env` |
+
+A page can call `math`, `random` and `json` too, but each call goes to the server and back. In the page, the browser's own `Math` is quicker:
+
+```naga
+import js "js:globals" as web
+
+client fn main() { show(web.Math.max(1, 5)) }
+```
 
 ## Write your own
 

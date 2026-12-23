@@ -27,19 +27,34 @@ client fn guess(box) {
 
 ## Start
 
-You need [Python](https://python.org) 3.10 or newer, and nothing else.
+**Windows** (in PowerShell)
 
 ```
-pip install git+https://github.com/PyMite6941/Naga
+irm https://raw.githubusercontent.com/PyMite6941/Naga/main/install.ps1 | iex
+```
+
+**Mac and Linux**
+
+```
+curl -fsSL https://raw.githubusercontent.com/PyMite6941/Naga/main/install.sh | sh
+```
+
+This downloads one file and runs `naga setup`, which puts it in your own folder and adds it to your PATH. You don't need Python or Node.js. Or [download it yourself](https://github.com/PyMite6941/Naga/releases) and run `naga setup`. Windows may warn you about it, because it isn't signed.
+
+Then save the program above as `hello.naga`, and run it:
+
+```
 naga hello.naga
 ```
 
-Then [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, you can already read most of it.
+`naga build hello.naga` turns it into one file that runs by itself on computers without Naga.
+
+Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, you can already read most of it.
 
 ## What you get
 
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
-- **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files and internet](libraries.md) come with Naga.
+- **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
 - **One answer everywhere.** Python and JavaScript disagree about `[]`, `-1 % 5` and more. Naga gives the same answer on the page and on the server.
 - **Errors that help.** Type `&&`, `const` or `None`, and Naga tells you its word for it.
 - **Your old code.** Naga [converts Python and JavaScript](convert.md) files.
@@ -47,15 +62,16 @@ Then [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, you
 
 ## How fast is it?
 
-Compiling is close to instant. Starting is not as fast as a compiled language, because Naga runs on Python and has to start it first.
+Naga is one native program. It compiles your code in memory and starts it right away.
 
-| | Best time |
-|---|---|
-| Compile a 38 line app | 1 ms |
-| Compile 2,000 lines | 80 ms |
-| Start a small Rust program | 10 ms |
-| Start Node.js | 65 ms |
-| Start Python | 105 ms |
-| Start a Naga program | 170 ms |
+| | Best | Usual |
+|---|---|---|
+| Start a small Rust program | 9 ms | 13 ms |
+| **Compile and start a small Naga program** | **17 ms** | **23 ms** |
+| **Compile and start 2,000 lines of Naga** | **23 ms** | **31 ms** |
+| Start Python with an empty program | 59 ms | 80 ms |
+| Start Node.js with an empty program | 59 ms | 75 ms |
 
-Measured on one busy Windows laptop with Python 3.13, so yours will be different. Naga keeps the compiled program, and only compiles again when a file changes.
+Measured on one Windows laptop, 154 times each, so yours will be different. The Rust program was already compiled, which takes Rust about half a second.
+
+Heavy calculations are much slower than in Rust. Naga runs your code inside its own engine instead of turning it into machine code.
