@@ -63,6 +63,9 @@ class Linker:
     def link(self, tree, prefix=None):
         """Gives back the tree with every library name written in full."""
         _, line, imports, functions, shared = tree
+        for item in functions if prefix else []:
+            if item[3].startswith("every."):
+                raise NagaError(item[1], "a library can't use 'every'. Put it in the program.")
         names = {}  # what a library import is called here -> (library name, what's in it)
         kept = []
         for item in imports:

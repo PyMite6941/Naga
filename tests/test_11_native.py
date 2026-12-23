@@ -20,7 +20,8 @@ from tests.tools import call_server
 ROOT = Path(__file__).parent.parent
 WINDOWS = sys.platform == "win32"
 END = ".exe" if WINDOWS else ""
-pytestmark = pytest.mark.skipif(not (shutil.which("go") or os.environ.get("NAGA_NATIVE")), reason="needs Go")
+needs_go = pytest.mark.skipif(not (shutil.which("go") or os.environ.get("NAGA_NATIVE")), reason="needs Go")
+pytestmark = needs_go
 
 
 @pytest.fixture(scope="session")
@@ -106,10 +107,10 @@ def programs():
     found = {path.read_text(encoding="utf-8") for path in (ROOT / "examples").glob("*.naga")}
     for path in [*(ROOT / "docs").glob("*.md"), ROOT / "README.md"]:
         found.update(re.findall(r"```naga\n(.*?)```", path.read_text(encoding="utf-8"), re.S))
-    for path in (ROOT / "tests").glob("test_0[1-8]*.py"):
+    for path in (ROOT / "tests").glob("test_*.py"):
         for text in re.findall(r'"((?:[^"\\\n]|\\.)+)"', path.read_text(encoding="utf-8")):
             text = text.encode("latin-1", "backslashreplace").decode("unicode_escape", "replace")
-            if "\ud800" <= max(text) <= "\udfff" or "\r" in text:
+            if any("\ud800" <= letter <= "\udfff" for letter in text) or "\r" in text:
                 continue
             found.update([text, "client fn main() {\n" + text + "\n}", "server fn main() {\n" + text + "\n}"])
     for path in (ROOT / "naga/library").glob("*.naga"):

@@ -51,7 +51,7 @@ naga hello.naga
 |---|---|
 | `naga` | opens the shell, to try things one line at a time |
 | `naga app.naga` | compiles and runs a program right away |
-| `naga build app.naga` | makes one file that runs by itself |
+| `naga build app.naga` | makes one file that runs by itself, as a window if it has a page |
 | `naga setup` | installs `naga`, and shows which extras you have |
 | `naga env` | makes one folder for Python and npm packages |
 | `naga add python requests`, `naga add js three` | adds a package |
@@ -59,6 +59,8 @@ naga hello.naga
 
 ## What makes it nice
 
+- **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
+- **Live variables.** Change a `live let` on the server, and every open page shows it by itself. `every 5 { }` runs work in the background.
 - **Libraries with both halves.** `import naga ai` brings the chat box *and* the server code behind it. `accounts` does the same for logging in.
 - **The same answer on both sides.** Python and JavaScript disagree on `[]`, `-1 % 5` and more. Naga gives one answer, and the tests run every rule in both.
 - **Starts almost instantly.** Compiling and starting a small program takes about 20 ms, where starting Python or Node.js takes about 60 to 80.

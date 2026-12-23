@@ -2,9 +2,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Frame holds the variables of one function call
@@ -52,6 +54,7 @@ type Program struct {
 	folder      string
 	words       []string
 	bridge      Bridge
+	unpack      func() (python, folder string, err error) // for a built program with Python inside
 }
 
 func newProgram(linker *Linker, folder string, words []string) *Program {
@@ -177,7 +180,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 	}
 	for _, items := range [][]*Item{tree.imports, tree.shared} {
 		for _, item := range items {
-			if item.kind == iPython || item.kind == iShared && item.side == "server" {
+			if item.kind == iPython || item.kind == iShared && item.side != "client" {
 				p.globals[item.name] = &Global{}
 			}
 		}
@@ -193,9 +196,30 @@ func (p *Program) load(th *Thread, tree *Tree) {
 		}
 	}
 	for _, item := range tree.shared {
-		if item.side == "server" {
+		if item.side != "client" {
 			p.globals[item.name].v = p.evaluate(th, item.value)
 		}
+	}
+}
+
+// Starts the background work of every. It takes turns with everything else
+func (p *Program) startTimers(tree *Tree) {
+	for _, item := range timers(tree, "server") {
+		p.shared = true
+		fn, wait := p.functions[item.name], time.Duration(numberOf(item.body[0].typ).n*float64(time.Second))
+		go func() {
+			defer stopOnExit()
+			th := &Thread{program: p}
+			for {
+				time.Sleep(wait)
+				p.lock.Lock()
+				message, failed := th.attempt(func() { th.call(Value{p: fn}, nil) })
+				p.lock.Unlock()
+				if failed {
+					fmt.Fprintln(os.Stderr, "error in 'every':", message)
+				}
+			}
+		}()
 	}
 }
 
@@ -322,6 +346,8 @@ func (c *compiler) statement(n *Node) Stmt {
 	case nType:
 		slot, kind, name := c.slot(n.text), n.typ, n.text
 		return func(f *Frame) flow { needType(f.th, f.v[slot], kind, name); return goOn }
+	case nEvery:
+		return func(f *Frame) flow { return goOn }
 	case nBreak:
 		return func(f *Frame) flow { return goBreak }
 	case nContinue:

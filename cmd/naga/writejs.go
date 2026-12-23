@@ -78,12 +78,16 @@ func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__"
 
 type jsWriter struct {
 	servers   map[string]bool
+	live      map[string]bool
 	temporary int
 	out       strings.Builder
 }
 
 func writeJS(tree *Tree, packages []string) string {
-	w := &jsWriter{servers: map[string]bool{}}
+	w := &jsWriter{servers: map[string]bool{}, live: map[string]bool{}}
+	for _, name := range liveNames(tree) {
+		w.live[name] = true
+	}
 	for _, item := range tree.functions {
 		if item.side == "server" {
 			w.servers[item.name] = true
@@ -141,7 +145,56 @@ func writeJS(tree *Tree, packages []string) string {
 		}
 		lines = append(lines, "    return null;", "}")
 	}
-	return strings.Join(append(lines, "", "main_().catch(_report);", ""), "\n")
+	start := "main_()"
+	if len(w.live) > 0 {
+		start = "_start_live().then(main_)"
+	}
+	var waiting []string
+	for _, item := range timers(tree, "client") {
+		waiting = append(waiting, "_every("+numberJS(item.body[0].typ)+", "+mangle(item.name)+").catch(_report);")
+	}
+	if len(waiting) > 0 {
+		start += ".then(() => { " + strings.Join(waiting, " ") + " })"
+	}
+	return strings.Join(append(lines, "", start+".catch(_report);", ""), "\n")
+}
+
+// The live variables that the page uses. Only these are sent to it
+func liveNames(tree *Tree) (names []string) {
+	used := map[string]bool{}
+	for _, item := range tree.functions {
+		if item.side == "client" {
+			walk(item.body, func(n *Node) { used[n.text] = used[n.text] || n.kind == nName })
+		}
+	}
+	for _, item := range tree.shared {
+		if item.side == "live" && used[item.name] {
+			names = append(names, item.name)
+		}
+	}
+	return names
+}
+
+// The functions made by every
+func timers(tree *Tree, side string) (items []*Item) {
+	for _, item := range tree.functions {
+		if item.side == side && strings.HasPrefix(item.name, "every.") {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// Shows every piece of some code to look
+func walk(items []*Node, look func(n *Node)) {
+	for _, n := range items {
+		if n != nil {
+			look(n)
+			walk([]*Node{n.a, n.b, n.c}, look)
+			walk(n.items, look)
+			walk(n.other, look)
+		}
+	}
 }
 
 func (w *jsWriter) line(parts ...string) {
@@ -227,6 +280,10 @@ func (w *jsWriter) statement(n *Node, space string) {
 			text = "(" + text + ")"
 		}
 		w.line(space, text, ";")
+	case nLive:
+		w.line(space, "await _live_block(async () => {")
+		w.block(n.items, deeper)
+		w.line(space, "});")
 	case nBreak:
 		w.line(space, "break;")
 	case nContinue:
@@ -272,6 +329,9 @@ func (w *jsWriter) expr(n *Node) string {
 	case nStr:
 		return quoteJS(n.text)
 	case nName:
+		if w.live[n.text] {
+			return "_live_get(" + quoteJS(n.text) + ")"
+		}
 		return mangle(n.text)
 	case nBool:
 		return strconv.FormatBool(n.yes)

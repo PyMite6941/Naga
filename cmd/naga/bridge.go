@@ -73,8 +73,14 @@ func findPython(folder string) string {
 
 func (th *Thread) startPython() {
 	p := th.program
-	python := findPython(p.folder)
-	if python == "" {
+	python, folder, words := "", p.folder, []string{}
+	if p.unpack != nil {
+		var err error
+		if python, folder, err = p.unpack(); err != nil {
+			fail("can't unpack Python: " + err.Error())
+		}
+		words = append(words, "-I") // only what came with the program, and nothing from this computer
+	} else if python = findPython(folder); python == "" {
 		fail(needPython)
 	}
 	server, err := net.Listen("tcp", "127.0.0.1:0")
@@ -95,7 +101,8 @@ s={"SOURCE":r(),"__name__":"naga_bridge"}
 exec(compile(r(),"bridge.py","exec"),s)
 import json
 s["start"](c,t,*json.loads(r()))`
-	command := exec.Command(python, "-c", code, strconv.Itoa(server.Addr().(*net.TCPAddr).Port))
+	command := exec.Command(python, append(words, "-c", code, strconv.Itoa(server.Addr().(*net.TCPAddr).Port))...)
+	hideTerminal(command)
 	command.Env = append(os.Environ(), "NAGA_BRIDGE="+p.bridge.token)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := command.Start(); err != nil {
@@ -120,7 +127,7 @@ s["start"](c,t,*json.loads(r()))`
 		}
 		connection.Close()
 	}
-	settings, _ := json.Marshal([]any{append([]string{p.linker.name}, p.words...), p.folder})
+	settings, _ := json.Marshal([]any{append([]string{p.linker.name}, p.words...), folder})
 	var hello []byte
 	for _, part := range []string{own("runtime/helpers.py"), bridgeSource, string(settings)} {
 		hello = append(append(append(hello, strconv.Itoa(len(part))...), '\n'), part...)

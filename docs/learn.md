@@ -157,7 +157,36 @@ client fn main() {
 
 A `client let` is new for every visitor. A `server let` is shared by all of them, and starts again when the program does. Use [files](libraries.md#files) for things that have to last.
 
-## 8. When things go wrong
+## 8. Live variables
+
+This is something neither Python nor JavaScript has. A `live let` is kept on the server, and every open page sees it change by itself:
+
+```naga
+live let votes = 0
+live let seconds = 0
+
+server every 1 { seconds += 1 }
+
+server fn vote() { votes += 1 }
+
+client fn main() {
+    button("Vote", vote_now)
+    live {
+        show("Votes: " + str(votes))
+        show("Open for " + str(seconds) + " seconds")
+    }
+}
+
+client fn vote_now() { vote() }
+```
+
+- `live let` makes the variable. Only a `server fn` can change it, and the page reads it like any other variable.
+- `live { }` is a part of the page that's drawn again each time a live variable changes. Without it, `show` runs once.
+- `every 5 { }` runs again and again, 5 seconds after it was last done. Write `server every` for work in the background, and `client every` for work in the page.
+
+Everyone who opens the page can read the live variables that the page uses, so keep secrets in a `server let`. Put boxes from `input` outside `live { }`, or they're emptied each time it's drawn.
+
+## 9. When things go wrong
 
 ```naga
 server fn half(n: num) {
@@ -178,7 +207,7 @@ client fn main() {
 
 `n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list` and `dict`, and you can leave them out.
 
-## 9. Try things in the shell
+## 10. Try things in the shell
 
 Type `naga` on its own:
 
@@ -193,7 +222,7 @@ naga> double(21)
 
 It's for server code, because there's no page. `help` shows what it can do.
 
-## 10. All the built-in functions
+## 11. All the built-in functions
 
 | Name | Where | Does |
 |---|---|---|
@@ -209,13 +238,13 @@ It's for server code, because there's no page. `help` shows what it can do.
 | `range(n)`, `range(start, stop, step)` | both | a list of numbers |
 | `push(list, x)` | both | adds to the end of a list |
 
-## 11. Give it to someone
+## 12. Give it to someone
 
 ```
 naga build hello.naga
 ```
 
-This makes one file in the `build` folder, with everything in it. Whoever gets it doesn't need Naga. It works on the same kind of computer as yours: a Windows one makes programs for Windows. Your source code is inside, so don't put passwords in it.
+This makes one file in the `build` folder, with everything in it. Whoever gets it doesn't need Naga. A program with a page opens as a [window](windows.md) of its own. It works on the same kind of computer as yours: a Windows one makes programs for Windows. Your source code is inside, so don't put passwords in it.
 
 ## Next
 

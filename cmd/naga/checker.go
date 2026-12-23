@@ -46,6 +46,8 @@ type Checker struct {
 	scopes []map[string]int
 	side   string
 	loops  int
+	live   bool // inside a live block?
+	atTop  bool // in a variable outside a function?
 }
 
 func newChecker() *Checker { return &Checker{top: map[string]*Item{}} }
@@ -78,9 +80,14 @@ func check(tree *Tree, needsMain bool) *Checker {
 
 // Checked in order, so each one can only use the ones above it
 func (c *Checker) shared(item *Item) {
-	c.side = item.side
+	c.side = "server"
+	if item.side == "client" {
+		c.side = "client"
+	}
 	c.scopes = []map[string]int{{}}
+	c.atTop = true
 	c.expr(item.value)
+	c.atTop = false
 	if c.side == "client" && c.callsServer(item.value) {
 		mistake(item.line, "a client let can't call a server fn. Set it to null, and load it in main.")
 	}
@@ -180,7 +187,21 @@ func (c *Checker) statement(n *Node) {
 	case nLet:
 		c.expr(n.a)
 		c.create(n.text, n.line)
+	case nLive:
+		if c.side != "client" {
+			mistake(n.line, "a live block only works in a client fn.")
+		}
+		if c.live {
+			mistake(n.line, "a live block can't be inside another one.")
+		}
+		loops := c.loops
+		c.loops, c.live = 0, true
+		c.block(n.items, "", 0)
+		c.loops, c.live = loops, false
 	case nReturn, nExpr:
+		if c.live && n.kind == nReturn {
+			mistake(n.line, "return can't be used inside a live block.")
+		}
 		if n.a != nil {
 			c.expr(n.a)
 		}
@@ -197,6 +218,13 @@ func (c *Checker) statement(n *Node) {
 		c.block(n.items, "", 0)
 		c.block(n.other, n.text, n.line)
 	case nAssign:
+		box := n.a
+		for box.kind == nIndex || box.kind == nAttr {
+			box = box.a
+		}
+		if item := c.top[box.text]; box.kind == nName && c.side == "client" && c.find(box.text) == 0 && item != nil && item.side == "live" {
+			mistake(n.line, "'%s' is a live let, so only a server fn can change it.", box.text)
+		}
 		name := n.a.text
 		if n.a.kind == nName && c.find(name) == 0 && (c.top[name] == nil || c.top[name].kind != iShared) {
 			if _, found := builtins[name]; found || c.top[name] != nil {
@@ -277,6 +305,9 @@ func (c *Checker) call(n *Node) {
 		if c.side == "server" && target.side == "client" {
 			mistake(n.line, "'%s' is a client fn, so a server fn can't call it. Return a value to the client instead.", name)
 		}
+		if c.live && target.side == "server" {
+			mistake(n.line, "a live block can't call a server fn, because it runs again and again. Use a live let instead.")
+		}
 		if len(n.items) != len(target.parameters) {
 			mistake(n.line, "'%s' needs %s, but got %d.", name, count(len(target.parameters), "argument"), len(n.items))
 		}
@@ -311,6 +342,10 @@ func (c *Checker) name(name string, line int) {
 		mistake(line, "'%s' doesn't exist here. Check the spelling, or create it with let.", name)
 	}
 	switch {
+	case item.kind == iShared && item.side == "live":
+		if c.atTop && c.side == "client" {
+			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in main.", name)
+		}
 	case item.kind == iShared && item.side != c.side:
 		mistake(line, "'%s' is a %s let, so a %s fn can't use it. Pass the value in instead.", name, item.side, c.side)
 	case item.kind == iFn && item.side != c.side:

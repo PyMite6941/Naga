@@ -43,6 +43,46 @@ class _Refuse(Exception):
     pass
 
 
+_live_lock = _thread.allocate_lock()
+_live_last = [int(_time.time() * 1000), ""]  # the version goes up each time a value changes
+
+
+def _live_now():
+    with _live_lock:
+        while True:
+            try:
+                text = _json().dumps({name: read() for name, read in _live.items()}, allow_nan=False)
+                break
+            except RuntimeError:
+                continue  # another visitor changed it while we were reading
+            except (TypeError, ValueError):
+                raise _Refuse(500, "a live let can only have numbers, strings, true/false, null, lists and dictionaries") from None
+        if text != _live_last[1]:
+            _live_last[:] = _live_last[0] + 1, text
+        return f'{{"version": {_live_last[0]}, "values": {text}}}'
+
+
+def _stream(connection):
+    # Stays open, and sends the live values whenever they change
+    now = _live_now()
+    connection.settimeout(_MAX_SECONDS)
+    connection.sendall(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n"
+        b"Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
+    )
+    sent, quiet = None, 0
+    while True:
+        if now != sent:
+            connection.sendall(f"data: {now}\n\n".encode())
+            sent, quiet = now, 0
+        elif quiet > 150:
+            connection.sendall(b":\n\n")  # finds out if the visitor left
+            quiet = 0
+        _time.sleep(0.1)
+        quiet += 1
+        now = _live_now()
+
+
 def _json():
     # Loaded after the server has started, because it's slow
     import json
@@ -108,7 +148,8 @@ def _call(connection, path, headers, body, end):
         print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None
     try:
-        return json.dumps({"result": result}, allow_nan=False).encode()
+        text = json.dumps({"result": result}, allow_nan=False)
+        return (f'{text[:-1]}, "live": {_live_now()}}}' if _live else text).encode()
     except (TypeError, ValueError, RecursionError):
         message = "only numbers, strings, true/false, null, lists and dictionaries can be sent to the client"
         raise _Refuse(500, message) from None
@@ -156,6 +197,8 @@ def _answer(connection, address):
             method, path, headers, body = _read_head(connection, end)
             if method == "GET":
                 _check_visitor(address, {"host": headers.get("host", "")} if not _online else headers)
+                if path == "/live" and _live:
+                    return _stream(connection)
                 kind, body = _file(path)
             elif method == "POST":
                 _check_visitor(address, headers)
@@ -200,6 +243,8 @@ def _start(port, hosts=()):
     server.listen(128)
     print(f"running at http://127.0.0.1:{server.getsockname()[1]} (Ctrl+C to stop)", flush=True)
     _thread.start_new_thread(_json, ())
+    for seconds, run in _timers:
+        _every(seconds, run)
     # Waking up now and then lets Ctrl+C work on Windows
     server.settimeout(0.5)
     try:

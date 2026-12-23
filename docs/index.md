@@ -47,12 +47,14 @@ Then save the program above as `hello.naga`, and run it:
 naga hello.naga
 ```
 
-`naga build hello.naga` turns it into one file that runs by itself on computers without Naga.
+`naga build hello.naga` turns it into one file that opens in its own window, on computers without Naga.
 
 Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, you can already read most of it.
 
 ## What you get
 
+- **Apps with a window.** `naga build` makes [one file that opens as its own window](windows.md): JavaScript draws it, and Python works behind it.
+- **Live variables.** Change a [`live let`](learn.md#8-live-variables) on the server, and every open page shows it by itself.
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
 - **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
 - **One answer everywhere.** Python and JavaScript disagree about `[]`, `-1 % 5` and more. Naga gives the same answer on the page and on the server.

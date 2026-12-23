@@ -3,8 +3,8 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -48,11 +48,15 @@ type Server struct {
 	packages func(name string) []byte
 	hosts    []string
 	online   bool
+	title    string
+	live     []string // the live variables that the page uses
 
-	busy   atomic.Int32
-	lock   sync.Mutex
-	minute int64
-	visits map[string]int
+	busy        atomic.Int32
+	lock        sync.Mutex
+	liveText    string
+	liveVersion int64 // goes up each time a value changes
+	minute      int64
+	visits      map[string]int
 }
 
 func calledFunctions(tree *Tree) map[string]bool {
@@ -170,7 +174,11 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 	}()
 	message, failed := th.attempt(func() {
 		result := th.call(Value{p: fn}, values)
-		answer = append(writeJSON(th, []byte(`{"result": `), result, 0), '}')
+		answer = writeJSON(th, []byte(`{"result": `), result, 0)
+		if len(s.live) > 0 {
+			answer = append(append(answer, `, "live": `...), s.liveNow(th)...)
+		}
+		answer = append(answer, '}')
 	})
 	if failed {
 		fmt.Fprintln(os.Stderr, "error in a server fn:", message)
@@ -179,10 +187,63 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 	return answer, nil
 }
 
+// The program has to be locked
+func (s *Server) liveNow(th *Thread) string {
+	text := []byte("{")
+	for i, name := range s.live {
+		if i > 0 {
+			text = append(text, ", "...)
+		}
+		text = append(append(text, quoteJS(name)...), ": "...)
+		text = writeJSON(th, text, s.program.globals[name].v, 0)
+	}
+	if text = append(text, '}'); string(text) != s.liveText {
+		s.liveText = string(text)
+		s.liveVersion++
+	}
+	return fmt.Sprintf(`{"version": %d, "values": %s}`, s.liveVersion, s.liveText)
+}
+
+// Stays open, and sends the live values whenever they change
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	control := http.NewResponseController(w)
+	control.SetReadDeadline(time.Time{})
+	header := w.Header()
+	header.Set("Content-Type", "text/event-stream; charset=utf-8")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Cache-Control", "no-cache")
+	header.Set("X-Accel-Buffering", "no") // some hosting companies collect answers before sending them
+	th := &Thread{program: s.program}
+	sent, quiet := "", 0
+	for r.Context().Err() == nil {
+		now := ""
+		s.program.lock.Lock()
+		message, failed := th.attempt(func() { now = s.liveNow(th) })
+		th.finish()
+		s.program.lock.Unlock()
+		if failed && message != sent {
+			fmt.Fprintln(os.Stderr, "error in a live let:", message)
+			sent = message
+		}
+		control.SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))
+		if !failed && now != sent {
+			fmt.Fprintf(w, "data: %s\n\n", now)
+			sent, quiet = now, 0
+		} else if quiet++; quiet > 150 {
+			io.WriteString(w, ":\n\n") // finds out if the visitor left
+			quiet = 0
+		}
+		if control.Flush() != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func (s *Server) file(path string) (kind string, contents []byte) {
 	switch path {
 	case "/":
-		return "text/html", []byte(page)
+		return "text/html", []byte(strings.Replace(page, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1))
 	case "/icon.svg":
 		return "image/svg+xml", []byte(own("runtime/icon.svg"))
 	case "/client.js":
@@ -206,6 +267,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if problem = s.checkVisitor(r); problem == nil {
 		switch r.Method {
 		case "GET":
+			if r.URL.Path == "/live" && len(s.live) > 0 {
+				s.stream(w, r)
+				return
+			}
 			if kind, contents = s.file(r.URL.Path); contents == nil {
 				problem = &refusal{404, "not found"}
 			}
@@ -231,7 +296,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(contents)
 }
 
-func (s *Server) start(port int) error {
+func (s *Server) start(port int, window string) error {
 	address := "127.0.0.1"
 	if s.online {
 		address = "0.0.0.0"
@@ -240,7 +305,11 @@ func (s *Server) start(port int) error {
 	if err != nil {
 		return fmt.Errorf("port %d is already used. Stop the other program, or pick another: --port %d", port, port+1)
 	}
-	fmt.Printf("running at http://127.0.0.1:%d (Ctrl+C to stop)\n", listener.Addr().(*net.TCPAddr).Port)
+	port = listener.Addr().(*net.TCPAddr).Port
+	s.liveVersion = time.Now().UnixMilli() // more than before, for pages that were open when the program stopped
+	if window == "" {
+		fmt.Printf("running at http://127.0.0.1:%d (Ctrl+C to stop)\n", port)
+	}
 	server := &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -250,9 +319,14 @@ func (s *Server) start(port int) error {
 	}
 	s.program.shared = true
 	s.program.lock.Unlock() // the requests take turns from here
-	err = server.Serve(listener)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	if window == "" {
+		return server.Serve(listener)
+	}
+	go server.Serve(listener)
+	err = showWindow(window, s.title, port)
+	// Lets a function that's running get to a safe place first, but doesn't wait forever
+	for i := 0; i < 20 && !s.program.lock.TryLock(); i++ {
+		time.Sleep(100 * time.Millisecond)
 	}
 	return err
 }

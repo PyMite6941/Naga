@@ -1,7 +1,10 @@
 // Stage 2: tokens -> tree. One function per grammar rule in COMPILER.md
 package main
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 const (
 	maxDepth   = 80
@@ -37,13 +40,15 @@ const (
 	nType
 	nBreak
 	nContinue
+	nLive
+	nEvery
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
 //	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
 //	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
-//	assign a = b, expr a, type text is typ
+//	assign a = b, expr a, type text is typ, live items, every typ seconds
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -190,6 +195,15 @@ func (p *Parser) found() string {
 	return "'" + p.now.text + "'"
 }
 
+// live and every only mean something special in one place, so they still work as names
+func (p *Parser) isWord(word, after string) bool {
+	if p.now.kind != tName || p.now.text != word {
+		return false
+	}
+	following := p.tokens[p.position+1]
+	return (following.kind == tKeyword || following.kind == tSymbol) && following.text == after
+}
+
 // Only a mistake when another word follows: "def add", but not "def = 1"
 func (p *Parser) checkHabit() {
 	if p.now.kind != tName {
@@ -210,9 +224,17 @@ func (p *Parser) program() *Tree {
 		switch {
 		case p.isAt("import"):
 			tree.imports = append(tree.imports, p.importItem())
+		case p.isWord("live", "let"):
+			line := p.next().line
+			p.next()
+			name := p.needName("a variable name")
+			p.need("=", "after 'live let "+name+"'")
+			tree.shared = append(tree.shared, &Item{kind: iShared, line: line, side: "live", name: name, value: p.expr()})
 		case p.isAt("server") || p.isAt("client"):
 			side := p.next()
-			if p.take("let") {
+			if p.now.kind == tName && p.now.text == "every" {
+				tree.functions = append(tree.functions, p.every(side, len(tree.functions)+1))
+			} else if p.take("let") {
 				name := p.needName("a variable name")
 				p.need("=", "after '"+side.text+" let "+name+"'")
 				tree.shared = append(tree.shared, &Item{kind: iShared, line: side.line, side: side.text, name: name, value: p.expr()})
@@ -293,6 +315,18 @@ func (p *Parser) function(side Token) *Item {
 	return item
 }
 
+// Becomes a function that nothing can call by name, because of the dot
+func (p *Parser) every(side Token, number int) *Item {
+	p.next()
+	seconds, _ := strconv.ParseFloat(p.now.text, 64)
+	if p.now.kind != tNum || seconds < 0.1 || seconds > 1_000_000 {
+		mistake(p.now.line, "say how many seconds, like: %s every 5 { ... }. The least is 0.1.", side.text)
+	}
+	first := &Node{kind: nEvery, line: side.line, typ: p.next().text}
+	body := append([]*Node{first}, p.block()...)
+	return &Item{kind: iFn, line: side.line, side: side.text, name: "every." + strconv.Itoa(number), body: body}
+}
+
 // Statements
 
 func (p *Parser) block() []*Node {
@@ -319,6 +353,10 @@ func (p *Parser) block() []*Node {
 func (p *Parser) statement() *Node {
 	line := p.now.line
 	p.checkHabit()
+	if p.isWord("live", "{") {
+		p.next()
+		return &Node{kind: nLive, line: line, items: p.block()}
+	}
 	if p.now.kind == tKeyword {
 		switch p.now.text {
 		case "let":

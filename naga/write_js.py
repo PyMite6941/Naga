@@ -3,14 +3,15 @@ import json
 
 from naga.builtins import BUILTINS, JS_GLOBALS
 from naga.runtime import JAVASCRIPT, JAVASCRIPT_PAGE
-from naga.write_python import HELPERS, mangle, number
+from naga.write_python import HELPERS, live_names, mangle, number, timers
 
 
 def write_js(tree, packages=()):
     # packages is the npm packages that the environment has a local copy of
     _, _, imports, functions, shared = tree
     servers = {item[3] for item in functions if item[2] == "server"}
-    writer = Writer(servers)
+    live = live_names(tree)
+    writer = Writer(servers, live)
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
     for kind, _, package, alias in imports:
         if kind == "import_js" and package == JS_GLOBALS:
@@ -38,7 +39,10 @@ def write_js(tree, packages=()):
             if writer.temporary:
                 body.insert(0, f"    let {', '.join(f'_t{i + 1}' for i in range(writer.temporary))};")
             lines += ["", f"async function {mangle(item[3])}({names}) {{", *body, "    return null;", "}"]
-    lines += ["", "main_().catch(_report);", ""]
+    start = "_start_live().then(main_)" if live else "main_()"
+    if waiting := timers(tree, "client"):
+        start += ".then(() => { " + " ".join(f"_every({seconds}, {name}).catch(_report);" for seconds, name in waiting) + " })"
+    lines += ["", start + ".catch(_report);", ""]
     return "\n".join(lines)
 
 
@@ -53,8 +57,9 @@ def file_name(name):
 
 
 class Writer:
-    def __init__(self, servers):
+    def __init__(self, servers, live):
         self.servers = servers
+        self.live = live
         self.temporary = 0
 
     def block(self, body, depth):
@@ -92,6 +97,10 @@ class Writer:
             inside = [f"{space}    let {mangle(item[3])} = _message(_error);"] if item[3] else []
             head = [f"{space}try {{", *self.block(item[2], depth + 1), f"{space}}} catch (_error) {{"]
             return [*head, *inside, *self.block(item[4], depth + 1), space + "}"]
+        if kind == "live":
+            return [f"{space}await _live_block(async () => {{", *self.block(item[2], depth + 1), space + "});"]
+        if kind == "every":
+            return []
         if kind == "type":
             return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}");']
         if kind == "expr":
@@ -123,7 +132,7 @@ class Writer:
         if kind == "str":
             return json.dumps(item[2])
         if kind == "name":
-            return mangle(item[2])
+            return f"_live_get({json.dumps(item[2])})" if item[2] in self.live else mangle(item[2])
         if kind == "bool":
             return "true" if item[2] else "false"
         if kind == "null":

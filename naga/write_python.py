@@ -20,6 +20,27 @@ def shared_names(tree, side):
     return {item[3] for item in tree[4] if item[2] == side}
 
 
+def live_names(tree):
+    # The live variables that the page uses. Only these are sent to it
+    used = set()
+    for item in tree[3]:
+        if item[2] == "client":
+            names_in(item[5], used)
+    return [item[3] for item in tree[4] if item[2] == "live" and item[3] in used]
+
+
+def names_in(item, found):
+    if isinstance(item, (tuple, list)):
+        if len(item) == 3 and item[0] == "name":
+            found.add(item[2])
+        for part in item:
+            names_in(part, found)
+
+
+def timers(tree, side):
+    return [(number(item[5][0][2]), mangle(item[3])) for item in tree[3] if item[2] == side and item[3].startswith("every.")]
+
+
 def assigned(body, found):
     # Every plain variable given a new value in these statements
     for item in body:
@@ -52,8 +73,8 @@ def write_python(tree):
     lines += [f"import {package} as {mangle(alias)}" for kind, _, package, alias in imports if kind == "import_python"]
     for item in functions:
         if item[2] == "server":
-            lines += ["", "", *function(item, shared_names(tree, "server"))]
-    lines += [""] + [f"{mangle(item[3])} = {expr(item[4])}" for item in shared if item[2] == "server"]
+            lines += ["", "", *function(item, shared_names(tree, "server") | shared_names(tree, "live"))]
+    lines += [""] + [f"{mangle(item[3])} = {expr(item[4])}" for item in shared if item[2] != "client"]
 
     # Only functions that a client fn calls can be reached over the network
     called = calls_in([item[5] for item in functions if item[2] == "client"], set())
@@ -64,9 +85,12 @@ def write_python(tree):
     ]
     main = next((item for item in functions if item[3] == "main"), None)
     if main and main[2] == "server":
-        lines += ["", "", 'if __name__ == "__main__":', "    _run_main(main_)", ""]
+        start = [f"    _every({seconds}, {name})" for seconds, name in timers(tree, "server")]
+        lines += ["", "", 'if __name__ == "__main__":', *start, "    _run_main(main_)", ""]
     else:
-        lines += ["", "", "_functions = {", *table, "}", PYTHON_SERVER]
+        lines += ["", "", "_functions = {", *table, "}"]
+        lines += ["_live = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in live_names(tree)), "}"]
+        lines += [f"_timers = [{', '.join(f'({seconds}, {name})' for seconds, name in timers(tree, 'server'))}]", PYTHON_SERVER]
     return "\n".join(lines)
 
 
@@ -114,6 +138,8 @@ def statement(item, depth):
         inside = [f"{space}    {mangle(item[3])} = _message(_error)"] if item[3] else []
         lines = [f"{space}try:", *block(item[2], depth + 1), f"{space}except Exception as _error:", *inside]
         return lines + (block(item[4], depth + 1) if item[4] or not inside else [])
+    if kind == "every":
+        return [space + "pass"]
     if kind == "type":
         return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}")']
     if kind == "expr":

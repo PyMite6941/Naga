@@ -107,6 +107,11 @@ class Parser:
             return "the end of the file"
         return f'"{self.now.text}"' if self.now.kind == "str" else f"'{self.now.text}'"
 
+    def is_word(self, word, after):
+        # live and every only mean something special in one place, so they still work as names
+        following = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
+        return self.now.kind == "name" and self.now.text == word and following.kind in ("keyword", "symbol") and following.text == after
+
     def check_habit(self):
         # Only a mistake when another word follows: "def add", but not "def = 1"
         after = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
@@ -120,8 +125,17 @@ class Parser:
         while self.now.kind != "end":
             if self.is_at("import"):
                 imports.append(self.import_())
+            elif self.is_word("live", "let"):
+                line = self.next().line
+                self.next()
+                name = self.need_name("a variable name")
+                self.need("=", f"after 'live let {name}'")
+                shared.append(("shared", line, "live", name, self.expr()))
             elif self.is_at("server", "client"):
                 side = self.next()
+                if self.now.kind == "name" and self.now.text == "every":
+                    functions.append(self.every(side, len(functions) + 1))
+                    continue
                 if self.take("let"):
                     name = self.need_name("a variable name")
                     self.need("=", f"after '{side.text} let {name}'")
@@ -186,6 +200,15 @@ class Parser:
         self.need(")", "after the parameters")
         return ("fn", side.line, side.text, name, parameters, types + self.block())
 
+    def every(self, side, number):
+        # Becomes a function that nothing can call by name, because of the dot
+        self.next()
+        seconds = self.now.text
+        if self.now.kind != "num" or not 0.1 <= float(seconds) <= 1_000_000:
+            raise NagaError(self.now.line, f"say how many seconds, like: {side.text} every 5 {{ ... }}. The least is 0.1.")
+        self.next()
+        return ("fn", side.line, side.text, f"every.{number}", [], [("every", side.line, seconds), *self.block()])
+
     # Statements
 
     def block(self):
@@ -207,6 +230,9 @@ class Parser:
     def statement(self):
         line = self.now.line
         self.check_habit()
+        if self.is_word("live", "{"):
+            self.next()
+            return ("live", line, self.block())
         if self.take("let"):
             name = self.need_name("a variable name")
             self.need("=", f"after 'let {name}'")

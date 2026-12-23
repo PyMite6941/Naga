@@ -17,7 +17,7 @@ PAGE = """
 class Element {
     constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.style = new Map(); this.textContent = ""; if (tag === "input") this.value = ""; }
     append(child) { this.children.push(child); }
-    replaceChildren() { this.children = []; }
+    replaceChildren(...children) { this.children = children; }
     addEventListener(name, run) { this.events[name] = run; }
     all() { return [this, ...this.children.flatMap(child => child.all())]; }
 }
@@ -44,7 +44,7 @@ def node(script):
 
 def client_script(text, after):
     # Leaves out the last line, which starts main
-    return PAGE + text.replace("main_().catch(_report);", "") + after
+    return PAGE + text.replace("\nmain_().catch(_report);", "").replace("\n_start_live().then(main_)", "\nPromise.resolve()") + after
 
 
 def call_client(text, calls):
