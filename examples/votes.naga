@@ -1,0 +1,27 @@
+# A live vote. Open it in two windows: a vote in one shows up in both right away
+# naga build examples/votes.naga makes it a program with a window of its own
+import python statistics
+import naga window
+
+live let votes = {"Python": 0, "JavaScript": 0, "Naga": 0}
+live let average = 0
+live let seconds = 0
+
+server every 1 { seconds += 1 }
+
+server fn vote(name: str) {
+    if name not in votes { fail("pick one from the list") }
+    votes[name] += 1
+    average = statistics.fmean(votes.values())
+}
+
+client fn main() {
+    window.title("Live vote")
+    show("Which one do you like?")
+    live {
+        for name in votes { button(name + ": " + str(votes[name]), pick, name) }
+        show("Average: " + str(average) + ". Open for " + str(seconds) + " seconds.")
+    }
+}
+
+client fn pick(name) { vote(name) }

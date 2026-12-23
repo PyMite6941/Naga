@@ -30,6 +30,8 @@ class Checker:
         self.scopes = []
         self.side = None
         self.loops = 0
+        self.live = False  # inside a live block?
+        self.at_top = False  # in a variable outside a function?
 
     def check(self):
         _, _, imports, functions, shared = self.tree
@@ -39,9 +41,12 @@ class Checker:
             self.add_top(item[3], item)
         for item in shared:
             # Checked in order, so each one can only use the ones above it
-            _, line, self.side, name, value = item
+            _, line, side, name, value = item
+            self.side = "client" if side == "client" else "server"
             self.scopes = [{}]
+            self.at_top = True
             self.expr(value)
+            self.at_top = False
             if self.side == "client" and self.calls_server(value):
                 raise NagaError(line, "a client let can't call a server fn. Set it to null, and load it in main.")
             self.add_top(name, item)
@@ -123,7 +128,17 @@ class Checker:
         if kind == "let":
             self.expr(item[3])
             self.create(item[2], line)
+        elif kind == "live":
+            if self.side != "client":
+                raise NagaError(line, "a live block only works in a client fn.")
+            if self.live:
+                raise NagaError(line, "a live block can't be inside another one.")
+            loops, self.loops, self.live = self.loops, 0, True
+            self.block(item[2])
+            self.loops, self.live = loops, False
         elif kind == "return":
+            if self.live:
+                raise NagaError(line, "return can't be used inside a live block.")
             if item[2] is not None:
                 self.expr(item[2])
         elif kind == "if":
@@ -141,7 +156,12 @@ class Checker:
             self.block(item[2])
             self.block(item[4], item[3], line)
         elif kind == "assign":
-            target = item[2]
+            target = box = item[2]
+            while box[0] in ("index", "attr"):
+                box = box[2]
+            if box[0] == "name" and self.side == "client" and self.find(box[2]) is None:
+                if box[2] in self.top and self.top[box[2]][2] == "live":
+                    raise NagaError(line, f"'{box[2]}' is a live let, so only a server fn can change it.")
             if target[0] == "name" and self.find(target[2]) is None:
                 name = target[2]
                 if name in self.top and self.top[name][0] == "shared":
@@ -155,7 +175,7 @@ class Checker:
             self.expr(item[3])
         elif kind == "expr":
             self.expr(item[2])
-        elif kind != "type" and not self.loops:
+        elif kind not in ("type", "every") and not self.loops:
             raise NagaError(line, f"'{kind}' only works inside a loop.")
 
     # Expressions
@@ -210,6 +230,8 @@ class Checker:
                 raise NagaError(
                     line, f"'{name}' is a client fn, so a server fn can't call it. Return a value to the client instead."
                 )
+            if self.live and target[2] == "server":
+                raise NagaError(line, "a live block can't call a server fn, because it runs again and again. Use a live let instead.")
             if len(arguments) != len(target[4]):
                 raise NagaError(line, f"'{name}' needs {count(len(target[4]), 'argument')}, but got {len(arguments)}.")
         else:
@@ -234,6 +256,10 @@ class Checker:
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")
+        if item[0] == "shared" and item[2] == "live":
+            if self.at_top and self.side == "client":
+                raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in main.")
+            return
         if item[0] == "shared" and item[2] != self.side:
             raise NagaError(line, f"'{name}' is a {item[2]} let, so a {self.side} fn can't use it. Pass the value in instead.")
         if item[0] == "fn" and item[2] != self.side:

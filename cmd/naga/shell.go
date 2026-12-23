@@ -52,6 +52,9 @@ func readTyped(source string) (parts []typed, unfinished bool, err error) {
 			case p.isAt("fn"):
 				// fn on its own means server fn here
 				parts = append(parts, typed{item: p.function(Token{tKeyword, "server", p.now.line})})
+			case p.isWord("live", "let"):
+				p.next() // with no page, it's the same as let
+				parts = append(parts, typed{statement: p.statement()})
 			case p.isAt("server") || p.isAt("client"):
 				side := p.next()
 				if side.text == "client" {

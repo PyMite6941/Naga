@@ -50,6 +50,9 @@ class Shell:
                     # fn on its own means server fn here
                     side = type(parser.now)("keyword", "server", parser.now.line)
                     parts.append((parser.function(side), False))
+                elif parser.is_word("live", "let"):
+                    parser.next()  # with no page, it's the same as let
+                    parts.append((parser.statement(), True))
                 elif parser.is_at("server", "client"):
                     side = parser.next()
                     if side.text == "client":

@@ -11,13 +11,15 @@ import (
 	"strings"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 const help = `Naga: one language for the whole web app
 
 naga                        open the shell, to try things out, one line at a time
 naga app.naga               run a program right away
-naga build app.naga         make one file that runs by itself, in the build folder
+naga app.naga --window      the same, with the page in a window of its own
+naga build app.naga         make one file that runs by itself, in the build folder.
+                            If it has a page, it opens as a window
 naga setup                  install naga on this computer, and see what else you could use
 naga convert app.py         turn a .py or .js file into a .naga file (needs Python)
 naga env                    make an environment for this folder, in naga_env
@@ -30,11 +32,14 @@ Options for running
   --port 8001               use another port
   --online example.com      let other computers connect, using that web address
 Options for build and convert
+  --no-python               (build) leave Python out, which makes a smaller file
   --out name                choose the name of the new file
   --force                   (convert) replace the new file if it exists
 Options for setup
   --folder path             install somewhere else
   --no-path                 don't change which folders the terminal looks in`
+
+var hidden bool // is there no terminal to print to?
 
 func main() {
 	// Programs are short, or wait most of the time. Cleaning up less often makes them quicker
@@ -42,12 +47,16 @@ func main() {
 	app, err := builtApp()
 	if err == nil {
 		if app != nil {
+			hidden = !useTerminal()
 			err = runBuilt(app, os.Args[1:])
 		} else {
 			err = command(os.Args[1:])
 		}
 	}
 	if err != nil {
+		if hidden {
+			showProblem(err.Error())
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -65,6 +74,10 @@ func runBuilt(app *App, words []string) error {
 	options, rest, err := splitWords(words, false)
 	if err != nil {
 		return err
+	}
+	// It's a window, unless someone wants to use it as a server
+	if options["--port"] == "" && options["--online"] == "" && os.Getenv("PORT") == "" {
+		options["--window"] = "yes"
 	}
 	return app.run(linker, tree, options, rest)
 }
@@ -113,12 +126,12 @@ func command(words []string) error {
 		return err
 	}
 	if first == "build" {
-		out, usesPython, err := app.build(options["--out"])
+		out, needsPython, err := app.build(options["--out"], options["--no-python"] == "")
 		if err != nil {
 			return err
 		}
 		fmt.Println("made", out)
-		if usesPython {
+		if needsPython {
 			fmt.Println("note: it uses a Python package, so the computer that runs it needs Python and that package too")
 		}
 		return nil
@@ -145,7 +158,7 @@ func splitWords(words []string, forProgram bool) (options map[string]string, res
 			}
 			i++
 			options[word] = words[i]
-		case word == "--force" || word == "--no-path":
+		case word == "--force" || word == "--no-path" || word == "--no-python" || word == "--window":
 			options[word] = "yes"
 		case word == "--" && forProgram:
 			return options, append(rest, words[i+1:]...), nil
@@ -178,12 +191,28 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 			return errors.New("--port needs a number, like 8001")
 		}
 	}
+	browser := ""
+	if options["--window"] != "" {
+		if !isPage {
+			return errors.New("--window needs a page, so write: client fn main() { ... }")
+		}
+		if browser = findBrowser(); browser == "" {
+			return errNoBrowser
+		}
+		if options["--port"] == "" {
+			port = 0 // any free one, because nobody has to type it
+		}
+	}
 	program := newProgram(linker, app.folder, words)
+	if app.PythonSize > 0 {
+		program.unpack = app.unpackPython
+	}
 	program.lock.Lock()
 	th := &Thread{program: program}
 	defer stopOnExit()
 	message, failed := th.attempt(func() {
 		program.load(th, tree)
+		program.startTimers(tree)
 		if !isPage {
 			th.call(Value{p: program.functions["main"]}, nil)
 		}
@@ -195,7 +224,8 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 		return nil
 	}
 	server := &Server{program: program, calls: map[string]*Func{}, client: writeJS(tree, app.Versions), packages: app.file,
-		hosts: []string{"127.0.0.1", "localhost"}}
+		hosts: []string{"127.0.0.1", "localhost"},
+		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree)}
 	for name := range calledFunctions(tree) {
 		if fn := program.functions[name]; fn != nil {
 			server.calls[name] = fn
@@ -205,7 +235,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 		server.online = true
 		server.hosts = append(server.hosts, host)
 	}
-	return server.start(port)
+	return server.start(port, browser)
 }
 
 // Python's sys.exit stops the whole program

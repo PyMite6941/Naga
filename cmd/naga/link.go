@@ -115,6 +115,13 @@ func (l *Library) inside() []*Item {
 
 // Gives back the tree with every library name written in full
 func (l *Linker) link(tree *Tree, prefix string) *Tree {
+	if prefix != "" {
+		for _, item := range tree.functions {
+			if strings.HasPrefix(item.name, "every.") {
+				mistake(item.line, "a library can't use 'every'. Put it in the program.")
+			}
+		}
+	}
 	rename := &Renamer{prefix: prefix, own: map[string]bool{}, names: map[string]*Library{}}
 	var kept []*Item
 	for _, item := range tree.imports {

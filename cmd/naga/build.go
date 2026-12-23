@@ -2,7 +2,7 @@
 //
 // A built program is this same naga program with the source at the end:
 //
-//	naga, then the program as JSON, then the length of that JSON in 8 bytes, then the mark
+//	naga, then Python in a zip if it's needed, then the program as JSON, then the length of that JSON in 8 bytes, then the mark
 package main
 
 import (
@@ -24,8 +24,13 @@ type App struct {
 	Libraries map[string]string
 	Packages  map[string][]byte // the npm packages, as files for the page
 	Versions  []string          // their names, with and without versions
-	folder    string            // where .env and naga_env are
-	built     bool
+	Modules   map[string][]byte // the program's own .py files
+	// Python itself is in front of the JSON, because it's big and only read once
+	PythonHash  string
+	PythonSize  int64
+	pythonStart int64
+	folder      string // where .env and naga_env are
+	built       bool
 }
 
 func webFolder(folder string) string { return filepath.Join(folder, "naga_env", "web") }
@@ -91,13 +96,20 @@ func (app *App) file(name string) []byte {
 	return nil
 }
 
-func (app *App) build(out string) (path string, usesPython bool, err error) {
+func (app *App) build(out string, withPython bool) (path string, needsPython bool, err error) {
 	linker, tree, err := app.compile()
 	if err != nil {
 		return "", false, err
 	}
-	for _, item := range tree.imports {
-		usesPython = usesPython || item.kind == iPython
+	var python []byte
+	if names := pythonImports(tree); len(names) > 0 {
+		if needsPython = !withPython || runtime.GOOS != "windows"; !needsPython {
+			fmt.Println("packing Python...")
+			if python, app.Modules, err = packPython(app.folder, names); err != nil {
+				return "", false, err
+			}
+			app.PythonHash, app.PythonSize = shortHash(python), int64(len(python))
+		}
 	}
 	app.Libraries = linker.sources
 	if len(app.Versions) > 0 {
@@ -129,10 +141,10 @@ func (app *App) build(out string) (path string, usesPython bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	if size := payloadSize(engine[max(len(engine)-16, 0):]); size > 0 {
-		engine = engine[:len(engine)-16-size]
+	if app.isPage(tree) {
+		withoutTerminal(engine)
 	}
-	engine = append(engine, contents...)
+	engine = append(append(engine, python...), contents...)
 	engine = append(binary.BigEndian.AppendUint64(engine, uint64(len(contents))), mark...)
 	if err := os.MkdirAll(filepath.Dir(out), 0o777); err != nil {
 		return "", false, err
@@ -145,7 +157,7 @@ func (app *App) build(out string) (path string, usesPython bool, err error) {
 		os.Remove(out + ".new")
 		return "", false, fmt.Errorf("can't replace %s. Is it still running?", out)
 	}
-	return out, usesPython, nil
+	return out, needsPython, nil
 }
 
 func payloadSize(end []byte) int {
@@ -183,5 +195,6 @@ func builtApp() (*App, error) {
 		return nil, fmt.Errorf("this program is damaged. Download or build it again")
 	}
 	app.built, app.folder = true, filepath.Dir(self)
+	app.pythonStart = info.Size() - 16 - size - app.PythonSize
 	return app, nil
 }

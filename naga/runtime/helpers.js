@@ -24,6 +24,7 @@ function _add(a, b) {
 }
 function _grow(a, b) {
     if (!(Array.isArray(a) && Array.isArray(b))) return _add(a, b);
+    _changeable(a);
     for (const item of [...b]) a.push(item);
     return a;
 }
@@ -128,7 +129,12 @@ function _has(x, box) {
     if (typeof box?.has === "function") return box.has(x);
     throw new Error("in needs a list, a string or a dictionary");
 }
+// The page only has a copy of a live variable, so changing it there would do nothing for anyone else
+function _changeable(box) {
+    if (Object.isFrozen(box)) throw new Error("only a server fn can change a live let");
+}
 function _set(box, key, value) {
+    if (Array.isArray(box) || _dict(box)) _changeable(box);
     if (Array.isArray(box)) {
         box[_place(box.length, key)] = value;
     } else if (_dict(box)) {
@@ -174,6 +180,7 @@ function _len(x) {
 }
 function _push(box, x) {
     if (!Array.isArray(box)) throw new Error("push needs a list");
+    _changeable(box);
     box.push(x);
     return null;
 }

@@ -38,11 +38,12 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = (import | shared | function)*
+program    = (import | shared | every | function)*
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
-shared     = ("server" | "client") "let" name "=" expr
+shared     = ("server" | "client" | "live") "let" name "=" expr
+every      = ("server" | "client") "every" num block
 function   = ("server" | "client") "fn" name "(" parameters? ")" block
 parameters = name (":" type)? ("," name (":" type)?)*
 type       = "num" | "str" | "bool" | "list" | "dict"
@@ -126,6 +127,16 @@ Every node is a tuple: its kind, its line, then its parts.
 - Only numbers, strings, `true`/`false`, `null`, lists and dictionaries can cross the network. They are copied.
 - Functions can be passed around inside their own side.
 
+## Live
+
+- A `live let` belongs to the server. A client fn can read it, but a client fn that changes it is a mistake.
+- `live block` is a statement in a client fn. It runs again each time a live variable changes, so it can't have `return` or another live block in it, or call a server fn.
+- `every` becomes a function called `every.1`, `every.2` and so on. The dot means that no program can call it. It waits first, runs, and then waits again, so it never runs twice at the same time.
+- `live` and `every` are only special in these places. They still work as names.
+- Only live variables that a client fn uses are sent. The server compares their JSON 10 times a second, and sends it over `/live` (server-sent events) when it changed. The answer of a call has the newest values too, so a visitor always sees their own change.
+- Each message has a version that only goes up, so an older message can't undo a newer one.
+- In the page they're frozen, so changing a list inside one is a mistake and not a change that nobody else sees.
+
 # Python's logic on both sides
 
 Where Python and JavaScript disagree, Naga does what Python does. The two exceptions are in bold.
@@ -203,6 +214,14 @@ Where the two versions differ:
 - A list that's given to Python is copied, and what the function changed is copied back when it's done.
 - Whole numbers that are too long for the page stay in Python, so they stay exact.
 
+## Windows
+
+A built program with a page starts its server on a free port, and opens Edge or Chrome with `--app` and a profile folder of its own. That makes the browser stay until its window is closed, and then the program stops. `--port`, `--online` or `PORT` make it a normal server instead. On Windows, `naga build` changes one number in the `.exe` so that no terminal opens.
+
+## Python inside a built program
+
+Only on Windows for now, where Python can be moved to another folder. `pack.py` lists the files: Python without its tests, the environment's packages, and the program's own `.py` files, found without running them. They're put in front of the program's JSON as a zip. The first `import python` unpacks it into the cache folder, under a name made from what's in it, and later starts use that. This Python runs with `-I`, so files and settings on that computer can't change it.
+
 ## Setup
 
 `naga setup` copies itself to `%LOCALAPPDATA%\Programs\Naga` or `~/.local/bin`, and adds that folder to the user's own PATH. It never needs an administrator. `install.ps1` and `install.sh` download the newest release, check it against `checksums.txt`, and run it.
@@ -254,4 +273,5 @@ Rules for the converter:
 - [x] Converting from Python and JavaScript
 - [x] 9. Types, `try`, shared variables, libraries, the shell, environments, going online
 - [x] 10. The native version, `naga build` and `naga setup`
-- [ ] 11. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 11. Live variables, `every`, windows, and Python inside built programs
+- [ ] 12. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

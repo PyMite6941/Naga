@@ -273,6 +273,22 @@ def _message(error):
     return str(error) or type(error).__name__
 
 
+def _every(seconds, run):
+    # Runs in the background until the program stops
+    import _thread
+    import time
+
+    def work():
+        while True:
+            time.sleep(seconds)
+            try:
+                run()
+            except Exception as error:
+                print(f"error in 'every': {_message(error)}", file=_sys.stderr, flush=True)
+
+    _thread.start_new_thread(work, ())
+
+
 def _run_main(main):
     try:
         main()
