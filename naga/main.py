@@ -192,14 +192,14 @@ def run(path, options, rest):
     folder = os.path.dirname(os.path.abspath(path))
     use_environment(folder)
     read_settings(folder)
-    os.environ["NAGA_SAVED"] = os.path.join(folder, os.path.basename(path).removesuffix(".naga") + ".saved.json")
+    saved = os.path.join(folder, os.path.basename(path).removesuffix(".naga") + ".saved.json")
     if is_page:
         sys.argv = [path, port, *([options["--online"]] if "--online" in options else [])]
         if "--port" not in options and "PORT" in os.environ:
             sys.argv[1] = os.environ["PORT"]
     else:
         sys.argv = [path, *rest]
-    exec(code, {"__name__": "__main__", "__file__": os.path.join(out, "server.py"), "__builtins__": __builtins__})
+    exec(code, {"__name__": "__main__", "__file__": os.path.join(out, "server.py"), "__builtins__": __builtins__, "_saved_path": saved})
     return 0
 
 

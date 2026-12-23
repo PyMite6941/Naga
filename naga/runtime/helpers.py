@@ -296,9 +296,7 @@ _kept_text = None
 
 
 def _saved_file():
-    import os
-
-    return os.environ.get("NAGA_SAVED", "saved.json")
+    return globals().get("_saved_path", "saved.json")  # main.py puts it there
 
 
 def _kept(name, first):
