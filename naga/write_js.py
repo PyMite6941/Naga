@@ -3,16 +3,17 @@ import json
 
 from naga.builtins import BUILTINS, JS_GLOBALS
 from naga.checker import yields
+from naga.link import in_order
 from naga.runtime import JAVASCRIPT, JAVASCRIPT_PAGE
 from naga.write_python import HELPERS, live_names, mangle, number, timers
 
 
 def write_js(tree, packages=()):
     # packages is the npm packages that the environment has a local copy of
-    _, _, imports, functions, shared = tree
+    _, _, imports, functions, shared, classes = tree
     servers = {item[3]: yields(item[5]) for item in functions if item[2] == "server"}
     live = live_names(tree)
-    writer = Writer(servers, live)
+    writer = Writer(servers, live, {item[3] for item in classes})
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
     for kind, _, package, alias in imports:
         if kind == "import_js" and package == JS_GLOBALS:
@@ -24,6 +25,9 @@ def write_js(tree, packages=()):
             # Some packages are one thing, and some are a box of things
             lines.append(f"const {mangle(alias)} = _module{mangle(alias)}.default ?? _module{mangle(alias)};")
     lines += [JAVASCRIPT, JAVASCRIPT_PAGE]
+    for item in in_order(classes):
+        if item[2] != "server":
+            lines += ["", *writer.class_(item)]
     shared_temporaries = 0
     for item in shared:
         if item[2] == "client":
@@ -35,11 +39,10 @@ def write_js(tree, packages=()):
     for item in functions:
         if item[2] == "client":
             names = ", ".join(map(mangle, item[4]))
-            writer.temporary = 0
-            body = writer.block(item[5], 1)
-            if writer.temporary:
-                body.insert(0, f"    let {', '.join(f'_t{i + 1}' for i in range(writer.temporary))};")
-            lines += ["", f"async function {mangle(item[3])}({names}) {{", *body, "    return null;", "}"]
+            lines += ["", f"async function {mangle(item[3])}({names}) {{", *writer.body(item[5], 1), "    return null;", "}"]
+    if any(item[2] == "client" for item in classes):
+        # Objects on the page are drawn again when one of these changes too
+        lines += ["", f"_page_lets = () => [{', '.join(mangle(item[3]) for item in shared if item[2] == 'client')}];"]
     start = "_start_live().then(main_)" if live else "main_()"
     if waiting := timers(tree, "client"):
         start += ".then(() => { " + " ".join(f"_every({seconds}, {name}).catch(_report);" for seconds, name in waiting) + " })"
@@ -58,10 +61,37 @@ def file_name(name):
 
 
 class Writer:
-    def __init__(self, servers, live):
+    def __init__(self, servers, live, classes):
         self.servers = servers
+        self.classes = classes
         self.live = live
         self.temporary = 0
+
+    def body(self, body, depth):
+        self.temporary = 0
+        lines = self.block(body, depth)
+        return self.temporaries(depth) + lines
+
+    def temporaries(self, depth):
+        return ["    " * depth + f"let {', '.join(f'_t{i + 1}' for i in range(self.temporary))};"] if self.temporary else []
+
+    def class_(self, item):
+        _, _, side, name, base, fields, methods = item
+        above = mangle(base[2]) if base is not None else "_Object"
+        lines = [f"class {mangle(name)} extends {above} {{"]
+        if fields:
+            self.temporary = 0
+            firsts = []
+            for _, _, field, value in fields:
+                word = json.dumps(field)
+                first = "null" if value is None else self.expr(value)
+                firsts.append(f"        _self[{word}] = Object.hasOwn(_given, {word}) ? _given[{word}] : {first};")
+            lines += ["    static async _fill(_self, _given) {", *self.temporaries(2), "        await super._fill(_self, _given);", *firsts, "    }"]
+        for _, _, _, method, parameters, body in methods:
+            lines.append(f"    async {method}({', '.join(map(mangle, parameters))}) {{")
+            lines += [f'        _count("{method}", arguments, {len(parameters)});', "        const self_ = this;"]
+            lines += [*self.body(body, 2), "        return null;", "    }"]
+        return [*lines, "}", f"_class({mangle(name)}, {json.dumps(name)}, \"{side}\", {json.dumps([field[2] for field in fields])});"]
 
     def block(self, body, depth):
         return [line for item in body for line in self.statement(item, depth)]
@@ -158,6 +188,8 @@ class Writer:
             return f"_get({self.expr(item[2])}, {self.expr(item[3])})"
         if kind == "slice":
             return f"_slice({', '.join('null' if part is None else self.expr(part) for part in item[2:])})"
+        if kind == "mine":
+            return f"_mine({self.expr(item[2])})"
         if kind == "attr":
             return f"_attr({self.expr(item[2])}, {json.dumps(item[3])})"
         if kind == "call":
@@ -177,10 +209,14 @@ class Writer:
         function, arguments = item[2], self.all(item[3])
         if function[0] == "attr":
             # Called directly on its box, so 'this' is right
+            if function[2][0] == "name" and function[2][2] == "super":
+                return f"(await super.{function[3]}({arguments}))"
             box = self.expr(function[2])
             return f"(await ({box}).{function[3]}({arguments}))"
         if function[0] == "name" and function[2] in BUILTINS:
             return f"_{function[2]}({arguments})"
+        if function[0] == "name" and function[2] in self.classes:
+            return f"(await _new({mangle(function[2])}, [{arguments}]))"
         if function[0] == "name" and function[2] in self.servers:
             return f"(await _call_server({json.dumps(function[2])}, [{arguments}]))"
         return f"(await {self.expr(function)}({arguments}))"

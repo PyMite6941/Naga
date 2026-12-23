@@ -10,7 +10,7 @@ import (
 )
 
 // Value is any Naga value. When p is nil it's the number n. Otherwise p says what it is:
-// nullKind, boolKind (n is 1 for true), string, *List, *Dict, *Func or *PyObject.
+// nullKind, boolKind (n is 1 for true), string, *List, *Dict, *Func, *Object or *PyObject.
 type Value struct {
 	n float64
 	p any
@@ -386,6 +386,9 @@ func equal(th *Thread, a, b Value, depth int) bool {
 		return true
 	case *Func:
 		y, same := b.p.(*Func)
+		return same && (x == y || x.self != nil && x.self == y.self && x.method == y.method)
+	case *Object:
+		y, same := b.p.(*Object)
 		return same && x == y
 	}
 	return false
@@ -659,6 +662,11 @@ func quote(out []byte, s string) []byte {
 
 // How a value looks inside a list
 func inside(th *Thread, out []byte, v Value, depth int) []byte {
+	return insideOf(th, out, v, depth, false)
+}
+
+// With short, an object is only its name. That's for objects inside another one, because they often know each other
+func insideOf(th *Thread, out []byte, v Value, depth int, short bool) []byte {
 	tooDeep(depth)
 	switch x := v.p.(type) {
 	case nil:
@@ -675,7 +683,7 @@ func inside(th *Thread, out []byte, v Value, depth int) []byte {
 			if i > 0 {
 				out = append(out, ", "...)
 			}
-			out = inside(th, out, item, depth+1)
+			out = insideOf(th, out, item, depth+1, short)
 		}
 		return append(out, ']')
 	case *Dict:
@@ -685,9 +693,15 @@ func inside(th *Thread, out []byte, v Value, depth int) []byte {
 				out = append(out, ", "...)
 			}
 			out = append(quote(out, key), ": "...)
-			out = inside(th, out, x.values[i], depth+1)
+			out = insideOf(th, out, x.values[i], depth+1, short)
 		}
 		return append(out, '}')
+	case *Object:
+		out = append(out, x.class.name...)
+		if short {
+			return out
+		}
+		return insideOf(th, append(out, ' '), Value{p: &Dict{keys: x.class.fields, values: x.fields}}, depth+1, true)
 	case *PyObject:
 		return append(out, th.python("help", "_str", v).p.(string)...)
 	case *Func:
@@ -697,7 +711,9 @@ func inside(th *Thread, out []byte, v Value, depth int) []byte {
 }
 
 func kindName(th *Thread, v Value) string {
-	switch v.p.(type) {
+	switch x := v.p.(type) {
+	case *Object:
+		return x.class.name
 	case nil:
 		return "num"
 	case nullKind:

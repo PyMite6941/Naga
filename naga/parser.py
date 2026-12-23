@@ -121,7 +121,7 @@ class Parser:
     # Programs
 
     def program(self):
-        imports, functions, shared = [], [], []
+        imports, functions, shared, classes = [], [], [], []
         while self.now.kind != "end":
             if self.is_at("import"):
                 imports.append(self.import_())
@@ -131,6 +131,8 @@ class Parser:
                 name = self.need_name("a variable name")
                 self.need("=", f"after '{side.text} let {name}'")
                 shared.append(("shared", side.line, side.text, name, self.expr()))
+            elif self.is_class():
+                classes.append(self.class_("both", self.now.line))
             elif self.now.kind == "name" and self.now.text == "private":
                 imports.append(("private", self.next().line, "", " private"))
             elif self.is_at("server", "client"):
@@ -138,7 +140,9 @@ class Parser:
                 if self.now.kind == "name" and self.now.text == "every":
                     functions.append(self.every(side, len(functions) + 1))
                     continue
-                if self.take("let"):
+                if self.is_class():
+                    classes.append(self.class_(side.text, side.line))
+                elif self.take("let"):
                     name = self.need_name("a variable name")
                     self.need("=", f"after '{side.text} let {name}'")
                     shared.append(("shared", side.line, side.text, name, self.expr()))
@@ -151,7 +155,7 @@ class Parser:
                     f"expected an import, 'server fn' or 'client fn', but found {self.found()}. "
                     "All other code goes inside a function.",
                 )
-        return ("program", 1, imports, functions, shared)
+        return ("program", 1, imports, functions, shared, classes)
 
     def import_(self):
         line = self.next().line
@@ -186,6 +190,10 @@ class Parser:
     def function(self, side):
         self.need("fn", f"after '{side.text}'")
         name = self.need_name("a function name")
+        return ("fn", side.line, side.text, name, *self.inputs())
+
+    def inputs(self):
+        # The parameters, and then the body with their types in front
         self.need("(", "after the function name")
         parameters, types = [], []
         while not self.is_at(")"):
@@ -200,7 +208,35 @@ class Parser:
             if not self.take(","):
                 break
         self.need(")", "after the parameters")
-        return ("fn", side.line, side.text, name, parameters, types + self.block())
+        return parameters, types + self.block()
+
+    def is_class(self):
+        # class only means something special in front of a name, so it still works as a name itself
+        following = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
+        return self.now.kind == "name" and self.now.text == "class" and following.kind in ("name", "keyword")
+
+    def class_(self, side, line):
+        self.next()
+        name, base = self.need_name("a class name"), None
+        if self.now.kind == "name" and self.now.text == "extends":
+            self.next()
+            base = Node(("name", self.now.line, self.need_name("a class name")))
+            if self.take("."):
+                base = node("attr", base[1], base, self.need_name("a class name"))
+        opening = self.need("{", "to start the class")
+        fields, methods = [], []
+        while not self.take("}"):
+            start = self.now.line
+            if self.now.kind == "end":
+                raise NagaError(opening.line, "this '{' is never closed. Add a '}'.")
+            if self.take("let"):
+                field = self.need_name("a variable name")
+                fields.append(("field", start, field, self.expr() if self.take("=") else None))
+            elif self.take("fn"):
+                methods.append(("fn", start, side, self.need_name("a function name"), *self.inputs()))
+            else:
+                raise NagaError(start, f"a class only has 'let' and 'fn' in it, but found {self.found()}.")
+        return ("class", line, side, name, base, fields, methods)
 
     def every(self, side, number):
         # Becomes a function that nothing can call by name, because of the dot

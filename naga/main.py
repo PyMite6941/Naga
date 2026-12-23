@@ -6,7 +6,8 @@ import sys
 HELP = """Naga: one language for the whole web app
 
 naga                        open the shell, to try things out, one line at a time
-naga app.naga               run a program
+naga run                    run the program in this folder
+naga app.naga               run any program
 naga build app.naga         write server.py and client.js into build/app
 naga convert app.py         turn a .py or .js file into a .naga file
 naga env                    make an environment for this folder, in naga_env
@@ -52,6 +53,8 @@ def main(argv=None):
             return env.main(command, arguments)
         if command not in COMMANDS:
             return stop(f"there is no command called '{command}'. Try: naga help")
+        if command in ("run", "build") and (not arguments or arguments[0].startswith("--")):
+            arguments.insert(0, only_program())
         if not arguments:
             return stop(f"which file? Like this: naga {command} app.naga")
         file = arguments.pop(0)
@@ -77,6 +80,18 @@ def stop(message):
 
 class Stop(Exception):
     pass
+
+
+def only_program():
+    # The program in this folder: app.naga, or the only one there is
+    if os.path.exists("app.naga"):
+        return "app.naga"
+    found = sorted(name for name in os.listdir() if name.endswith(".naga"))
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise Stop("there is no .naga file in this folder")
+    raise Stop(f"there is more than one .naga file here, so say which: naga run {found[0]}")
 
 
 def split(arguments, for_program):

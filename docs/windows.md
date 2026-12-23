@@ -5,6 +5,8 @@ description: Turn a Naga program into an app with its own window
 
 # Make an app with a window
 
+This page is about the window itself. To fill it with tables, charts and forms, see [Build an app](ui.md).
+
 ```naga
 import naga window
 import python platform

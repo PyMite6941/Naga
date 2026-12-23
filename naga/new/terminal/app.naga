@@ -1,0 +1,24 @@
+# A terminal program. Try it with: naga run app.naga Ana
+import naga files
+import naga system
+
+class Visitor {
+    let name
+    let visits = 0
+
+    fn greet() {
+        self.visits += 1
+        return "Hello " + self.name + "! You were here " + str(self.visits) + " times."
+    }
+}
+
+server fn main() {
+    let words = system.words()
+    let name = ""
+    if words { name = words[0] } else { name = system.ask("What's your name? ") }
+    let seen = files.load("visits.json", {})
+    let visitor = Visitor(name, seen.get(name, 0))
+    print(visitor.greet())
+    seen[name] = visitor.visits
+    files.save("visits.json", seen)
+}

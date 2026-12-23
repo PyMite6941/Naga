@@ -3,6 +3,7 @@ import json
 import keyword
 
 from naga.builtins import BUILTINS
+from naga.link import in_order
 from naga.runtime import PYTHON, PYTHON_SERVER
 
 HELPERS = {
@@ -22,6 +23,9 @@ def live_names(tree):
     for item in tree[3]:
         if item[2] == "client":
             names_in(item[5], used)
+    for item in tree[5]:
+        if item[2] == "client":
+            names_in(item[5:], used)
     return [item[3] for item in tree[4] if item[2] in ("live", "saved") and item[3] in used]
 
 
@@ -64,18 +68,22 @@ def calls_in(item, found):
 
 
 def write_python(tree):
-    _, _, imports, functions, shared = tree
+    _, _, imports, functions, shared, classes = tree
     lines = ["# Made by the Naga compiler. Change the .naga file, not this one.", PYTHON]
     lines += [f"import {package} as {mangle(alias)}" for kind, _, package, alias in imports if kind == "import_python"]
+    changeable = {item[3] for item in shared if item[2] != "client"}
     for item in functions:
         if item[2] == "server":
-            lines += ["", "", *function(item, {item[3] for item in shared if item[2] != "client"})]
+            lines += ["", "", *function(item, changeable)]
+    for item in in_order(classes):
+        if item[2] != "client":
+            lines += ["", "", *class_(item, changeable)]
     lines += [""] + [first_value(item) for item in shared if item[2] != "client"]
     if saved := [item[3] for item in shared if item[2] == "saved"]:
         lines += ["", "_saved = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in saved), "}"]
 
     # Only functions that a client fn calls can be reached over the network
-    called = calls_in([item[5] for item in functions if item[2] == "client"], set())
+    called = calls_in([item[5:] for item in [*functions, *classes] if item[2] == "client"], set())
     table = [
         f"    {json.dumps(item[3])}: ({mangle(item[3])}, {len(item[4])}),"
         for item in functions
@@ -105,6 +113,32 @@ def function(item, shared):
     changed = sorted(assigned(item[5], set()) & shared)
     extra = [f"    global {', '.join(map(mangle, changed))}"] if changed else []
     return [f"def {mangle(item[3])}({names}):", *extra, *block(item[5], 1)]
+
+
+def class_(item, shared):
+    # Methods are written as normal functions, so names in them can't clash with Python's own rules for classes
+    _, line, side, name, base, fields, methods = item
+    start = "_of_" + mangle(name)
+    lines, table = [], []
+    for _, _, _, method, parameters, body in methods:
+        body = with_above(body, mangle(base[2]) if base is not None else "")
+        made = function(("fn", line, side, "", ["self", *parameters], body), shared)
+        lines += [made[0].replace("def _(", f"def {start}{method}(", 1), *made[1:], "", ""]
+        table.append(f"{json.dumps(method)}: ({start}{method}, {len(parameters)})")
+    firsts = [f"{json.dumps(field)}: " + ("None" if value is None else f"lambda: {expr(value)}") for _, _, field, value in fields]
+    above = mangle(base[2]) if base is not None else "_Object"
+    return [*lines, f"{mangle(name)} = _class({json.dumps(name)}, {above}, {json.dumps(side)}, {{{', '.join(firsts)}}}, {{{', '.join(table)}}})"]
+
+
+def with_above(item, above):
+    # super becomes the class above this one. It's known here, because it isn't always the class above the object's own
+    if type(item) is list:
+        return [with_above(part, above) for part in item]
+    if not isinstance(item, tuple):
+        return item
+    if len(item) == 3 and item[0] == "name" and item[2] == "super":
+        return (*item, above)
+    return tuple(with_above(part, above) for part in item)
 
 
 def block(body, depth):
@@ -186,6 +220,8 @@ def expr(item):
         return f"_get({expr(item[2])}, {expr(item[3])})"
     if kind == "slice":
         return f"_slice({', '.join('None' if part is None else expr(part) for part in item[2:])})"
+    if kind == "mine":
+        return expr(item[2])
     if kind == "attr":
         if keyword.iskeyword(item[3]):
             return f"getattr({expr(item[2])}, {item[3]!r})"
@@ -194,6 +230,9 @@ def expr(item):
         return f"{box}.{item[3]}"
     if kind == "call":
         function = item[2]
+        if function[0] == "attr" and function[2][0] == "name" and len(function[2]) == 4:
+            above = ", ".join(["self_", *map(expr, item[3])])
+            return f"{function[2][3]}.{function[3]}({above})"
         is_builtin = function[0] == "name" and function[2] in BUILTINS
         name = "_" + function[2] if is_builtin else expr(function)
         return f"{name}({', '.join(map(expr, item[3]))})"

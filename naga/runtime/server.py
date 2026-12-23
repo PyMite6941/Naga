@@ -53,8 +53,10 @@ def _live_now():
     with _live_lock:
         while True:
             try:
-                text = _json().dumps({name: read() for name, read in _live.items()}, allow_nan=False)
+                text = _json().dumps({name: read() for name, read in _live.items()}, allow_nan=False, default=_pack)
                 break
+            except _Local as problem:
+                raise _Refuse(500, problem.args[0]) from None
             except RuntimeError:
                 continue  # another visitor changed it while we were reading
             except (TypeError, ValueError):
@@ -97,7 +99,7 @@ def _send_values(connection, values):
         try:
             for value in values:
                 try:
-                    yield json.dumps({"value": value}, allow_nan=False)
+                    yield json.dumps({"value": value}, allow_nan=False, default=_pack)
                 except (TypeError, ValueError, RecursionError):
                     raise RuntimeError(_CANNOT_SEND) from None
             _keep()
@@ -175,7 +177,7 @@ def _call(connection, path, headers, body, end):
     if type(values) is not list or len(values) != amount:
         raise _Refuse(400, f"this function needs {amount} values")
     try:
-        result = function(*values)
+        result = function(*map(_unpack, values))
     except Exception as problem:
         print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None
@@ -183,8 +185,10 @@ def _call(connection, path, headers, body, end):
         return result
     try:
         _keep()
-        text = json.dumps({"result": result}, allow_nan=False)
+        text = json.dumps({"result": result}, allow_nan=False, default=_pack)
         return (f'{text[:-1]}, "live": {_live_now()}}}' if _live else text).encode()
+    except _Local as problem:
+        raise _Refuse(500, problem.args[0]) from None
     except (TypeError, ValueError, RecursionError):
         raise _Refuse(500, _CANNOT_SEND) from None
 

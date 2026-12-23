@@ -1,0 +1,663 @@
+# Windows, tables, charts and more, as objects. Change one of their variables, and it changes on the page
+#
+# client fn main() {
+#     let window = ui.Window("My shop")
+#     let table = window.add(ui.Table([{"name": "Tea", "price": 3}]))
+#     window.open()
+#     table.rows = [{"name": "Tea", "price": 4}]
+# }
+import js "js:globals" as web
+
+client let _sheet = web.document.createElement("style")
+
+client fn _style() {
+    if _sheet.isConnected { return }
+    _sheet.textContent = (
+        ":root { --ui-page: light-dark(#f9f9f9, #0b0b0b); --ui-card: light-dark(#ffffff, #191919); --ui-ink: light-dark(#191919, #efefef);"
+        + " --ui-soft: light-dark(#666666, #9c9c9c); --ui-line: light-dark(#e7e7e7, #303030); --ui-axis: light-dark(#c2c2c2, #474747);"
+        + " --ui-1: light-dark(#257de0, #338ced); --ui-2: light-dark(#f47230, #e76624); --ui-3: light-dark(#00b894, #00a888);"
+        + " --ui-4: light-dark(#f2a600, #d28e05); --ui-5: light-dark(#ee7fac, #e24d8b); --ui-6: light-dark(#008a17, #0aac23);"
+        + " --ui-7: light-dark(#6a4ce2, #9887ef); --ui-8: light-dark(#ec4647, #eb6263) }\n"
+        + "body { background: var(--ui-page); color: var(--ui-ink) } body:has(> .ui-Window) { max-width: 72rem; margin: 1rem auto }\n"
+        + "[class^=ui-], [class*=' ui-'] { box-sizing: border-box; min-width: 0 }\n"
+        + ".ui-Window, .ui-Column, .ui-Card { display: flex; flex-direction: column; gap: 1rem }\n"
+        + ".ui-Row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end }\n"
+        + ".ui-Row > .ui-Card, .ui-Row > .ui-Number, .ui-Row > .ui-Chart { flex: 1 1 17rem; align-self: stretch }\n"
+        + ".ui-Card, .ui-Number, .ui-Chart { background: var(--ui-card); border: 1px solid var(--ui-line); border-radius: 10px; padding: 1rem 1.1rem }\n"
+        + ".ui-Text:empty { display: none } .ui-Box p, .ui-Text p, .ui-Tabs p { margin: 0 }\n"
+        + ".ui-Box h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 } .ui-Box h2 { font-size: 1.05rem; line-height: 1.3; margin: 0; font-weight: 600 }\n"
+        + ".ui-Box button, .ui-Box input, .ui-Box select, .ui-Box textarea { border: 1px solid var(--ui-axis); border-radius: 7px; background: var(--ui-card);"
+        + " color: inherit; padding: .4rem .8rem; font: inherit; max-width: 100% }\n"
+        + ".ui-Box button { cursor: pointer } .ui-Box button:hover { border-color: var(--ui-soft) } .ui-Box button:disabled { opacity: .55; cursor: default }\n"
+        + ".ui-Box :focus-visible { outline: 2px solid var(--ui-1); outline-offset: 2px }\n"
+        + ".ui-Control label { display: flex; flex-direction: column; gap: .25rem; margin: 0; color: var(--ui-soft); font-size: .9rem }\n"
+        + ".ui-Control input, .ui-Control select, .ui-Control textarea { color: var(--ui-ink); font-size: 1rem }\n"
+        + ".ui-Check label { flex-direction: row-reverse; justify-content: start; align-items: center; color: inherit; font-size: 1rem }\n"
+        + ".ui-Tabs > div { margin-top: 1rem } .ui-Tabs > nav { display: flex; flex-wrap: wrap; gap: .3rem; border-bottom: 1px solid var(--ui-line) }\n"
+        + ".ui-Tabs > nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--ui-soft); padding: .5rem .9rem }\n"
+        + ".ui-Tabs > nav button[aria-selected=true] { color: inherit; border-bottom-color: var(--ui-1) }\n"
+        + ".ui-Number .label, .ui-Number .note { color: var(--ui-soft); font-size: .9rem } .ui-Number .value { font-size: 1.9rem; line-height: 1.3; font-weight: 600 }\n"
+        + ".ui-Progress .track { height: 8px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ui-1) 22%, var(--ui-card)) }\n"
+        + ".ui-Progress .track div { height: 100%; background: var(--ui-1); border-radius: 4px }\n"
+        + ".ui-Table { overflow-x: auto } .ui-Table table { border-collapse: collapse; width: 100%; font-size: .95rem }\n"
+        + ".ui-Table th, .ui-Table td { text-align: left; padding: .4rem .9rem .4rem 0; border-bottom: 1px solid var(--ui-line); vertical-align: top }\n"
+        + ".ui-Table .number { text-align: right; font-variant-numeric: tabular-nums } .ui-Table p { color: var(--ui-soft) }\n"
+        + ".ui-Table table button { border: 0; background: none; padding: 0; text-align: inherit } .ui-Table th button { color: var(--ui-soft); font-weight: 600 }\n"
+        + ".ui-Table td button { text-decoration: underline; text-decoration-color: var(--ui-axis); text-underline-offset: 3px }\n"
+        + ".ui-Table table + button { margin-top: .7rem }\n"
+        + ".ui-Chart { display: flex; flex-direction: column; gap: .7rem } .ui-Chart details { color: var(--ui-soft); font-size: .9rem }\n"
+        + ".ui-Chart .legend { display: flex; flex-wrap: wrap; gap: .2rem 1rem; color: var(--ui-soft); font-size: .9rem }\n"
+        + ".ui-Chart .key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: .4rem; vertical-align: -1px }\n"
+        + ".ui-LineChart .key { height: 2px; vertical-align: 4px }\n"
+        + ".ui-BarChart .bars { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: .55rem .8rem; align-items: center; font-size: .95rem }\n"
+        + ".ui-BarChart .group { display: grid; gap: 2px; border-left: 1px solid var(--ui-axis) }\n"
+        + ".ui-BarChart .bar { display: flex; align-items: center; gap: .45rem; font-size: .85rem; font-variant-numeric: tabular-nums }\n"
+        + ".ui-BarChart .bar div { height: 16px; border-radius: 0 4px 4px 0; flex: none } .ui-BarChart .bar:hover div { filter: brightness(1.12) }\n"
+        + ".ui-LineChart .frame { position: relative } .ui-LineChart svg { display: block; width: 100%; touch-action: pan-y }\n"
+        + ".ui-LineChart text { fill: var(--ui-soft); font: 12px system-ui, sans-serif; font-variant-numeric: tabular-nums }\n"
+        + ".ui-LineChart .tip { position: absolute; top: 0; pointer-events: none; background: var(--ui-card); border: 1px solid var(--ui-axis); border-radius: 7px;"
+        + " padding: .35rem .6rem; font-size: .85rem; white-space: pre; box-shadow: 0 2px 8px rgb(0 0 0 / .14) }\n"
+        + ".ui-LineChart .tip b { font-weight: 600 }\n"
+        + "@media (forced-colors: active) { .ui-BarChart .bar div, .ui-Progress .track div, .ui-Chart .key { forced-color-adjust: none } }\n"
+    )
+    web.document.head.append(_sheet)
+}
+
+client fn _make(tag, name, text) {
+    let element = web.document.createElement(tag)
+    if name { element.className = name }
+    if text != null { element.textContent = text }
+    return element
+}
+
+client fn _is_number(x) { return web.Number.isFinite(x) }
+
+# 1234.5678 becomes 1,234.57
+client fn _nice(x) {
+    if x == null { return "" }
+    if not _is_number(x) { return str(x) }
+    return web.Intl.NumberFormat("en", {"maximumFractionDigits": 2}).format(x)
+}
+
+# Things that hold other things
+
+client class Box {
+    let things = []
+
+    # Gives the thing back, so you can write: let table = card.add(ui.Table(rows))
+    fn add(thing) {
+        push(self.things, thing)
+        return thing
+    }
+
+    fn empty() { self.things = [] }
+
+    fn draw() {
+        _style()
+        for thing in self.things { show(thing) }
+    }
+}
+
+# Next to each other, and below each other when there's no room
+client class Row extends Box { }
+
+# Below each other
+client class Column extends Box { }
+
+# A box with a border and a title
+client class Card extends Box {
+    let title = ""
+
+    fn init(title) { self.title = title }
+
+    fn draw() {
+        if self.title { show(_make("h2", "", str(self.title))) }
+        super.draw()
+    }
+}
+
+# The whole page. Nothing is visible until open()
+client class Window extends Box {
+    let title = ""
+
+    fn init(title) { self.title = title }
+
+    # In a browser tab this does nothing, because a page can't resize the whole browser
+    fn size(width: num, height: num) { web.window.resizeTo(width, height) }
+
+    fn open() { show(self) }
+
+    fn close() { web.window.close() }
+
+    fn draw() {
+        web.document.title = str(self.title)
+        show(_make("h1", "", str(self.title)))
+        super.draw()
+    }
+}
+
+# Pages behind each other, with a button for each
+client class Tabs {
+    let names = []
+    let pages = []
+    let at = 0
+
+    fn add(name, thing) {
+        push(self.names, name)
+        push(self.pages, thing)
+        return thing
+    }
+
+    fn pick(number) { self.at = number }
+
+    fn draw() {
+        _style()
+        let bar = show(_make("nav", "", null))
+        bar.setAttribute("role", "tablist")
+        for i in range(len(self.names)) {
+            let tab = button(self.names[i], self.pick, i)
+            tab.setAttribute("role", "tab")
+            tab.setAttribute("aria-selected", str(i == self.at))
+            bar.append(tab)
+        }
+        if self.pages { show(self.pages[self.at]) }
+    }
+}
+
+# Things to read
+
+client class Title {
+    let text
+
+    fn draw() {
+        _style()
+        show(_make("h2", "", str(self.text)))
+    }
+}
+
+client class Text {
+    let text
+
+    fn draw() {
+        _style()
+        if self.text != "" { show(str(self.text)) }
+    }
+}
+
+# One important number
+client class Number {
+    let label
+    let value = null
+    let note = ""
+
+    fn draw() {
+        _style()
+        show(_make("div", "label", str(self.label)))
+        let text = "-"
+        if self.value != null { text = _nice(self.value) }
+        show(_make("div", "value", text))
+        if self.note { show(_make("div", "note", str(self.note))) }
+    }
+}
+
+# How much is done. part goes from 0 to 1
+client class Progress {
+    let part = 0
+    let label = "Progress"
+
+    fn draw() {
+        _style()
+        let percent = web.Math.round(100 * web.Math.min(1, web.Math.max(0, self.part)))
+        show(_make("div", "", self.label + ": " + str(percent) + "%"))
+        let track = show(_make("div", "track", null))
+        track.setAttribute("role", "progressbar")
+        track.setAttribute("aria-label", self.label)
+        track.setAttribute("aria-valuenow", str(percent))
+        let fill = _make("div", "", null)
+        fill.style.width = str(percent) + "%"
+        track.append(fill)
+    }
+}
+
+# Things to use
+
+# run is a client fn, or a fn from your own class, like self.save. It can't need any values
+client class Button {
+    let text
+    let run
+    let off = false
+
+    fn draw() {
+        _style()
+        let made = button(self.text, self.run)
+        made.disabled = self.off
+    }
+}
+
+# What Input, Area, Choice, Check and Slider have in common
+client class Control {
+    let label = ""
+    let box = null
+    let changed = null # a client fn that runs each time someone changes it
+
+    fn init(label) { self.start(label, "input") }
+
+    fn start(label, tag) {
+        self.label = label
+        self.box = web.document.createElement(tag)
+        self.box.addEventListener("input", self.typed)
+    }
+
+    fn typed(event) {
+        if self.changed { self.changed() }
+    }
+
+    fn value() { return self.box.value }
+
+    fn put(x) { self.box.value = str(x) }
+
+    fn draw() {
+        _style()
+        let line = show(_make("label", "", str(self.label)))
+        line.append(self.box)
+    }
+}
+
+client class Input extends Control { }
+
+# Its value is a number, or null while it's empty
+client class NumberInput extends Control {
+    fn init(label) {
+        self.start(label, "input")
+        self.box.type = "number"
+        self.box.step = "any"
+    }
+
+    fn value() {
+        if self.box.value == "" { return null }
+        return self.box.valueAsNumber
+    }
+}
+
+# Room for more than one line
+client class Area extends Control {
+    fn init(label) {
+        self.start(label, "textarea")
+        self.box.rows = 5
+    }
+}
+
+client class Choice extends Control {
+    fn init(label, options) {
+        self.start(label, "select")
+        self.offer(options)
+    }
+
+    # Replaces the options
+    fn offer(options) {
+        self.box.replaceChildren()
+        for option in options { self.box.append(_make("option", "", str(option))) }
+    }
+}
+
+client class Check extends Control {
+    fn init(label) {
+        self.start(label, "input")
+        self.box.type = "checkbox"
+    }
+
+    fn value() { return self.box.checked }
+
+    fn put(x) { self.box.checked = x == true }
+}
+
+client class Slider extends Control {
+    fn init(label, least, most) {
+        self.start(label, "input")
+        self.box.type = "range"
+        self.box.min = str(least)
+        self.box.max = str(most)
+    }
+
+    fn value() { return self.box.valueAsNumber }
+}
+
+# Tables
+
+# rows is a list of dictionaries, or of your own objects
+client class Table {
+    let rows = []
+    let columns = null # the names to show, or null for all of them
+    let picked = null  # a client fn that gets the row someone clicks on
+    let limit = 50
+    let by = null
+    let down = false
+
+    fn sort(column) {
+        self.down = self.by == column and not self.down
+        self.by = column
+    }
+
+    fn all() { self.limit = len(self.rows) }
+
+    fn pick(row) { self.picked(row) }
+
+    fn draw() {
+        _style()
+        if not self.rows {
+            show("Nothing here yet")
+            return
+        }
+        let columns = self.columns or web.Object.keys(self.rows[0])
+        let table = show(_make("table", "", null))
+        let head = _make("tr", "", null)
+        let numbers = []
+        for column in columns {
+            let first = null
+            for row in self.rows {
+                first = _cell(row, column)
+                if first != null { break }
+            }
+            if _is_number(first) { push(numbers, column) }
+            let cell = _make("th", "", null)
+            let text = column
+            if column in numbers { cell.className = "number" }
+            if column == self.by {
+                text += " ↑"
+                cell.setAttribute("aria-sort", "ascending")
+                if self.down {
+                    text = column + " ↓"
+                    cell.setAttribute("aria-sort", "descending")
+                }
+            }
+            cell.append(button(text, self.sort, column))
+            head.append(cell)
+        }
+        let top = _make("thead", "", null)
+        let body = _make("tbody", "", null)
+        top.append(head)
+        table.append(top, body)
+        let rows = self.rows
+        if self.by != null { rows = _sorted(rows, self.by, self.down) }
+        for row in rows[:self.limit] {
+            let line = _make("tr", "", null)
+            for column in columns {
+                let cell = _make("td", "", null)
+                let text = _nice(_cell(row, column))
+                if column in numbers { cell.className = "number" }
+                if self.picked and column == columns[0] { cell.append(button(text, self.pick, row)) } else { cell.textContent = text }
+                line.append(cell)
+            }
+            body.append(line)
+        }
+        if len(rows) > self.limit { button("Show all " + _nice(len(rows)), self.all) }
+    }
+}
+
+client fn _cell(row, column) {
+    let amount = web.Reflect.get(row, column)
+    if amount == null { return null }
+    return amount
+}
+
+# Numbers by size and everything else by its letters. What's missing comes last
+client fn _sorted(rows, column, down) {
+    let numbers = []
+    let texts = []
+    let missing = []
+    for row in rows {
+        let amount = _cell(row, column)
+        if amount == null { push(missing, row) } elif _is_number(amount) { push(numbers, [amount, row]) } else { push(texts, [str(amount).toLowerCase(), row]) }
+    }
+    let result = []
+    for pair in _merge(numbers) + _merge(texts) { push(result, pair[1]) }
+    if down { result.reverse() }
+    return result + missing
+}
+
+client fn _merge(pairs) {
+    if len(pairs) < 2 { return pairs }
+    let half = len(pairs) // 2
+    let left = _merge(pairs[:half])
+    let right = _merge(pairs[half:])
+    let result = []
+    let i = 0
+    let j = 0
+    while i < len(left) and j < len(right) {
+        if right[j][0] < left[i][0] {
+            push(result, right[j])
+            j += 1
+        } else {
+            push(result, left[i])
+            i += 1
+        }
+    }
+    return result + left[i:] + right[j:]
+}
+
+# Charts
+
+# rows is like for a table: the first column has the names, and every other column with numbers is drawn.
+# A dictionary like {"Tea": 3, "Cake": 5} works too
+client class Chart {
+    let title
+    let rows = []
+
+    fn list() {
+        if web.Array.isArray(self.rows) { return self.rows }
+        let result = []
+        for name in self.rows { push(result, {"name": name, "value": self.rows[name]}) }
+        return result
+    }
+
+    fn series(rows) {
+        let result = []
+        if rows {
+            for column in web.Object.keys(rows[0])[1:] {
+                if _is_number(_cell(rows[0], column)) { push(result, column) }
+            }
+        }
+        if len(result) > 8 { fail("a chart can show 8 columns at most. Leave some out") }
+        return result
+    }
+
+    fn draw() {
+        _style()
+        show(_make("h2", "", str(self.title)))
+        let rows = self.list()
+        let series = self.series(rows)
+        if not series {
+            show("Nothing to draw yet")
+            return
+        }
+        if len(series) > 1 {
+            let legend = show(_make("div", "legend", null))
+            for i in range(len(series)) {
+                let entry = _make("span", "", null)
+                let key = _make("span", "key", null)
+                key.style.background = "var(--ui-" + str(i + 1) + ")"
+                entry.append(key, series[i])
+                legend.append(entry)
+            }
+        }
+        self.plot(rows, series)
+        let more = show(_make("details", "", null))
+        more.append(_make("summary", "", "Show the numbers"), show(Table(rows)))
+    }
+
+    fn plot(rows, series) { }
+}
+
+# Bars from left to right, so long names fit
+client class BarChart extends Chart {
+    fn plot(rows, series) {
+        let name = web.Object.keys(rows[0])[0]
+        let most = 0
+        for row in rows {
+            for column in series {
+                let amount = _cell(row, column) or 0
+                if amount < 0 { fail("a bar chart can't show numbers below 0. Use a line chart") }
+                most = web.Math.max(most, amount)
+            }
+        }
+        let bars = show(_make("div", "bars", null))
+        for row in rows {
+            let group = _make("div", "group", null)
+            for i in range(len(series)) {
+                let amount = _cell(row, series[i]) or 0
+                let bar = _make("div", "bar", null)
+                let fill = _make("div", "", null)
+                # The number behind the longest bar needs room too
+                fill.style.width = "calc((100% - 5rem) * " + str(amount / (most or 1)) + ")"
+                fill.style.background = "var(--ui-" + str(i + 1) + ")"
+                bar.append(fill, _nice(amount))
+                group.append(bar)
+            }
+            bars.append(_make("div", "", str(_cell(row, name))), group)
+        }
+    }
+}
+
+# For something that changes over time. Point at it, or use the arrow keys, to see each value
+client class LineChart extends Chart {
+    let wide = 480
+    let frame = null
+    let guide = null
+    let tip = null
+
+    fn init(title, rows) {
+        self.title = title
+        self.rows = rows
+        self.frame = _make("div", "frame", null)
+        self.tip = _make("div", "tip", null)
+        self.guide = _shape("line", {"y1": 10, "y2": 200, "stroke": "var(--ui-axis)"})
+        self.frame.addEventListener("pointermove", self.point)
+        self.frame.addEventListener("pointerleave", self.leave)
+        self.frame.addEventListener("focusout", self.leave)
+        self.frame.addEventListener("keydown", self.key)
+        # Draws it again when there's more or less room, so the text always has the same size
+        web.Reflect.construct(web.ResizeObserver, [self.fit]).observe(self.frame)
+    }
+
+    fn fit(entries, observer) {
+        let wide = web.Math.round(self.frame.clientWidth)
+        if wide > 0 and wide != self.wide { self.wide = wide }
+    }
+
+    fn left(i, count) { return 52 + (self.wide - 68) * i / web.Math.max(1, count - 1) }
+
+    fn plot(rows, series) {
+        let low = null
+        let high = null
+        for row in rows {
+            for column in series {
+                let amount = _cell(row, column)
+                if amount != null {
+                    if low == null or amount < low { low = amount }
+                    if high == null or amount > high { high = amount }
+                }
+            }
+        }
+        # Round numbers for the lines behind it
+        let step = web.Math.pow(10, web.Math.floor(web.Math.log10((high - low) / 4 or 1)))
+        for bigger in [2, 2.5, 2] {
+            if (high - low) / step > 5 { step *= bigger }
+        }
+        let bottom = low // step * step
+        let top = web.Math.ceil(high / step) * step
+        if top == bottom { top = bottom + step }
+        let drawing = _shape("svg", {"viewBox": "0 0 " + str(self.wide) + " 226", "height": 226, "tabindex": 0, "role": "img"})
+        drawing.setAttribute("aria-label", str(self.title) + ". The numbers are in the table below.")
+        for i in range(web.Math.round((top - bottom) / step) + 1) {
+            let amount = bottom + i * step
+            let y = 200 - 190 * (amount - bottom) / (top - bottom)
+            drawing.append(_shape("line", {"x1": 52, "x2": self.wide - 16, "y1": y, "y2": y, "stroke": "var(--ui-line)"}))
+            let label = _shape("text", {"x": 44, "y": y + 4, "text-anchor": "end"})
+            label.textContent = web.Intl.NumberFormat("en", {"maximumFractionDigits": 2, "notation": _notation(top)}).format(amount)
+            drawing.append(label)
+        }
+        let name = web.Object.keys(rows[0])[0]
+        let every = web.Math.max(1, web.Math.ceil(len(rows) * 80 / web.Math.max(80, self.wide - 68)))
+        for i in range(0, len(rows), every) {
+            let label = _shape("text", {"x": self.left(i, len(rows)), "y": 220, "text-anchor": "middle"})
+            label.textContent = str(_cell(rows[i], name))
+            drawing.append(label)
+        }
+        self.guide.setAttribute("visibility", "hidden")
+        drawing.append(self.guide)
+        for s in range(len(series)) {
+            let path = ""
+            let word = "M"
+            let last = null
+            for i in range(len(rows)) {
+                let amount = _cell(rows[i], series[s])
+                if amount == null { word = "M" } else {
+                    last = [self.left(i, len(rows)), 200 - 190 * (amount - bottom) / (top - bottom)]
+                    path += word + str(last[0]) + " " + str(last[1])
+                    word = "L"
+                }
+            }
+            let color = "var(--ui-" + str(s + 1) + ")"
+            drawing.append(_shape("path", {"d": path, "fill": "none", "stroke": color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}))
+            if last { drawing.append(_shape("circle", {"cx": last[0], "cy": last[1], "r": 4, "fill": color, "stroke": "var(--ui-card)", "stroke-width": 2})) }
+        }
+        self.tip.hidden = true
+        self.frame.replaceChildren(drawing, self.tip)
+        show(self.frame)
+    }
+
+    fn point(event) {
+        let rows = self.list()
+        let x = event.clientX - self.frame.getBoundingClientRect().left
+        self.tell(web.Math.round((x - 52) / (self.wide - 68) * (len(rows) - 1)))
+    }
+
+    fn key(event) {
+        if event.key == "ArrowRight" { self.tell(self.at_now() + 1) }
+        if event.key == "ArrowLeft" { self.tell(self.at_now() - 1) }
+    }
+
+    fn at_now() {
+        if self.tip.hidden { return -1 }
+        return web.Number(self.tip.dataset.at)
+    }
+
+    fn leave(event) {
+        self.tip.hidden = true
+        self.guide.setAttribute("visibility", "hidden")
+    }
+
+    # Shows every value at one place
+    fn tell(i) {
+        let rows = self.list()
+        let series = self.series(rows)
+        i = web.Math.max(0, web.Math.min(len(rows) - 1, i))
+        let x = self.left(i, len(rows))
+        self.guide.setAttribute("x1", str(x))
+        self.guide.setAttribute("x2", str(x))
+        self.guide.setAttribute("visibility", "visible")
+        self.tip.replaceChildren(str(_cell(rows[i], web.Object.keys(rows[0])[0])))
+        for s in range(len(series)) {
+            let key = _make("span", "key", null)
+            key.style.background = "var(--ui-" + str(s + 1) + ")"
+            self.tip.append("\n", key, _make("b", "", _nice(_cell(rows[i], series[s])) or "-"), " " + series[s])
+        }
+        self.tip.dataset.at = str(i)
+        self.tip.hidden = false
+        # On the side with more room
+        self.tip.style.left = "auto"
+        self.tip.style.right = "auto"
+        if x > self.wide / 2 { self.tip.style.right = str(self.wide - x + 10) + "px" } else { self.tip.style.left = str(x + 10) + "px" }
+    }
+}
+
+client fn _notation(top) {
+    if top >= 10000 { return "compact" }
+    return "standard"
+}
+
+client fn _shape(tag, values) {
+    let element = web.document.createElementNS("http://www.w3.org/2000/svg", tag)
+    for name in values { element.setAttribute(name, str(values[name])) }
+    return element
+}

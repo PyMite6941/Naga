@@ -113,6 +113,10 @@ def programs():
             if any("\ud800" <= letter <= "\udfff" for letter in text) or "\r" in text:
                 continue
             found.update([text, "client fn main() {\n" + text + "\n}", "server fn main() {\n" + text + "\n}"])
+    for path in (ROOT / "naga/new").glob("*/app.naga"):
+        found.add(path.read_text(encoding="utf-8").replace("import python work", "import python math as work"))
+    for text in re.findall(r'"""\n(.*?)"""', (ROOT / "tests/test_14_objects.py").read_text(encoding="utf-8"), re.S):
+        found.update([text, text + "\nclient fn main() { }"])
     for path in (ROOT / "naga/library").glob("*.naga"):
         found.add(path.read_text(encoding="utf-8") + "\nclient fn main() { }")
     return sorted(found)
@@ -394,7 +398,7 @@ def test_a_built_page(naga, tmp_path):
 @pytest.mark.parametrize(
     "words, message",
     [
-        (["nope"], "no command called 'nope'"), (["run"], "which file"), (["nope.naga"], "can't find nope.naga"),
+        (["nope"], "no command called 'nope'"), (["js"], "which file"), (["nope.naga"], "can't find nope.naga"),
         (["a.naga", "--port", "x"], "needs a number"), (["a.naga", "--port"], "needs a value"), (["build", "a.naga", "b"], "didn't expect 'b'"),
         (["add", "python"], "say where"), (["add", "rust", "x"], "say where"), (["add", "python", "--index-url=x"], "isn't a package name"),
         (["add", "python", "git+https://x"], "isn't a package name"), (["add", "js", "a;b"], "isn't a package name"),

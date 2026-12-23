@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -190,6 +191,64 @@ func fetchLines(th *Thread, address string, headers *Dict, body any, seconds int
 	}
 }
 
+var csvNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,14})([.][0-9]{1,15})?$`)
+
+// The rows of a .csv file, split like Python's csv module does it
+func readRows(source string) Value {
+	var names []string
+	var line []string
+	var cell []byte
+	rows := []Value{}
+	quoted, any := false, false // inside " "? does the line have something in it?
+	end := func() {
+		if !any {
+			return
+		}
+		line, cell, any = append(line, string(cell)), nil, false
+		if names == nil {
+			names, line = line, nil
+			return
+		}
+		row := &Dict{}
+		for i, name := range names {
+			value := null
+			if i < len(line) && line[i] != "" {
+				value = text(line[i])
+				if csvNumber.MatchString(line[i]) {
+					amount, _ := strconv.ParseFloat(line[i], 64)
+					value = number(amount)
+				}
+			}
+			row.set(name, value)
+		}
+		rows, line = append(rows, Value{p: row}), nil
+	}
+	begun := true // is this the start of a cell? Only there, a " means something
+	for i := 0; i < len(source); i++ {
+		c := source[i]
+		switch {
+		case quoted && c == '"' && i+1 < len(source) && source[i+1] == '"':
+			cell = append(cell, c)
+			i++
+		case quoted && c == '"':
+			quoted = false
+		case quoted:
+			cell = append(cell, c)
+		case c == '"' && begun:
+			quoted, any, begun = true, true, false
+		case c == ',':
+			line, cell, any, begun = append(line, string(cell)), nil, true, true
+		case c == '\n' || c == '\r':
+			end()
+			begun = true
+		default:
+			cell, any, begun = append(cell, c), true, false
+		}
+	}
+	end()
+	return list(rows)
+}
+
 func said(a []Value, i int) string { return a[i].p.(string) }
 
 func init() {
@@ -211,6 +270,14 @@ func init() {
 			file(err)
 			// Text files from Windows have \r\n. Python hides that too
 			return text(strings.ReplaceAll(strings.ReplaceAll(readText(data), "\r\n", "\n"), "\r", "\n"))
+		},
+		"files.rows": func(th *Thread, a []Value) Value {
+			place := th.place(a[0])
+			var data []byte
+			var err error
+			th.wait(func() { data, err = os.ReadFile(place) })
+			file(err)
+			return readRows(strings.TrimPrefix(readText(data), "\ufeff"))
 		},
 		"files.write": func(th *Thread, a []Value) Value { file(writeFile(th.place(a[0]), said(a, 1))); return null },
 		"files.append": func(th *Thread, a []Value) Value {

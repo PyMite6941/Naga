@@ -43,13 +43,14 @@ const (
 	nLive
 	nEvery
 	nYield
+	nMine
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
 //	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
 //	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
-//	assign a = b, expr a, yield a, type text is typ, live items, every typ seconds
+//	assign a = b, expr a, yield a, mine a, type text is typ, live items, every typ seconds
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -70,9 +71,10 @@ const (
 	iFn
 	iShared
 	iPrivate
+	iClass
 )
 
-// Item is anything outside a function: an import, a function or a shared variable.
+// Item is anything outside a function: an import, a function, a shared variable or a class.
 type Item struct {
 	kind       itemKind
 	line       int
@@ -81,7 +83,10 @@ type Item struct {
 	parameters []string
 	body       []*Node
 	value      *Node
-	yields     bool // does this function give its values one at a time?
+	yields     bool    // does this function give its values one at a time?
+	base       *Node   // the class that this class extends
+	fields     []*Node // a let without a value has no a
+	methods    []*Item
 }
 
 // The shared variables that every page can see
@@ -89,7 +94,21 @@ func (item *Item) isLive() bool {
 	return item.kind == iShared && (item.side == "live" || item.side == "saved")
 }
 
-type Tree struct{ imports, functions, shared []*Item }
+type Tree struct{ imports, functions, shared, classes []*Item }
+
+func (t *Tree) all() [][]*Item { return [][]*Item{t.imports, t.functions, t.shared, t.classes} }
+
+// Every piece of code in an item
+func (item *Item) code() []*Node {
+	parts := append([]*Node{item.value, item.base}, item.body...)
+	for _, field := range item.fields {
+		parts = append(parts, field.a)
+	}
+	for _, method := range item.methods {
+		parts = append(parts, method.body...)
+	}
+	return parts
+}
 
 // Words from Python and JavaScript, and what to write instead
 var parserHabits = map[string]string{
@@ -239,12 +258,16 @@ func (p *Parser) program() *Tree {
 			name := p.needName("a variable name")
 			p.need("=", "after '"+side.text+" let "+name+"'")
 			tree.shared = append(tree.shared, &Item{kind: iShared, line: side.line, side: side.text, name: name, value: p.expr()})
+		case p.isClass():
+			tree.classes = append(tree.classes, p.class("both", p.now.line))
 		case p.now.kind == tName && p.now.text == "private":
 			tree.imports = append(tree.imports, &Item{kind: iPrivate, line: p.next().line, name: " private"})
 		case p.isAt("server") || p.isAt("client"):
 			side := p.next()
 			if p.now.kind == tName && p.now.text == "every" {
 				tree.functions = append(tree.functions, p.every(side, len(tree.functions)+1))
+			} else if p.isClass() {
+				tree.classes = append(tree.classes, p.class(side.text, side.line))
 			} else if p.take("let") {
 				name := p.needName("a variable name")
 				p.need("=", "after '"+side.text+" let "+name+"'")
@@ -304,6 +327,12 @@ func (p *Parser) importItem() *Item {
 func (p *Parser) function(side Token) *Item {
 	p.need("fn", "after '"+side.text+"'")
 	item := &Item{kind: iFn, line: side.line, side: side.text, name: p.needName("a function name")}
+	p.inputs(item)
+	return item
+}
+
+// Reads the parameters, and then the body with their types in front
+func (p *Parser) inputs(item *Item) {
 	p.need("(", "after the function name")
 	for !p.isAt(")") {
 		line := p.now.line
@@ -325,7 +354,6 @@ func (p *Parser) function(side Token) *Item {
 	p.yields = false
 	item.body = append(item.body, p.block()...)
 	item.yields = p.yields
-	return item
 }
 
 // Becomes a function that nothing can call by name, because of the dot

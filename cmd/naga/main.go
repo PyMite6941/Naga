@@ -11,15 +11,18 @@ import (
 	"strings"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 const help = `Naga: one language for the whole web app
 
-naga                        open the shell, to try things out, one line at a time
-naga app.naga               run a program right away
-naga app.naga --window      the same, with the page in a window of its own
-naga build app.naga         make one file that runs by itself, in the build folder.
+naga new myapp              make a folder with everything to start an app.
+                            Other kinds: naga new myapp ai (or python, or terminal)
+naga run                    run the program in this folder
+naga run --window           the same, with the page in a window of its own
+naga app.naga               run any program
+naga build                  make one file that runs by itself, in the build folder.
                             If it has a page, it opens as a window
+naga                        open the shell, to try things out, one line at a time
 naga setup                  install naga on this computer, and see what else you could use
 naga convert app.py         turn a .py or .js file into a .naga file (needs Python)
 naga env                    make an environment for this folder, in naga_env
@@ -96,6 +99,8 @@ func command(words []string) error {
 		return nil
 	case "env", "add", "install":
 		return environment(first, rest)
+	case "new":
+		return newProject(rest)
 	case "setup":
 		return setup(rest)
 	}
@@ -106,6 +111,13 @@ func command(words []string) error {
 	case "run", "build", "convert", "js":
 	default:
 		return fmt.Errorf("there is no command called '%s'. Try: naga help", first)
+	}
+	if (first == "run" || first == "build") && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
+		path, err := onlyProgram()
+		if err != nil {
+			return err
+		}
+		rest = append([]string{path}, rest...)
 	}
 	if len(rest) == 0 {
 		return fmt.Errorf("which file? Like this: naga %s app.naga", first)

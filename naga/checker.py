@@ -10,6 +10,7 @@ PACKAGE = re.compile(r"(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*", re.ASCI
 HABITS = {
     "True": "true", "False": "false", "None": "null", "undefined": "null",
     "throw": "fail(message)", "raise": "fail(message)", "console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
+    "this": "self", "new": "the class's name on its own, like Dog(...)",
 }  # fmt: skip
 BIGGEST_NUMBER = 9_007_199_254_740_991
 
@@ -17,6 +18,9 @@ BIGGEST_NUMBER = 9_007_199_254_740_991
 def count(number, thing):
     return f"{number} {thing}" if number == 1 else f"{number} {thing}s"
 
+
+# Names that would break an object in Python or JavaScript
+RESERVED = ("then", "prototype", "self", "super")
 
 # The shared variables that every page can see
 LIVE = ("live", "saved")
@@ -43,13 +47,19 @@ class Checker:
         self.at_top = False  # in a variable outside a function?
         self.yields = False  # in a function with yield?
         self.streams = {}  # name -> is it a function with yield?
+        self.inside = None  # the class that this code is in
+        self.drawing = False  # in the draw of a client class?
 
     def check(self):
-        _, _, imports, functions, shared = self.tree
+        _, _, imports, functions, shared, classes = self.tree
         for item in imports:
             self.import_(item)
         for item in functions:
             self.add_top(item[3], item)
+        for item in classes:
+            self.add_top(item[3], item)
+        for item in classes:
+            self.shape(item)
         for item in shared:
             # Checked in order, so each one can only use the ones above it
             _, line, side, name, value = item
@@ -63,6 +73,8 @@ class Checker:
             self.add_top(name, item)
         for item in functions:
             self.function(item)
+        for item in classes:
+            self.class_(item)
         if not self.needs_main:
             return self.tree
         main = self.top.get("main")
@@ -112,6 +124,111 @@ class Checker:
         self.block(body)
         self.yields = False
 
+    # Classes
+
+    def chain(self, item):
+        """The class, the one it extends, and so on."""
+        while item is not None:
+            yield item
+            item = self.top[item[4][2]] if item[4] is not None else None
+
+    def member(self, item, name):
+        for one in self.chain(item):
+            for part in [*one[5], *one[6]]:
+                if (part[2] if part[0] == "field" else part[3]) == name:
+                    return part
+        return None
+
+    def shape(self, item):
+        """Checks a class from the outside: what it extends, and its names."""
+        _, line, side, name, base, fields, methods = item
+        if base is not None:
+            seen, above = {name}, item
+            while above[4] is not None:
+                kind, _, wanted, *more = above[4]
+                if kind == "attr":  # a library that isn't imported
+                    wanted = f"{wanted[2]}.{more[0]}"
+                above = self.top.get(wanted)
+                if above is None or above[0] != "class":
+                    raise NagaError(base[1], f"'{wanted}' isn't a class, so '{name}' can't extend it.")
+                if wanted in seen:
+                    raise NagaError(line, f"'{name}' ends up extending itself.")
+                seen.add(wanted)
+            above = self.top[base[2]]
+            if above[2] not in ("both", side):
+                raise NagaError(base[1], f"'{base[2]}' is a {above[2]} class, so write: {above[2]} class {name}")
+        seen = {}
+        for part in [*fields, *methods]:
+            word = part[2] if part[0] == "field" else part[3]
+            if word in ("constructor", "__init__"):
+                raise NagaError(part[1], f"use 'init' instead of '{word}'.")
+            if word in RESERVED or word.startswith("__") or keyword.iskeyword(word):
+                raise NagaError(part[1], f"'{word}' means something else in Python or JavaScript. Pick another name.")
+            if word in seen:
+                raise NagaError(part[1], f"'{word}' was already created on line {seen[word]}. Pick another name.")
+            seen[word] = part[1]
+        if base is None:
+            return
+        for part in [*fields, *methods]:
+            word = part[2] if part[0] == "field" else part[3]
+            older = self.member(above, word)
+            if older is None:
+                continue
+            if part[0] == "field" or older[0] == "field":
+                raise NagaError(part[1], f"'{base[2]}' already has '{word}', and '{name}' gets everything it has. Pick another name.")
+            if word != "init" and len(part[4]) != len(older[4]):
+                raise NagaError(part[1], f"'{word}' needs {count(len(older[4]), 'argument')}, like the one in '{base[2]}'.")
+
+    def class_(self, item):
+        _, _, self.side, _, _, fields, methods = item
+        self.inside = item
+        for _, _, _, value in fields:
+            self.scopes = [{}]
+            if value is not None:
+                self.expr(value)
+        for _, line, _, name, parameters, body in methods:
+            self.scopes = [{"self": line}]
+            for parameter in parameters:
+                self.create(parameter, line)
+            self.drawing = name == "draw" and self.side == "client"
+            self.block(body)
+            self.drawing = False
+        self.inside = None
+
+    def new(self, item, line, amount):
+        """Checks how many values an object is made with."""
+        first = self.member(item, "init")
+        if first is not None:
+            names, least = first[4], len(first[4])
+        else:
+            fields = [field for one in [*self.chain(item)][::-1] for field in one[5]]
+            names = [field[2] for field in fields]
+            least = max([i + 1 for i, field in enumerate(fields) if field[3] is None], default=0)
+        if not least <= amount <= len(names):
+            wanted = count(least, "argument") if least == len(names) else f"{least} to {len(names)} arguments"
+            has = f" ({', '.join(names)})" if names else ""
+            raise NagaError(line, f"'{item[3]}' needs {wanted}{has}, but got {amount}.")
+
+    def own_method(self, function, line, amount, thing="argument"):
+        """Checks self.name(...) and super.name(...)."""
+        item, name = self.inside, function[3]
+        if function[2][2] == "super":
+            item = self.top[item[4][2]] if item[4] is not None else None
+            found = self.member(item, name)
+            if found is None or found[0] != "fn":
+                raise NagaError(line, f"'{self.inside[3]}' doesn't extend a class with a fn called '{name}'.")
+        else:
+            found = self.member(item, name)
+        if found is not None and found[0] == "fn" and len(found[4]) != amount:
+            raise NagaError(line, f"'{name}' needs {count(len(found[4]), thing)}, but got {amount}.")
+
+    def is_self(self, item, *names):
+        return self.inside is not None and item[0] == "attr" and item[2][0] == "name" and item[2][2] in names
+
+    def cannot_share(self, name, line):
+        raise NagaError(line, f"a class for both sides can't use '{name}', because it can only use its own values and other classes "
+                              "for both sides. Pass the value in, or write 'server class' or 'client class'.")
+
     def is_stream(self, name):
         item = self.top.get(name)
         if item is None or item[0] != "fn":
@@ -125,6 +242,8 @@ class Checker:
     def create(self, name, line):
         if name in BUILTINS:
             raise NagaError(line, f"'{name}' is a built-in function. Pick another name.")
+        if self.inside is not None and name in ("self", "super"):
+            raise NagaError(line, f"'{name}' means something else in a class. Pick another name.")
         older = self.top[name][1] if name in self.top else self.find(name)
         if older is not None:
             raise NagaError(line, f"'{name}' was already created on line {older}. Pick another name, or drop the 'let'.")
@@ -161,6 +280,8 @@ class Checker:
                 raise NagaError(line, "a live block only works in a client fn.")
             if self.live:
                 raise NagaError(line, "a live block can't be inside another one.")
+            if self.drawing:
+                raise NagaError(line, "draw doesn't need a live block, because it already runs again when something changes.")
             loops, self.loops, self.live = self.loops, 0, True
             self.block(item[2])
             self.loops, self.live = loops, False
@@ -172,6 +293,8 @@ class Checker:
                     raise NagaError(line, "a function with yield can't return a value. Use yield, or return on its own.")
                 self.expr(item[2])
         elif kind == "yield":
+            if self.inside is not None:
+                raise NagaError(line, "yield doesn't work in a class. Use a server fn.")
             if self.side != "server":
                 raise NagaError(line, "yield only works in a server fn. Use show(x) here.")
             self.expr(item[2])
@@ -208,6 +331,12 @@ class Checker:
                 if name in self.top or name in BUILTINS:
                     raise NagaError(line, f"'{name}' is a function or an import, so it can't be changed.")
                 raise NagaError(line, f"'{name}' doesn't exist here. Create it first: let {name} = ...")
+            if self.is_self(target, "self"):
+                if self.drawing:
+                    raise NagaError(line, "draw can't change the object, because every change draws it again. Do it in another fn.")
+                found = self.member(self.inside, target[3])
+                if found is not None and found[0] == "fn":
+                    raise NagaError(line, f"'{target[3]}' is a fn, so it can't be changed.")
             self.expr(target)
             self.expr(item[3])
         elif kind == "expr":
@@ -227,7 +356,10 @@ class Checker:
         elif kind == "bin":
             self.expr(item[3])
             self.expr(item[4])
-        elif kind in ("not", "neg", "attr"):
+        elif kind in ("not", "neg", "attr", "mine"):
+            box = item[2][2] if item[2][0] == "mine" else item[2]
+            if kind == "attr" and self.is_self(("attr", line, box, item[3]), "self") and self.member(self.inside, item[3]) is None:
+                raise NagaError(line, f"'{self.inside[3]}' doesn't have '{item[3]}'. Add it at the top of the class: let {item[3]} = null")
             self.expr(item[2])
         elif kind == "slice":
             for part in item[2:]:
@@ -254,7 +386,9 @@ class Checker:
         name = function[2] if function[0] == "name" and self.find(function[2]) is None else None
         if name in BUILTINS and name not in self.top:
             sides, least, most = BUILTINS[name]
-            if self.side not in sides:
+            if self.side == "both" and len(sides) == 1:
+                raise NagaError(line, f"'{name}' doesn't work in a class for both sides. Write '{sides[0]} class' to use it.")
+            if self.side != "both" and self.side not in sides:
                 other = {"show": "print(x)", "print": "show(x)"}.get(name)
                 fix = f"Use {other} here." if other else f"Only a {sides[0]} fn can use it."
                 raise NagaError(line, f"'{name}' doesn't work in a {self.side} fn. {fix}")
@@ -263,6 +397,11 @@ class Checker:
                 raise NagaError(line, f"'{name}' needs {amount}, but got {len(arguments)}.")
         elif name in self.top and self.top[name][0] == "fn":
             target = self.top[name]
+            if self.side == "both":
+                self.cannot_share(name, line)
+            if self.drawing and target[2] == "server":
+                raise NagaError(line, "draw can't call a server fn, because it runs again and again. "
+                                      "Call it in another fn, and keep the answer in a variable of the class.")
             if self.side == "server" and target[2] == "client":
                 raise NagaError(
                     line, f"'{name}' is a client fn, so a server fn can't call it. Return a value to the client instead."
@@ -273,6 +412,13 @@ class Checker:
                 raise NagaError(line, f"'{name}' needs {count(len(target[4]), 'argument')}, but got {len(arguments)}.")
             if not in_for and self.is_stream(name):
                 raise NagaError(line, f"'{name}' gives its values one at a time, so use it in a loop: for x in {name}(...)")
+        elif name in self.top and self.top[name][0] == "class":
+            self.name(name, line, making=True)
+            self.new(self.top[name], line, len(arguments))
+        elif self.is_self(self.bare(function), "self", "super"):
+            self.own_method(self.bare(function), line, len(arguments))
+            if function[2][2] != "super":
+                self.expr(function)
         else:
             self.expr(function)
         for value in arguments:
@@ -284,10 +430,18 @@ class Checker:
                 wanted = count(len(target[4]), "value")
                 raise NagaError(line, f"'{target[3]}' needs {wanted}, but this button gives it {given}. "
                                       f'Add them after the function: button("Go", {", ".join([target[3], *target[4]])})')
+        elif name == "button" and self.is_self(self.bare(arguments[1]), "self"):
+            self.own_method(self.bare(arguments[1]), line, len(arguments) - 2, "value")
 
-    def name(self, name, line):
+    def bare(self, item):
+        # The same without the check that private programs add
+        return ("attr", item[1], item[2][2], item[3]) if item[0] == "attr" and item[2][0] == "mine" else item
+
+    def name(self, name, line, making=False):
         if self.find(name) is not None:
             return
+        if self.inside is not None and name == "super":
+            raise NagaError(line, "super only works like this: super.init(...)")
         if name in BUILTINS:
             raise NagaError(line, f"'{name}' is a built-in function, so it can only be called: {name}(...)")
         item = self.top.get(name)
@@ -295,6 +449,17 @@ class Checker:
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")
+        if item[0] == "class":
+            if not making:
+                raise NagaError(line, f"'{name}' is a class, so make an object with it: {name}(...)")
+            if item[2] not in ("both", self.side):
+                if self.side == "both":
+                    self.cannot_share(name, line)
+                raise NagaError(line, f"'{name}' is a {item[2]} class, so a {self.side} fn can't use it. "
+                                      f"Without the word '{item[2]}', a class works on both sides.")
+            return
+        if self.side == "both":
+            self.cannot_share(name, line)
         if item[0] == "shared" and item[2] in LIVE:
             if self.at_top and self.side == "client":
                 raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in main.")

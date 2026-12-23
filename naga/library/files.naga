@@ -1,7 +1,10 @@
 # Reading and writing files. Only server code can use it
 import naga json
+import python builtins
+import python csv
 import python os
 import python pathlib
+import python re
 
 # The text inside a file
 server fn read(path: str) {
@@ -46,4 +49,29 @@ server fn load(path: str, other) {
 
 server fn save(path: str, data) {
     write(path, json.write(data))
+}
+
+# The rows of a .csv file, as dictionaries. The first line has the names. Numbers become numbers, and empty places null
+server fn rows(path: str) {
+    let file = pathlib.Path(path).open("r", -1, "utf-8-sig", "strict", "")
+    let result = []
+    let columns = null
+    try {
+        for line in csv.reader(file) {
+            if columns == null { columns = line } elif line { push(result, builtins.dict(builtins.zip(columns, _cells(line, len(columns))))) }
+        }
+    } catch problem {
+        file.close()
+        fail(problem)
+    }
+    file.close()
+    return result
+}
+
+server fn _cells(line, amount) {
+    let cells = []
+    for i in range(amount) {
+        if i >= len(line) or line[i] == "" { push(cells, null) } elif re.fullmatch("-?(0|[1-9][0-9]{0,14})([.][0-9]{1,15})?", line[i]) { push(cells, builtins.float(line[i])) } else { push(cells, line[i]) }
+    }
+    return cells
 }

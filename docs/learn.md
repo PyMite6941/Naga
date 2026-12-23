@@ -209,7 +209,26 @@ client fn main() {
 
 A function with `yield` only works in a `for` loop. When the loop stops early, or the visitor leaves, the function stops too. `show` gives back the line it made, so you can change its text later.
 
-## 9. When things go wrong
+## 9. Classes
+
+```naga
+class Cat {
+    let name
+    let lives = 9
+
+    fn say() { return self.name + " has " + str(self.lives) + " lives" }
+}
+
+client fn main() {
+    let cat = Cat("Tom")
+    cat.lives -= 1
+    show(cat.say())
+}
+```
+
+[Objects](objects.md) has the rest: `init`, `extends`, objects that go to the server and back, and objects that draw themselves.
+
+## 10. When things go wrong
 
 ```naga
 server fn half(n: num) {
@@ -230,7 +249,7 @@ client fn main() {
 
 `n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list` and `dict`, and you can leave them out.
 
-## 10. Try things in the shell
+## 11. Try things in the shell
 
 Type `naga` on its own:
 
@@ -245,11 +264,11 @@ naga> double(21)
 
 It's for server code, because there's no page. `help` shows what it can do.
 
-## 11. All the built-in functions
+## 12. All the built-in functions
 
 | Name | Where | Does |
 |---|---|---|
-| `show(x)` | client | adds text to the page |
+| `show(x)` | client | adds text, or an object that draws itself, to the page |
 | `button(text, fn, values...)` | client | adds a button that runs a client fn |
 | `input(label)` | client | adds a text box |
 | `value(box)` | client | reads a text box |
@@ -261,7 +280,7 @@ It's for server code, because there's no page. `help` shows what it can do.
 | `range(n)`, `range(start, stop, step)` | both | a list of numbers |
 | `push(list, x)` | both | adds to the end of a list |
 
-## 12. Give it to someone
+## 13. Give it to someone
 
 ```
 naga build hello.naga
@@ -271,6 +290,7 @@ This makes one file in the `build` folder, with everything in it. Whoever gets i
 
 ## Next
 
+- [Build an app](ui.md) with tables, charts and tabs
 - [Libraries](libraries.md): AI, accounts, files and internet
 - [Packages](packages.md): everything on PyPI and npm
 - [Convert](convert.md) your old Python and JavaScript

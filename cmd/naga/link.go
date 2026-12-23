@@ -120,7 +120,7 @@ func (l *Linker) library(name string, line int) *Library {
 
 // Everything a library offers, functions first
 func (l *Library) inside() []*Item {
-	return append(append([]*Item{}, l.tree.functions...), l.tree.shared...)
+	return append(append(append([]*Item{}, l.tree.functions...), l.tree.shared...), l.tree.classes...)
 }
 
 // Gives back the tree with every library name written in full
@@ -151,24 +151,32 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 			kept = append(kept, item)
 		}
 	}
+	if l.private && !(prefix != "" && l.isOwn(prefix)) {
+		l.keepPage(tree, rename.names)
+	}
 	if len(rename.names) == 0 && prefix == "" {
 		return tree
 	}
 	if prefix != "" {
-		for _, items := range [][]*Item{tree.imports, tree.functions, tree.shared} {
+		for _, items := range tree.all() {
 			for _, item := range items {
-				if rename.names[item.name] == nil {
+				// self and super mean something else in a class
+				if rename.names[item.name] == nil && item.name != "self" && item.name != "super" {
 					rename.own[item.name] = true
 				}
 			}
 		}
 	}
-	for _, items := range [][]*Item{kept, tree.functions, tree.shared} {
+	for _, items := range [][]*Item{kept, tree.functions, tree.shared, tree.classes} {
 		for _, item := range items {
 			rename.checkNew(item.name, item.line, false)
 		}
 	}
-	for _, item := range tree.functions {
+	inputs := append([]*Item{}, tree.functions...)
+	for _, item := range tree.classes {
+		inputs = append(inputs, item.methods...)
+	}
+	for _, item := range inputs {
 		for _, parameter := range item.parameters {
 			rename.checkNew(parameter, item.line, true)
 		}
@@ -183,12 +191,14 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 	for _, item := range tree.shared {
 		result.shared = append(result.shared, rename.item(item))
 	}
+	for _, item := range tree.classes {
+		result.classes = append(result.classes, rename.item(item))
+	}
 	return result
 }
 
 // Refuses everything that could send something to another computer
 func (l *Linker) keepPrivate(tree *Tree) {
-	names := map[string]bool{}
 	for _, item := range tree.imports {
 		switch item.kind {
 		case iPython:
@@ -196,7 +206,6 @@ func (l *Linker) keepPrivate(tree *Tree) {
 		case iJS:
 			mistake(item.line, "a private program can't use js imports, because they could go online by themselves.")
 		case iNaga:
-			names[item.name] = true
 			if item.pkg == "internet" {
 				if _, _, builtIn := l.find(item.pkg, item.line); builtIn {
 					mistake(item.line, "a private program can't use the internet.")
@@ -204,16 +213,41 @@ func (l *Linker) keepPrivate(tree *Tree) {
 			}
 		}
 	}
-	look := func(n *Node) {
-		if n.kind == nAttr && !strings.Contains(harmless, " "+n.text+" ") && !(n.a.kind == nName && names[n.a.text]) {
-			mistake(n.line, "a private program can't use .%s on the page, because it could reach the whole browser.", n.text)
+}
+
+func (l *Linker) isOwn(name string) bool { _, _, builtIn := l.find(name, 1); return builtIn }
+
+// Only lets the page's code use harmless names after a dot, and what the program's own objects have
+func (l *Linker) keepPage(tree *Tree, names map[string]*Library) {
+	members := map[string]bool{}
+	note := func(classes []*Item) {
+		for _, item := range classes {
+			for _, field := range item.fields {
+				members[field.text] = true
+			}
+			for _, method := range item.methods {
+				members[method.name] = true
+			}
 		}
 	}
-	for _, items := range [][]*Item{tree.functions, tree.shared} {
+	note(tree.classes)
+	for _, library := range l.libraries {
+		note(library.tree.classes)
+	}
+	look := func(n *Node) {
+		if n.kind != nAttr || strings.Contains(harmless, " "+n.text+" ") || n.a.kind == nName && (names[n.a.text] != nil || n.a.text == "super") {
+			return
+		}
+		if !members[n.text] {
+			mistake(n.line, "a private program can't use .%s on the page, because it could reach the whole browser.", n.text)
+		}
+		// Checked again when it runs, because something from the browser could have the same name
+		n.a = &Node{kind: nMine, line: n.a.line, depth: n.a.depth, a: n.a}
+	}
+	for _, items := range [][]*Item{tree.functions, tree.shared, tree.classes} {
 		for _, item := range items {
-			if item.side == "client" {
-				walk(item.body, look)
-				walk([]*Node{item.value}, look)
+			if item.side == "client" || item.side == "both" {
+				walk(item.code(), look)
 			}
 		}
 	}
@@ -229,7 +263,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 	}
 	everything := map[string]*Item{}
 	for _, library := range l.libraries {
-		for _, items := range [][]*Item{library.tree.imports, library.tree.functions, library.tree.shared} {
+		for _, items := range library.tree.all() {
 			for _, item := range items {
 				everything[item.name] = item
 			}
@@ -263,16 +297,14 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 		if native && item.kind == iFn && l.hasNative(item.name) {
 			return
 		}
-		visit(item.value)
-		for _, part := range item.body {
+		for _, part := range item.code() {
 			visit(part)
 		}
 	}
-	for _, item := range tree.functions {
-		visitItem(item)
-	}
-	for _, item := range tree.shared {
-		visitItem(item)
+	for _, items := range tree.all() {
+		for _, item := range items {
+			visitItem(item)
+		}
 	}
 	result := &Tree{}
 	keep := func(items []*Item, to *[]*Item) {
@@ -286,10 +318,12 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 		keep(library.tree.imports, &result.imports)
 		keep(library.tree.functions, &result.functions)
 		keep(library.tree.shared, &result.shared)
+		keep(library.tree.classes, &result.classes)
 	}
 	result.imports = append(result.imports, tree.imports...)
 	result.functions = append(result.functions, tree.functions...)
 	result.shared = append(result.shared, tree.shared...)
+	result.classes = append(result.classes, tree.classes...)
 	return result
 }
 
@@ -333,6 +367,18 @@ func (r *Renamer) item(item *Item) *Item {
 	result.name = r.full(item.name)
 	result.body = r.all(item.body)
 	result.value = r.visit(item.value)
+	result.base = r.visit(item.base)
+	result.fields, result.methods = nil, nil
+	for _, field := range item.fields {
+		renamed := *field
+		renamed.a = r.visit(field.a)
+		result.fields = append(result.fields, &renamed)
+	}
+	for _, method := range item.methods {
+		renamed := *method
+		renamed.body = r.all(method.body)
+		result.methods = append(result.methods, &renamed)
+	}
 	return &result
 }
 

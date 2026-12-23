@@ -49,10 +49,23 @@ naga hello.naga
 
 `naga build hello.naga` turns it into one file that opens in its own window, on computers without Naga.
 
+## Or start with an app
+
+```
+naga new myapp
+cd myapp
+naga run --window
+```
+
+![A spending app with two numbers, a form and a bar chart](images/spending.png)
+
+That's the app you get, ready to change. [Build an app](ui.md) explains it.
+
 Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, you can already read most of it.
 
 ## What you get
 
+- **Apps made of objects.** Windows, tables, charts and forms are [objects](ui.md), like in Java. Change `table.rows`, and the page changes. No HTML or CSS.
 - **Apps with a window.** `naga build` makes [one file that opens as its own window](windows.md): JavaScript draws it, and Python works behind it.
 - **[Private AI apps](ai.md).** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours.
 - **Live variables.** Change a [`live let`](learn.md#8-live-variables) on the server, and every open page shows it by itself.

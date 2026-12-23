@@ -15,6 +15,7 @@ const shellHelp = `Type Naga and press Enter. A line that isn't finished yet, li
   2 + 3                         shows the answer
   let name = "Ana"              variables stay until you leave
   fn double(x) { return x * 2 }
+  class Dog { let name }        then: Dog("Rex")
   import naga files             Naga's own: ai, files, internet, math, time and more
   import python numpy           any Python package, if you have Python
   run app.naga                  runs a whole program
@@ -52,6 +53,8 @@ func readTyped(source string) (parts []typed, unfinished bool, err error) {
 			case p.isAt("fn"):
 				// fn on its own means server fn here
 				parts = append(parts, typed{item: p.function(Token{tKeyword, "server", p.now.line})})
+			case p.isClass():
+				parts = append(parts, typed{item: p.class("both", p.now.line)})
 			case p.isWord("live", "let") || p.isWord("saved", "let"):
 				p.next() // with no page, it's the same as let
 				parts = append(parts, typed{statement: p.statement()})
@@ -62,6 +65,8 @@ func readTyped(source string) (parts []typed, unfinished bool, err error) {
 				}
 				if p.isAt("let") {
 					parts = append(parts, typed{statement: p.statement()})
+				} else if p.isClass() {
+					parts = append(parts, typed{item: p.class(side.text, side.line)})
 				} else {
 					parts = append(parts, typed{item: p.function(side)})
 				}
@@ -109,12 +114,14 @@ func (s *Shell) one(part typed) {
 		tree.functions = []*Item{item}
 	case iShared:
 		tree.shared = []*Item{item}
+	case iClass:
+		tree.classes = []*Item{item}
 	}
 	linked := s.program.linker.link(tree, "")
 	checker := newChecker()
 	var libraries []*Item
 	for _, library := range s.program.linker.libraries {
-		for _, items := range [][]*Item{library.tree.imports, library.tree.functions, library.tree.shared} {
+		for _, items := range library.tree.all() {
 			libraries = append(libraries, items...)
 		}
 	}
@@ -125,7 +132,7 @@ func (s *Shell) one(part typed) {
 		checker.top[name] = x
 	}
 	var fresh *Item
-	for _, items := range [][]*Item{linked.imports, linked.functions, linked.shared} {
+	for _, items := range linked.all() {
 		for _, x := range items {
 			fresh = x
 		}
@@ -142,6 +149,10 @@ func (s *Shell) one(part typed) {
 			checker.importItem(fresh)
 		case fresh.kind == iShared:
 			checker.shared(fresh)
+		case fresh.kind == iClass:
+			checker.addTop(fresh)
+			checker.shape(fresh)
+			checker.class(fresh)
 		case n == nil:
 			checker.addTop(fresh)
 			checker.function(fresh)
@@ -160,7 +171,12 @@ func (s *Shell) one(part typed) {
 	case n != nil:
 		s.statement(fresh.body[0])
 		return
+	case fresh.kind == iClass:
+		delete(p.functions, fresh.name)
+		delete(p.globals, fresh.name)
+		p.defineClasses([]*Item{fresh})
 	case fresh.kind == iFn:
+		delete(p.classes, fresh.name)
 		if p.functions[fresh.name] == nil {
 			p.functions[fresh.name] = &Func{name: fresh.name}
 			delete(p.globals, fresh.name)
@@ -176,6 +192,7 @@ func (s *Shell) one(part typed) {
 		} else {
 			value = p.evaluate(s.th, fresh.value)
 		}
+		delete(p.classes, fresh.name)
 		if p.globals[fresh.name] == nil {
 			p.globals[fresh.name] = &Global{}
 			delete(p.functions, fresh.name)
@@ -198,7 +215,7 @@ func (s *Shell) load(linked *Tree, fresh *Item) {
 		}
 		return
 	}
-	more.imports, more.functions, more.shared = pick(needed.imports), pick(needed.functions), pick(needed.shared)
+	more.imports, more.functions, more.shared, more.classes = pick(needed.imports), pick(needed.functions), pick(needed.shared), pick(needed.classes)
 	s.program.load(s.th, more)
 }
 

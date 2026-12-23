@@ -8,7 +8,48 @@ function _dict(x) {
 }
 
 // Things from npm packages (dates, page elements...) follow their own rules
-const _foreign = x => (typeof x === "object" || typeof x === "function") && x !== null && !Array.isArray(x) && !_dict(x);
+const _foreign = x => (typeof x === "object" || typeof x === "function") && x !== null && !Array.isArray(x) && !_dict(x) && !_own(x);
+
+// What every class in a Naga program extends
+class _Object {
+    static _fields = [];
+    static _side = "both";
+    static async _fill() {}
+}
+const _own = x => x instanceof _Object;
+const _classes = {}; // only the ones whose objects can cross the network
+function _class(made, name, side, fields) {
+    made._name = name;
+    made._side = side;
+    made._fields = [...made._fields, ...fields];
+    if (side === "both") _classes[name] = made;
+}
+async function _new(made, values) {
+    const x = new made();
+    if (typeof made.prototype.init === "function") {
+        await made._fill(x, {});
+        await x.init(...values);
+    } else {
+        await made._fill(x, Object.fromEntries(values.map((value, i) => [made._fields[i], value])));
+    }
+    return x;
+}
+function _count(name, given, amount) {
+    if (given.length !== amount) throw new Error(`'${name}' needs ${amount} argument${amount === 1 ? "" : "s"}`);
+}
+// A method taken from its object still has to know which object it's for
+const _taken = new WeakMap();
+function _method(x, name) {
+    if (!_taken.has(x)) _taken.set(x, {});
+    const known = _taken.get(x);
+    if (!Object.hasOwn(known, name)) known[name] = Object.assign(x[name].bind(x), { _needs: x[name].length, _word: name });
+    return known[name];
+}
+// Private programs check with this that something is their own object, and not a part of the browser
+function _mine(x) {
+    if (!_own(x)) throw new Error("a private program can only use this on its own objects");
+    return x;
+}
 
 // What counts as true follows Python: empty lists and dictionaries are false
 function _true(x) {
@@ -26,6 +67,7 @@ function _grow(a, b) {
     if (!(Array.isArray(a) && Array.isArray(b))) return _add(a, b);
     _changeable(a);
     for (const item of [...b]) a.push(item);
+    _touch();
     return a;
 }
 function _numbers(a, b, symbol) {
@@ -116,7 +158,7 @@ function _get(box, key) {
 function _slice(box, start, stop) {
     if (![start, stop].every(x => x === null || Number.isInteger(x))) throw new Error("[ : ] needs whole numbers");
     if (_text(box)) return Array.from(box).slice(start ?? 0, stop ?? undefined).join("");
-    if (_dict(box) || typeof box?.slice !== "function") throw new Error("[ : ] needs a list or a string");
+    if (_dict(box) || _own(box) || typeof box?.slice !== "function") throw new Error("[ : ] needs a list or a string");
     return box.slice(start ?? 0, stop ?? undefined);
 }
 function _has(x, box) {
@@ -126,7 +168,7 @@ function _has(x, box) {
         throw new Error("only text can be in a string");
     }
     if (_dict(box)) return _text(x) && Object.hasOwn(box, x);
-    if (typeof box?.has === "function") return box.has(x);
+    if (_foreign(box) && typeof box.has === "function") return box.has(x);
     throw new Error("in needs a list, a string or a dictionary");
 }
 // The page only has a copy of a live variable, so changing it there would do nothing for anyone else
@@ -146,14 +188,24 @@ function _set(box, key, value) {
     } else {
         throw new Error("only a list or a dictionary can be changed with [ ]");
     }
+    _touch();
 }
 function _attr(box, name) {
+    if (_own(box) && !Object.hasOwn(box, name) && box.constructor.prototype[name] !== undefined) return _method(box, name);
     const value = box?.[name];
     if (value === undefined) throw new Error("." + name + " doesn't exist here");
     return value;
 }
 function _set_attr(box, name, value) {
     if (_dict(box)) throw new Error('use ["' + name + '"] to change a dictionary');
+    if (_own(box)) {
+        if (!Object.hasOwn(box, name)) throw new Error("." + name + (name in box ? " can't be changed here" : " doesn't exist here"));
+        _changeable(box);
+        _changing(box);
+        box[name] = value;
+        _touch();
+        return;
+    }
     if (!_foreign(box)) throw new Error("." + name + " can't be changed here");
     box[name] = value;
 }
@@ -174,23 +226,43 @@ const _range = (...numbers) => [..._steps(...numbers)];
 function _len(x) {
     if (_text(x)) return Array.from(x).length;
     if (_dict(x)) return Object.keys(x).length;
-    if (typeof x?.length === "number") return x.length;
-    if (typeof x?.size === "number") return x.size;
+    if (Array.isArray(x) || _foreign(x) && typeof x.length === "number") return x.length;
+    if (_foreign(x) && typeof x.size === "number") return x.size;
     throw new Error("len needs a list, a string or a dictionary");
 }
 function _push(box, x) {
     if (!Array.isArray(box)) throw new Error("push needs a list");
     _changeable(box);
     box.push(x);
+    _touch();
     return null;
 }
 
 const _str = x => (_text(x) ? x : _inside(x));
-function _inside(x) {
+// An object inside another one is only its name, because objects often know each other
+function _inside(x, short = false) {
     if (_text(x)) return JSON.stringify(x);
-    if (Array.isArray(x)) return "[" + x.map(_inside).join(", ") + "]";
-    if (_dict(x)) return "{" + Object.keys(x).map(key => JSON.stringify(key) + ": " + _inside(x[key])).join(", ") + "}";
+    if (Array.isArray(x)) return "[" + x.map(item => _inside(item, short)).join(", ") + "]";
+    if (_dict(x)) return "{" + Object.keys(x).map(key => JSON.stringify(key) + ": " + _inside(x[key], short)).join(", ") + "}";
+    if (_own(x)) return x.constructor._name + (short ? "" : " " + _inside({ ...x }, true));
     return String(x ?? null);
+}
+
+// Objects cross the network as a dictionary with the name of their class in it
+const _MARK = "naga class";
+async function _receive(x) {
+    if (Array.isArray(x)) {
+        for (let i = 0; i < x.length; i++) x[i] = await _receive(x[i]);
+    } else if (_dict(x)) {
+        for (const key of Object.keys(x)) if (typeof x[key] === "object") _set(x, key, await _receive(x[key]));
+        const made = _text(x[_MARK]) && Object.hasOwn(_classes, x[_MARK]) && _classes[x[_MARK]];
+        if (made) {
+            const result = new made();
+            await made._fill(result, x);
+            return result;
+        }
+    }
+    return x;
 }
 
 // Only simple values can cross the network. JSON would quietly drop or change the rest
@@ -198,8 +270,12 @@ function _sendable(x) {
     if (x === null || _text(x) || typeof x === "boolean" || (_num(x) && Number.isFinite(x))) return x;
     if (Array.isArray(x)) return x.map(_sendable);
     if (_dict(x)) {
-        for (const key of Object.keys(x)) _sendable(x[key]);
-        return x;
+        return Object.fromEntries(Object.keys(x).map(key => [key, _sendable(x[key])]));
+    }
+    if (_own(x)) {
+        const { _name, _side, _fields } = x.constructor;
+        if (_side === "both") return { [_MARK]: _name, ...Object.fromEntries(_fields.map(field => [field, _sendable(x[field])])) };
+        throw new Error(`'${_name}' is a ${_side} class, so its objects can't be sent. Without the word '${_side}', a class works on both sides.`);
     }
     throw new Error("only numbers, strings, true/false, null, lists and dictionaries can be sent to the server");
 }
@@ -210,6 +286,6 @@ function _fail(x) {
 const _message = error => String(error?.message || error);
 function _need_type(x, kind, name) {
     const found = _num(x) ? "num" : _text(x) ? "str" : typeof x === "boolean" ? "bool" : Array.isArray(x) ? "list"
-        : _dict(x) ? "dict" : x === null || x === undefined ? "null" : "something else";
+        : _dict(x) ? "dict" : _own(x) ? x.constructor._name : x === null || x === undefined ? "null" : "something else";
     if (found !== kind) throw new Error(`'${name}' has to be a ${kind}, but it got ${found}`);
 }
