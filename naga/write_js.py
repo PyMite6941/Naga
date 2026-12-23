@@ -2,6 +2,7 @@
 import json
 
 from naga.builtins import BUILTINS, JS_GLOBALS
+from naga.checker import yields
 from naga.runtime import JAVASCRIPT, JAVASCRIPT_PAGE
 from naga.write_python import HELPERS, live_names, mangle, number, timers
 
@@ -9,7 +10,7 @@ from naga.write_python import HELPERS, live_names, mangle, number, timers
 def write_js(tree, packages=()):
     # packages is the npm packages that the environment has a local copy of
     _, _, imports, functions, shared = tree
-    servers = {item[3] for item in functions if item[2] == "server"}
+    servers = {item[3]: yields(item[5]) for item in functions if item[2] == "server"}
     live = live_names(tree)
     writer = Writer(servers, live)
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
@@ -84,7 +85,8 @@ class Writer:
         if kind == "while":
             return [f"{space}while ({self.condition(item[2])}) {{", *self.block(item[3], depth + 1), space + "}"]
         if kind == "for":
-            head = f"{space}for (let {mangle(item[2])} of {self.loop_over(item[3])}) {{"
+            word = "for await" if self.is_stream(item[3]) else "for"
+            head = f"{space}{word} (let {mangle(item[2])} of {self.loop_over(item[3])}) {{"
             return [head, *self.block(item[4], depth + 1), space + "}"]
         if kind == "assign":
             target = item[2]
@@ -112,7 +114,12 @@ class Writer:
     def loop_over(self, item):
         if item[0] == "call" and item[2][:1] == ("name",) and item[2][2] == "range":
             return f"_steps({self.all(item[3])})"
+        if self.is_stream(item):
+            return f"_stream_server({json.dumps(item[2][2])}, [{self.all(item[3])}])"
         return f"_iter({self.expr(item)})"
+
+    def is_stream(self, item):
+        return item[0] == "call" and item[2][0] == "name" and self.servers.get(item[2][2], False)
 
     def condition(self, item):
         # JavaScript has its own idea of what counts as true, so _true follows Python's

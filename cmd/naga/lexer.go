@@ -58,7 +58,7 @@ type Token struct {
 func isKeyword(word string) bool {
 	switch word {
 	case "import", "python", "js", "as", "server", "client", "fn", "let", "return", "if", "elif", "else", "while", "for",
-		"in", "break", "continue", "try", "catch", "and", "or", "not", "true", "false", "null":
+		"in", "yield", "break", "continue", "try", "catch", "and", "or", "not", "true", "false", "null":
 		return true
 	}
 	return false

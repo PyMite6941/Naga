@@ -18,6 +18,15 @@ def count(number, thing):
     return f"{number} {thing}" if number == 1 else f"{number} {thing}s"
 
 
+# The shared variables that every page can see
+LIVE = ("live", "saved")
+
+
+def yields(body):
+    """Does this function give its values one at a time?"""
+    return any(item[0] == "yield" or any(type(part) is list and yields(part) for part in item[2:]) for item in body if type(item) is tuple)
+
+
 def check(tree, needs_main=True):
     return Checker(tree, needs_main).check()
 
@@ -32,6 +41,8 @@ class Checker:
         self.loops = 0
         self.live = False  # inside a live block?
         self.at_top = False  # in a variable outside a function?
+        self.yields = False  # in a function with yield?
+        self.streams = {}  # name -> is it a function with yield?
 
     def check(self):
         _, _, imports, functions, shared = self.tree
@@ -70,6 +81,11 @@ class Checker:
 
     def import_(self, item):
         kind, line, package, alias = item
+        if kind == "private":
+            if alias in self.top:
+                raise NagaError(line, f"'private' is already on line {self.top[alias][1]}. Once is enough.")
+            self.top[alias] = item
+            return
         if kind == "import_python":
             for part in package.split("."):
                 if keyword.iskeyword(part):
@@ -90,7 +106,19 @@ class Checker:
         self.scopes = [{}]
         for name in parameters:
             self.create(name, line)
+        self.yields = yields(body)
+        if self.yields and self.side == "server" and (item[3] == "main" or item[3].startswith("every.")):
+            raise NagaError(line, "nothing is waiting for the values here, so it can't use yield.")
         self.block(body)
+        self.yields = False
+
+    def is_stream(self, name):
+        item = self.top.get(name)
+        if item is None or item[0] != "fn":
+            return False
+        if name not in self.streams or self.streams[name][0] is not item:
+            self.streams[name] = item, yields(item[5])
+        return self.streams[name][1]
 
     # Scope
 
@@ -140,7 +168,13 @@ class Checker:
             if self.live:
                 raise NagaError(line, "return can't be used inside a live block.")
             if item[2] is not None:
+                if self.yields:
+                    raise NagaError(line, "a function with yield can't return a value. Use yield, or return on its own.")
                 self.expr(item[2])
+        elif kind == "yield":
+            if self.side != "server":
+                raise NagaError(line, "yield only works in a server fn. Use show(x) here.")
+            self.expr(item[2])
         elif kind == "if":
             self.expr(item[2])
             self.block(item[3])
@@ -150,7 +184,10 @@ class Checker:
             self.expr(item[2])
             self.loop(item[3])
         elif kind == "for":
-            self.expr(item[3])
+            if item[3][0] == "call":
+                self.call(item[3], in_for=True)
+            else:
+                self.expr(item[3])
             self.loop(item[4], item[2], line)
         elif kind == "try":
             self.block(item[2])
@@ -160,8 +197,8 @@ class Checker:
             while box[0] in ("index", "attr"):
                 box = box[2]
             if box[0] == "name" and self.side == "client" and self.find(box[2]) is None:
-                if box[2] in self.top and self.top[box[2]][2] == "live":
-                    raise NagaError(line, f"'{box[2]}' is a live let, so only a server fn can change it.")
+                if box[2] in self.top and self.top[box[2]][2] in LIVE:
+                    raise NagaError(line, f"'{box[2]}' is a {self.top[box[2]][2]} let, so only a server fn can change it.")
             if target[0] == "name" and self.find(target[2]) is None:
                 name = target[2]
                 if name in self.top and self.top[name][0] == "shared":
@@ -212,7 +249,7 @@ class Checker:
         elif kind == "call":
             self.call(item)
 
-    def call(self, item):
+    def call(self, item, in_for=False):
         _, line, function, arguments = item
         name = function[2] if function[0] == "name" and self.find(function[2]) is None else None
         if name in BUILTINS and name not in self.top:
@@ -234,6 +271,8 @@ class Checker:
                 raise NagaError(line, "a live block can't call a server fn, because it runs again and again. Use a live let instead.")
             if len(arguments) != len(target[4]):
                 raise NagaError(line, f"'{name}' needs {count(len(target[4]), 'argument')}, but got {len(arguments)}.")
+            if not in_for and self.is_stream(name):
+                raise NagaError(line, f"'{name}' gives its values one at a time, so use it in a loop: for x in {name}(...)")
         else:
             self.expr(function)
         for value in arguments:
@@ -256,7 +295,7 @@ class Checker:
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")
-        if item[0] == "shared" and item[2] == "live":
+        if item[0] == "shared" and item[2] in LIVE:
             if self.at_top and self.side == "client":
                 raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in main.")
             return
@@ -277,3 +316,5 @@ class Checker:
                 f"'{name}' is a js import, so a server fn can't use it.\n"
                 "Put that code in a client fn, and give it the values it needs.",
             )
+        if self.is_stream(name):
+            raise NagaError(line, f"'{name}' gives its values one at a time, so use it in a loop: for x in {name}(...)")

@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -27,6 +28,7 @@ const page = `<!doctype html>
 body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }
 button, input { font: inherit; padding: .3rem .7rem }
 label { display: block; margin: .5rem 0 }
+p { white-space: pre-wrap }
 .error { color: light-dark(#b00020, #ff8a9a) }
 </style>
 <body></body>
@@ -49,12 +51,16 @@ type Server struct {
 	hosts    []string
 	online   bool
 	title    string
+	private  bool
 	live     []string // the live variables that the page uses
 
 	busy        atomic.Int32
 	lock        sync.Mutex
 	liveText    string
 	liveVersion int64 // goes up each time a value changes
+	liveMessage string
+	liveAt      int64 // the program's generation when the message was made
+	livePython  bool  // is one of them kept by Python, which can change it without telling us?
 	minute      int64
 	visits      map[string]int
 }
@@ -150,7 +156,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 		return nil, &refusal{400, "the request stopped halfway"}
 	}
 	s.program.lock.Lock()
-	defer s.program.lock.Unlock()
+	defer s.program.release()
 	given, ok := readJSON(body)
 	if !ok {
 		return nil, &refusal{400, "that isn't JSON"}
@@ -158,6 +164,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 	values, ok := given.p.(*List)
 	if !ok || len(values.items) != fn.parameters {
 		return nil, &refusal{400, fmt.Sprintf("this function needs %d values", fn.parameters)}
+	}
+	if s.program.streams[fn.name] {
+		s.streamCall(w, r, fn, values.items)
+		return nil, nil
 	}
 	return s.run(fn, values.items)
 }
@@ -180,6 +190,9 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 		}
 		answer = append(answer, '}')
 	})
+	if problem, broken := th.attempt(func() { s.program.keep(th, 0) }); broken && !failed {
+		message, failed = problem, true
+	}
 	if failed {
 		fmt.Fprintln(os.Stderr, "error in a server fn:", message)
 		return nil, &refusal{500, message}
@@ -187,8 +200,52 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 	return answer, nil
 }
 
+// Sends every value that a function yields as a line of JSON. The last line has no value in it
+func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, values []Value) {
+	control := http.NewResponseController(w)
+	control.SetReadDeadline(time.Time{})
+	s.headers(w, "application/x-ndjson")
+	th := &Thread{program: s.program, context: r.Context()}
+	defer th.finish()
+	send := func(line []byte) (more bool) {
+		th.wait(func() {
+			control.SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))
+			_, err := w.Write(append(line, "}\n"...))
+			more = err == nil && control.Flush() == nil && r.Context().Err() == nil
+		})
+		return more
+	}
+	last := []byte("{")
+	defer func() {
+		if problem := recover(); problem != nil {
+			fmt.Fprintf(os.Stderr, "error in a server fn: %v\n", problem)
+			send([]byte(`{"error": "something went wrong on the server"`))
+		}
+	}()
+	message, failed := th.attempt(func() {
+		th.stream(fn, values, func(x Value) bool { return send(writeJSON(th, []byte(`{"value": `), x, 0)) })
+	})
+	if problem, broken := th.attempt(func() {
+		s.program.keep(th, 0)
+		if len(s.live) > 0 {
+			last = append(append(last, `"live": `...), s.liveNow(th)...)
+		}
+	}); broken && !failed {
+		message, failed = problem, true
+	}
+	if r.Context().Err() != nil {
+		return // the visitor left, which isn't a mistake
+	}
+	if failed {
+		fmt.Fprintln(os.Stderr, "error in a server fn:", message)
+		last = append([]byte(`{"error": `), quoteJS(message)...)
+	}
+	send(last)
+}
+
 // The program has to be locked
 func (s *Server) liveNow(th *Thread) string {
+	before := s.program.generation
 	text := []byte("{")
 	for i, name := range s.live {
 		if i > 0 {
@@ -201,25 +258,36 @@ func (s *Server) liveNow(th *Thread) string {
 		s.liveText = string(text)
 		s.liveVersion++
 	}
-	return fmt.Sprintf(`{"version": %d, "values": %s}`, s.liveVersion, s.liveText)
+	s.liveMessage = fmt.Sprintf(`{"version": %d, "values": %s}`, s.liveVersion, s.liveText)
+	// Asking Python for a value lets go of the lock, so this shows if we did
+	s.liveAt, s.livePython = s.program.generation, s.program.generation != before
+	return s.liveMessage
 }
 
-// Stays open, and sends the live values whenever they change
+// Stays open, and sends the live values whenever they change. It sleeps until some code has run, so an
+// open page costs nothing while nothing happens
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
 	control.SetReadDeadline(time.Time{})
-	header := w.Header()
-	header.Set("Content-Type", "text/event-stream; charset=utf-8")
-	header.Set("X-Content-Type-Options", "nosniff")
-	header.Set("Cache-Control", "no-cache")
-	header.Set("X-Accel-Buffering", "no") // some hosting companies collect answers before sending them
+	s.headers(w, "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no") // some hosting companies collect answers before sending them
 	th := &Thread{program: s.program}
-	sent, quiet := "", 0
-	for r.Context().Err() == nil {
-		now := ""
+	s.program.watchers.Add(1)
+	defer s.program.watchers.Add(-1)
+	sent := ""
+	for {
+		now, message, failed := "", "", false
 		s.program.lock.Lock()
-		message, failed := th.attempt(func() { now = s.liveNow(th) })
-		th.finish()
+		if s.liveAt == s.program.generation && !s.livePython {
+			now = s.liveMessage // another page already asked
+		} else {
+			message, failed = th.attempt(func() { now = s.liveNow(th) })
+			th.finish()
+		}
+		wake, longest := s.program.wake, 15*time.Second
+		if s.livePython {
+			wake, longest = nil, 100*time.Millisecond
+		}
 		s.program.lock.Unlock()
 		if failed && message != sent {
 			fmt.Fprintln(os.Stderr, "error in a live let:", message)
@@ -228,22 +296,32 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		control.SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))
 		if !failed && now != sent {
 			fmt.Fprintf(w, "data: %s\n\n", now)
-			sent, quiet = now, 0
-		} else if quiet++; quiet > 150 {
-			io.WriteString(w, ":\n\n") // finds out if the visitor left
-			quiet = 0
+			sent = now
+		} else if longest > time.Second {
+			io.WriteString(w, ":\n\n") // keeps the connection open
 		}
 		if control.Flush() != nil {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-wake:
+			time.Sleep(100 * time.Millisecond) // many changes right after each other become one message
+		case <-time.After(longest):
+		case <-r.Context().Done():
+			return
+		}
 	}
 }
 
 func (s *Server) file(path string) (kind string, contents []byte) {
 	switch path {
 	case "/":
-		return "text/html", []byte(strings.Replace(page, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1))
+		text := strings.Replace(page, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1)
+		if s.private {
+			// Some browsers send what you type to their maker, to suggest words
+			text = strings.Replace(text, "<html", `<html spellcheck="false" writingsuggestions="false"`, 1)
+		}
+		return "text/html", []byte(text)
 	case "/icon.svg":
 		return "image/svg+xml", []byte(own("runtime/icon.svg"))
 	case "/client.js":
@@ -275,7 +353,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				problem = &refusal{404, "not found"}
 			}
 		case "POST":
-			contents, problem = s.call(w, r)
+			if contents, problem = s.call(w, r); contents == nil && problem == nil {
+				return // it was sent piece by piece
+			}
 		default:
 			problem = &refusal{405, "use GET or POST"}
 		}
@@ -285,15 +365,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		contents, _ = json.Marshal(map[string]string{"error": problem.message})
 	}
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))
+	s.headers(w, kind)
+	w.Header().Set("Content-Length", strconv.Itoa(len(contents)))
+	w.WriteHeader(status)
+	w.Write(contents)
+}
+
+func (s *Server) headers(w http.ResponseWriter, kind string) {
 	header := w.Header()
 	header.Set("Content-Type", kind+"; charset=utf-8")
-	header.Set("Content-Length", strconv.Itoa(len(contents)))
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("X-Frame-Options", "DENY")
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("Cache-Control", "no-cache")
-	w.WriteHeader(status)
-	w.Write(contents)
+	if s.private {
+		// The browser itself refuses to talk to anything but this program
+		header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; "+
+			"connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+	}
 }
 
 func (s *Server) start(port int, window string) error {
@@ -318,14 +407,21 @@ func (s *Server) start(port int, window string) error {
 		MaxHeaderBytes:    32_000,
 	}
 	s.program.shared = true
-	s.program.lock.Unlock() // the requests take turns from here
+	s.program.release() // the requests take turns from here
 	if window == "" {
 		return server.Serve(listener)
 	}
 	go server.Serve(listener)
 	err = showWindow(window, s.title, port)
 	// Lets a function that's running get to a safe place first, but doesn't wait forever
-	for i := 0; i < 20 && !s.program.lock.TryLock(); i++ {
+	for range 20 {
+		if s.program.lock.TryLock() {
+			th := &Thread{program: s.program}
+			if problem, failed := th.attempt(func() { s.program.keep(th, 0) }); failed {
+				return errors.New(problem)
+			}
+			break
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return err

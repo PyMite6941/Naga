@@ -283,15 +283,62 @@ def _every(seconds, run):
             time.sleep(seconds)
             try:
                 run()
+                _keep()
             except Exception as error:
                 print(f"error in 'every': {_message(error)}", file=_sys.stderr, flush=True)
 
     _thread.start_new_thread(work, ())
 
 
+# saved let: what's still there the next time. _saved gives the values now
+_saved = {}
+_kept_text = None
+
+
+def _saved_file():
+    import os
+
+    return os.environ.get("NAGA_SAVED", "saved.json")
+
+
+def _kept(name, first):
+    import json
+
+    try:
+        with open(_saved_file(), encoding="utf-8") as file:
+            old = json.load(file)
+        return old[name] if name in old else first()
+    except FileNotFoundError:
+        return first()
+    except (ValueError, TypeError):
+        _sys.exit(f"can't read {_saved_file()}, where the saved variables are. Repair it, or delete it to start again")
+
+
+def _keep():
+    global _kept_text
+    if not _saved:
+        return
+    import json
+    import os
+
+    try:
+        text = json.dumps({name: read() for name, read in _saved.items()}, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        raise RuntimeError("only numbers, strings, true/false, null, lists and dictionaries can be sent to the client") from None
+    if text != _kept_text:
+        # Written next to it first, so a crash can't leave half a file
+        with open(_saved_file() + ".new", "w", encoding="utf-8") as file:
+            file.write(text)
+        os.replace(_saved_file() + ".new", _saved_file())
+        _kept_text = text
+
+
 def _run_main(main):
     try:
-        main()
+        try:
+            main()
+        finally:
+            _keep()
     except KeyboardInterrupt:
         pass
     except Exception as error:

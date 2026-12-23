@@ -48,6 +48,7 @@ type Checker struct {
 	loops  int
 	live   bool // inside a live block?
 	atTop  bool // in a variable outside a function?
+	yields bool // in a function with yield?
 }
 
 func newChecker() *Checker { return &Checker{top: map[string]*Item{}} }
@@ -110,6 +111,13 @@ func (c *Checker) callsServer(n *Node) bool {
 }
 
 func (c *Checker) importItem(item *Item) {
+	if item.kind == iPrivate {
+		if older := c.top[item.name]; older != nil {
+			mistake(item.line, "'private' is already on line %d. Once is enough.", older.line)
+		}
+		c.top[item.name] = item
+		return
+	}
 	if item.kind == iPython {
 		for _, part := range strings.Split(item.pkg, ".") {
 			if strings.Contains(pythonWords, " "+part+" ") {
@@ -138,7 +146,21 @@ func (c *Checker) function(item *Item) {
 	for _, name := range item.parameters {
 		c.create(name, item.line)
 	}
+	c.yields = isStream(item)
+	if c.yields && c.side == "server" && (item.name == "main" || strings.HasPrefix(item.name, "every.")) {
+		mistake(item.line, "nothing is waiting for the values here, so it can't use yield.")
+	}
 	c.block(item.body, "", 0)
+	c.yields = false
+}
+
+// Is it a function that gives its values one at a time?
+func isStream(item *Item) bool {
+	return item != nil && item.kind == iFn && item.yields
+}
+
+func oneAtATime(name string, line int) {
+	mistake(line, "'%s' gives its values one at a time, so use it in a loop: for x in %s(...)", name, name)
 }
 
 // Scope
@@ -203,14 +225,26 @@ func (c *Checker) statement(n *Node) {
 			mistake(n.line, "return can't be used inside a live block.")
 		}
 		if n.a != nil {
+			if c.yields && n.kind == nReturn {
+				mistake(n.line, "a function with yield can't return a value. Use yield, or return on its own.")
+			}
 			c.expr(n.a)
 		}
+	case nYield:
+		if c.side != "server" {
+			mistake(n.line, "yield only works in a server fn. Use show(x) here.")
+		}
+		c.expr(n.a)
 	case nIf:
 		c.expr(n.a)
 		c.block(n.items, "", 0)
 		c.block(n.other, "", 0)
 	case nWhile, nFor:
-		c.expr(n.a)
+		if n.kind == nFor && n.a.kind == nCall {
+			c.call(n.a, true)
+		} else {
+			c.expr(n.a)
+		}
 		c.loops++
 		c.block(n.items, n.text, n.line)
 		c.loops--
@@ -222,8 +256,8 @@ func (c *Checker) statement(n *Node) {
 		for box.kind == nIndex || box.kind == nAttr {
 			box = box.a
 		}
-		if item := c.top[box.text]; box.kind == nName && c.side == "client" && c.find(box.text) == 0 && item != nil && item.side == "live" {
-			mistake(n.line, "'%s' is a live let, so only a server fn can change it.", box.text)
+		if item := c.top[box.text]; box.kind == nName && c.side == "client" && c.find(box.text) == 0 && item != nil && item.isLive() {
+			mistake(n.line, "'%s' is a %s let, so only a server fn can change it.", box.text, item.side)
 		}
 		name := n.a.text
 		if n.a.kind == nName && c.find(name) == 0 && (c.top[name] == nil || c.top[name].kind != iShared) {
@@ -256,7 +290,7 @@ func (c *Checker) expr(n *Node) {
 			mistake(n.line, "numbers above %d lose accuracy in JavaScript.", biggestNumber)
 		}
 	case nCall:
-		c.call(n)
+		c.call(n, false)
 	default:
 		for _, part := range [3]*Node{n.a, n.b, n.c} {
 			if part != nil {
@@ -276,7 +310,7 @@ func (c *Checker) expr(n *Node) {
 	}
 }
 
-func (c *Checker) call(n *Node) {
+func (c *Checker) call(n *Node, inFor bool) {
 	name, isBuiltin := "", false
 	var rule builtin
 	if n.a.kind == nName && c.find(n.a.text) == 0 {
@@ -311,6 +345,9 @@ func (c *Checker) call(n *Node) {
 		if len(n.items) != len(target.parameters) {
 			mistake(n.line, "'%s' needs %s, but got %d.", name, count(len(target.parameters), "argument"), len(n.items))
 		}
+		if !inFor && isStream(target) {
+			oneAtATime(name, n.line)
+		}
 	} else {
 		c.expr(n.a)
 	}
@@ -342,7 +379,7 @@ func (c *Checker) name(name string, line int) {
 		mistake(line, "'%s' doesn't exist here. Check the spelling, or create it with let.", name)
 	}
 	switch {
-	case item.kind == iShared && item.side == "live":
+	case item.isLive():
 		if c.atTop && c.side == "client" {
 			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in main.", name)
 		}
@@ -358,5 +395,7 @@ func (c *Checker) name(name string, line int) {
 		mistake(line, "'%s' is a python import, so a client fn can't use it.\nPut that code in a server fn and call it from here.", name)
 	case item.kind == iJS && c.side == "server":
 		mistake(line, "'%s' is a js import, so a server fn can't use it.\nPut that code in a client fn, and give it the values it needs.", name)
+	case isStream(item):
+		oneAtATime(name, line)
 	}
 }

@@ -29,7 +29,7 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 | `num` | `12`, `3.5` (a minus sign is a separate token) |
 | `str` | `"text"` or `'text'`, with `\"` `\'` `\\` `\n` `\t` allowed inside |
 | `name` | a letter or `_`, then letters, digits or `_` |
-| `keyword` | `import python js as server client fn let return if elif else while for in break continue try catch and or not true false null` |
+| `keyword` | `import python js as server client fn let return yield if elif else while for in break continue try catch and or not true false null` |
 | `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
 | comment | `#` to the end of the line (thrown away, but the converters keep them) |
 
@@ -38,11 +38,11 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = (import | shared | every | function)*
+program    = ("private" | import | shared | every | function)*
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
-shared     = ("server" | "client" | "live") "let" name "=" expr
+shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
 every      = ("server" | "client") "every" num block
 function   = ("server" | "client") "fn" name "(" parameters? ")" block
 parameters = name (":" type)? ("," name (":" type)?)*
@@ -51,6 +51,7 @@ block      = "{" statement* "}"
 
 statement  = "let" name "=" expr
            | "return" expr?
+           | "yield" expr
            | "if" expr block (("elif" | "else" "if") expr block)* ("else" block)?
            | "while" expr block
            | "for" name "in" expr block
@@ -91,6 +92,8 @@ Every node is a tuple: its kind, its line, then its parts.
 | `let` | name, value |
 | `assign` | target, value |
 | `return` | value or None |
+| `yield` | value |
+| `private` | nothing (it's in the list of imports) |
 | `if` | condition, yes, no (a list, or None) |
 | `while` | condition, body |
 | `for` | name, list, body |
@@ -133,9 +136,33 @@ Every node is a tuple: its kind, its line, then its parts.
 - `live block` is a statement in a client fn. It runs again each time a live variable changes, so it can't have `return` or another live block in it, or call a server fn.
 - `every` becomes a function called `every.1`, `every.2` and so on. The dot means that no program can call it. It waits first, runs, and then waits again, so it never runs twice at the same time.
 - `live` and `every` are only special in these places. They still work as names.
-- Only live variables that a client fn uses are sent. The server compares their JSON 10 times a second, and sends it over `/live` (server-sent events) when it changed. The answer of a call has the newest values too, so a visitor always sees their own change.
+- Only live variables that a client fn uses are sent. After some code has run, the server compares their JSON, and sends it over `/live` (server-sent events) if it changed, at most 10 times a second. While no code runs, it does nothing. Only values that Python keeps are checked 10 times a second, because Python can change them by itself. The answer of a call has the newest values too, so a visitor always sees their own change.
 - Each message has a version that only goes up, so an older message can't undo a newer one.
 - In the page they're frozen, so changing a list inside one is a mistake and not a change that nobody else sees.
+
+## Saved
+
+- A `saved let` is a live let that's also kept in `app.saved.json`, next to the program. What's in the file wins over the first value in the code.
+- It's written after each server fn, each `every`, and at the end, if something changed. An `every` that runs more often than each 5 seconds waits for those 5 seconds. The file is written next to the old one first, so a crash can't leave half a file.
+- A file that can't be read stops the program, and is never replaced. Variables that this program doesn't know stay in the file.
+- Only one copy of a program with saved variables can be open. Two would overwrite each other.
+
+## Yield
+
+- A server fn with `yield` can only be called as the list of a `for`, on both sides. So it's never a value, and nobody can forget to use it up.
+- In the native version, the loop's body is a Go function that `yield` calls. In Python it's a normal generator. A mistake in the loop's body isn't a mistake in the function, so a `try` in the function can't catch it.
+- `return` ends it, and can't have a value. `main` and `every` can't use `yield`.
+- Over the network, each value is a line of JSON: `{"value": 1}`. The last line has no value, and has `error` or the newest `live` values if there are any. A missing last line is an error. When the visitor leaves, the next `yield` ends the function, and an answer from an AI is stopped right away.
+
+## Private
+
+`private` means that the program can't send anything to another computer. It's checked in three places:
+
+1. **Before it runs.** No `import python`, no `import js`, and no `internet` library, also in your own libraries. In a client fn, only names from a fixed list can come after a dot, because `box.ownerDocument` would lead to the whole browser.
+2. **On the server.** Requests only go to this computer. They don't use a proxy, and don't follow a redirect. Paths like `\\computer\folder` are refused. `ai` ignores keys, only uses Ollama, and skips Ollama's models that run at a company. `--online` is refused.
+3. **On the page.** The browser gets a `Content-Security-Policy` that only allows this program's own address.
+
+What it can't promise: Ollama and the browser are other people's programs, and a folder that's synced (like OneDrive) sends its files by itself. The Python version refuses to run private programs, because it only does the first of the three.
 
 # Python's logic on both sides
 
@@ -173,7 +200,7 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 - Every library is checked on its own first, so a mistake in it is reported there.
 - Only the parts that a program uses are added. This also keeps the other server fns off the network.
 - Names that start with `_` are private.
-- `files` and `internet` can't be called from a client fn, because a visitor could change what they're given.
+- `files`, `internet`, `search`, `system` and `time` can't be called from a client fn, because a visitor could change what they're given.
 - `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
 
 # Running the Python version
@@ -274,4 +301,5 @@ Rules for the converter:
 - [x] 9. Types, `try`, shared variables, libraries, the shell, environments, going online
 - [x] 10. The native version, `naga build` and `naga setup`
 - [x] 11. Live variables, `every`, windows, and Python inside built programs
-- [ ] 12. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 12. Private AI apps: `yield`, `saved let`, `private`, `search`, AI answers in pieces and as data
+- [ ] 13. Types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

@@ -182,9 +182,32 @@ client fn vote_now() { vote() }
 
 - `live let` makes the variable. Only a `server fn` can change it, and the page reads it like any other variable.
 - `live { }` is a part of the page that's drawn again each time a live variable changes. Without it, `show` runs once.
+- `saved let` is a live variable that's still there after you stop the program. It's kept in a file next to it, like `app.saved.json`.
 - `every 5 { }` runs again and again, 5 seconds after it was last done. Write `server every` for work in the background, and `client every` for work in the page.
 
 Everyone who opens the page can read the live variables that the page uses, so keep secrets in a `server let`. Put boxes from `input` outside `live { }`, or they're emptied each time it's drawn.
+
+### One value at a time
+
+`yield` gives back a value and then goes on, so the page can use each one as soon as it's there:
+
+```naga
+import naga time
+
+server fn count(to: num) {
+    for i in range(to) {
+        yield i
+        time.sleep(1)
+    }
+}
+
+client fn main() {
+    let line = show("Ready?")
+    for number in count(5) { line.textContent = str(number) }
+}
+```
+
+A function with `yield` only works in a `for` loop. When the loop stops early, or the visitor leaves, the function stops too. `show` gives back the line it made, so you can change its text later.
 
 ## 9. When things go wrong
 

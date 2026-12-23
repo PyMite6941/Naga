@@ -58,7 +58,7 @@ def test_only_what_is_used_is_included(folder):
 @pytest.mark.parametrize(
     "source, words",
     [
-        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet, json, math, random, system, time, window"]),
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet, json, math, random, search, system, time, window"]),
         ("import naga shapes\nserver fn main() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
         ("import naga shapes\nserver fn main() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
         ("import naga shapes\nserver fn main() { print(shapes) }", ["line 2", "is a library"]),
@@ -79,7 +79,7 @@ def test_mistakes(folder, source, words):
     fails(source, *words, folder=folder)
 
 
-@pytest.mark.parametrize("name", ["accounts", "ai", "files", "internet", "json", "math", "random", "system", "time", "window"])
+@pytest.mark.parametrize("name", ["accounts", "ai", "files", "internet", "json", "math", "random", "search", "system", "time", "window"])
 def test_naga_libraries_have_no_mistakes(name):
     compile_source(f"import naga {name}{MAIN}")
 
@@ -108,23 +108,36 @@ def test_internet_only_opens_web_addresses():
 # AI
 
 
-def ai(monkeypatch, answer, **settings):
+def ai(monkeypatch, answer, lines=(), **settings):
     for name in ("ANTHROPIC_API_KEY", "GROQ_API_KEY", "NAGA_AI_MODEL"):
         monkeypatch.delenv(name, raising=False)
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     source = """import naga ai
 server fn ask(q) { return ai.ask_as("Be nice", q) }
-server fn pick(q) { return ai.pick(q, ["Happy", "sad"]) }"""
+server fn pick(q) { return ai.pick(q, ["Happy", "sad"]) }
+server fn facts(q, shape) { return ai.data(q, shape) }
+server fn warm() { ai.warm_up() }
+server fn stream(q) { let all = [] for x in ai.stream(q) { push(all, x) } return all }
+"""
     space = load_server(compile_source(source + MAIN)[0])
     sent = []
 
-    def fetch(address, headers, body):
+    def note(address, headers, body):
         _, _, host, path = address.split("/", 3)
         sent.append((host, "/" + path, headers, body and json.loads(body)))
+        return "/" + path
+
+    def fetch(address, headers, body):
+        path = note(address, headers, body)
         return [200, json.dumps(answer(path) if callable(answer) else answer)]
 
+    def give_lines(address, headers, body):
+        note(address, headers, body)
+        yield from lines
+
     space["_ai___fetch_"] = fetch
+    space["_ai___lines_"] = give_lines
     return space, sent
 
 
@@ -134,22 +147,99 @@ def test_claude(monkeypatch):
     assert space["ask_"]("q") == "hi"
     host, path, headers, body = sent[0]
     assert (host, path, headers["x-api-key"]) == ("api.anthropic.com", "/v1/messages", "k")
-    assert body["system"] == "Be nice" and body["messages"] == [{"role": "user", "content": "q"}]
+    assert body["system"] == "Be nice" and body["messages"] == [{"role": "user", "content": "q"}] and not body["stream"]
     answer["stop_reason"] = "refusal"
     with pytest.raises(RuntimeError, match="declined"):
         space["ask_"]("q")
 
 
-def test_groq_and_ollama(monkeypatch):
-    space, sent = ai(monkeypatch, {"choices": [{"message": {"content": " 'happy'. "}}]}, GROQ_API_KEY="g")
+def test_data(monkeypatch):
+    answer = {"stop_reason": "end_turn", "content": [{"type": "text", "text": '{"a": 1, "b": null, "c": ["x"]}'}]}
+    space, sent = ai(monkeypatch, answer, ANTHROPIC_API_KEY="k")
+    shape = {"a": "num", "b": "str?", "c": ["str"]}
+    assert space["facts_"]("q", shape) == {"a": 1, "b": None, "c": ["x"]}
+    settings = sent[0][3]["output_config"]
+    assert settings["effort"] == "low" and settings["format"]["schema"] == {
+        "type": "object", "required": ["a", "b", "c"], "additionalProperties": False,
+        "properties": {"a": {"type": "number"}, "b": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "c": {"type": "array", "items": {"type": "string"}}},
+    }  # fmt: skip
+    for wrong in ('{"a": 1}', '{"a": "1", "b": null, "c": []}', '{"a": true, "b": null, "c": []}', '{"a": 1, "b": null, "c": [2]}', "no", "[]"):
+        answer["content"][0]["text"] = wrong
+        with pytest.raises(RuntimeError, match="right shape"):
+            space["facts_"]("q", shape)
+    answer["content"][0]["text"] = '{"answer": [1, 2]}'
+    assert space["facts_"]("q", ["num"]) == [1, 2]
+    answer["stop_reason"] = "schema_enforcement_failed"
+    with pytest.raises(RuntimeError, match="right shape"):
+        space["facts_"]("q", ["num"])
+    for shape in ("text", [], {}, 5, ["num", "str"]):
+        with pytest.raises(RuntimeError, match="a shape is made of"):
+            space["facts_"]("q", shape)
+
+
+def data_lines(*items):
+    return ["200", *(line for item in items for line in ("event: x", "data: " + json.dumps(item)))]
+
+
+def test_claude_in_pieces(monkeypatch):
+    start = [{"type": "message_start"}, {"type": "content_block_delta", "delta": {"type": "signature_delta", "signature": "x"}}]
+    words = [{"type": "content_block_delta", "delta": {"type": "text_delta", "text": x}} for x in ("he", "llo")]
+    end = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
+    space, sent = ai(monkeypatch, None, data_lines(*start, *words, end, {"type": "message_stop"}), ANTHROPIC_API_KEY="k")
+    assert space["stream_"]("q") == ["he", "llo"] and sent[0][3]["stream"] is True
+    end["delta"]["stop_reason"] = "refusal"
+    count = len(sent)
+    space["warm_"]()
+    assert len(sent) == count
+    space, _ = ai(monkeypatch, None, data_lines(*words, end), ANTHROPIC_API_KEY="k")
+    with pytest.raises(RuntimeError, match="declined"):
+        space["stream_"]("q")
+    space, _ = ai(monkeypatch, None, data_lines(words[0], {"type": "error", "error": {"message": "secret"}}), ANTHROPIC_API_KEY="k")
+    with pytest.raises(RuntimeError, match="stopped halfway"):
+        space["stream_"]("q")
+    space, _ = ai(monkeypatch, None, ["401", "the key abc", "is wrong"], ANTHROPIC_API_KEY="k")
+    with pytest.raises(RuntimeError, match="didn't accept the key"):
+        space["stream_"]("q")
+
+
+def test_groq(monkeypatch):
+    space, sent = ai(monkeypatch, {"choices": [{"message": {"content": '{"choice": "happy"}'}}]}, GROQ_API_KEY="g")
     assert space["pick_"]("yay") == "Happy"
-    space, sent = ai(monkeypatch, {"choices": [{"message": {"content": "They sound sad to me."}}]}, GROQ_API_KEY="g")
-    assert space["pick_"]("oh") == "sad"
     assert sent[0][0] == "api.groq.com" and sent[0][3]["messages"][0]["role"] == "system"
-    space, sent = ai(monkeypatch, lambda path: {"models": [{"name": "m"}], "message": {"content": "?"}})
-    assert space["ask_"]("q") == "?" and sent[1][3]["model"] == "m"
+    assert sent[0][3]["response_format"]["json_schema"]["schema"]["properties"]["choice"]["enum"] == ["Happy", "sad"]
+    space, _ = ai(monkeypatch, {"choices": [{"message": {"content": "no idea"}}]}, GROQ_API_KEY="g")
     with pytest.raises(RuntimeError, match="didn't pick"):
         space["pick_"]("q")
+    lines = data_lines({"choices": [{"delta": {"role": "assistant"}}]}, {"choices": [{"delta": {"content": "a"}}]}, {"choices": []})
+    space, _ = ai(monkeypatch, None, [*lines, "data: [DONE]"], GROQ_API_KEY="g")
+    assert space["stream_"]("q") == ["a"]
+
+
+def test_ollama(monkeypatch):
+    models = [{"name": "custom", "size": 2e9, "details": {"parent_model": "small"}}, {"name": "nomic-embed", "size": 1e8},
+              {"name": "vectors", "size": 1e8, "capabilities": ["embedding"]}, {"name": "tiny", "size": 5e8}, {"name": "huge", "size": 4e10},
+              {"name": "small", "size": 2e9, "capabilities": ["completion", "thinking"]}]  # fmt: skip
+    running = []
+
+    def answer(path):
+        return {"message": {"content": "?"}, "models": running if path == "/api/ps" else models}
+
+    space, sent = ai(monkeypatch, answer)
+    assert space["ask_"]("q") == "?" and space["ask_"]("q") == "?"
+    assert [path for _, path, _, _ in sent] == ["/api/tags", "/api/ps", "/api/chat", "/api/chat"]
+    assert sent[2][3]["model"] == "small" and sent[2][3]["think"] is False
+    space["warm_"]()
+    assert sent[-1][1] == "/api/chat" and sent[-1][3]["messages"] == [] and sent[-1][3]["keep_alive"] == "2m"
+    running.append({"name": "huge"})
+    space, sent = ai(monkeypatch, answer)
+    space["ask_"]("q")
+    assert sent[2][3]["model"] == "huge" and "think" not in sent[2][3]
+    space, _ = ai(monkeypatch, answer, NAGA_AI_MODEL="other")
+    with pytest.raises(RuntimeError, match="ollama pull other"):
+        space["ask_"]("q")
+    space, _ = ai(monkeypatch, None, ["200", '{"message": {"content": "a"}}', '{"message": {"content": ""}, "done": true}'])
+    space["_ai___chosen_"] = models[0]
+    assert space["stream_"]("q") == ["a"]
 
 
 def test_a_wrong_key_is_not_shown_to_visitors(monkeypatch):

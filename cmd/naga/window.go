@@ -79,7 +79,10 @@ func showWindow(browser, name string, port int) error {
 		return err
 	}
 	command := exec.Command(browser, fmt.Sprintf("--app=http://127.0.0.1:%d/", port), "--user-data-dir="+folder, "--window-size=1000,720",
-		"--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync", "--disable-extensions")
+		"--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync", "--disable-extensions",
+		// Without these, the browser also starts its own updates and extras, which uses about 100 MB more the first time
+		"--disable-background-networking", "--disable-component-update", "--disable-component-extensions-with-background-pages",
+		"--disable-default-apps", "--disable-domain-reliability", "--disable-breakpad", "--no-pings")
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("the window stopped: %w", err)
 	}

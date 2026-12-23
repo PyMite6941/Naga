@@ -1,0 +1,47 @@
+# Ask questions about your own notes. Nothing leaves this computer.
+# Put .txt or .md files in a folder called notes, and start Ollama (https://ollama.com)
+# naga build examples/ask.naga makes it an app with a window of its own
+private
+import naga ai
+import naga search
+import naga window
+
+saved let asked = []
+
+server fn answer(question: str) {
+    let found = search.find("notes", question)
+    if not found {
+        yield "Your notes don't say anything about that."
+        return
+    }
+    let all = ""
+    for piece in ai.stream_from(found, question) {
+        all += piece
+        yield piece
+    }
+    asked.insert(0, {"question": question, "answer": all})
+    while len(asked) > 5 { asked.pop() }
+}
+
+client fn main() {
+    window.title("Ask my notes")
+    let box = input("Question")
+    button("Ask", go, box)
+    live {
+        for item in asked {
+            show("You: " + item["question"])
+            show(item["answer"])
+        }
+    }
+    ai.warm_up() # loads the model while you're still typing
+}
+
+client fn go(box) {
+    let line = show("...")
+    let all = ""
+    for piece in answer(value(box)) {
+        all += piece
+        line.textContent = all
+    }
+    line.textContent = "" # it's in the list above now
+}

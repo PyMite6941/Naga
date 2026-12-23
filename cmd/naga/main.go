@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 const help = `Naga: one language for the whole web app
 
@@ -210,13 +210,31 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	program.lock.Lock()
 	th := &Thread{program: program}
 	defer stopOnExit()
+	defer func() {
+		if !isPage {
+			th.attempt(func() { program.keep(th, 0) }) // after sys.exit too
+		}
+	}()
+	for _, item := range tree.imports {
+		program.private = program.private || item.kind == iPrivate
+	}
+	if program.private && options["--online"] != "" {
+		return errors.New("a private program can't go online, because then other computers could read it")
+	}
+	if err := program.openSaved(tree, filepath.Join(app.folder, strings.TrimSuffix(filepath.Base(app.Name), ".naga")+".saved.json")); err != nil {
+		return err
+	}
 	message, failed := th.attempt(func() {
 		program.load(th, tree)
+		program.saved.ready = true
 		program.startTimers(tree)
 		if !isPage {
 			th.call(Value{p: program.functions["main"]}, nil)
 		}
 	})
+	if problem, broken := th.attempt(func() { program.keep(th, 0) }); broken && !failed {
+		message, failed = problem, true
+	}
 	if failed {
 		return errors.New("error: " + message)
 	}
@@ -225,7 +243,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	}
 	server := &Server{program: program, calls: map[string]*Func{}, client: writeJS(tree, app.Versions), packages: app.file,
 		hosts: []string{"127.0.0.1", "localhost"},
-		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree)}
+		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree), private: program.private}
 	for name := range calledFunctions(tree) {
 		if fn := program.functions[name]; fn != nil {
 			server.calls[name] = fn

@@ -53,3 +53,14 @@ func withoutTerminal(exe []byte) {
 	start := binary.LittleEndian.Uint32(exe[0x3c:])
 	binary.LittleEndian.PutUint16(exe[start+0x5c:], window)
 }
+
+// Only one program at a time can hold a file. It lets go when it stops, even after a crash
+func holdFile(path string) bool {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return true // better to work without this than not at all
+	}
+	const deleteAtEnd, inUse = 0x04000000, syscall.Errno(32)
+	_, err = syscall.CreateFile(name, syscall.GENERIC_WRITE, 0, nil, syscall.CREATE_ALWAYS, deleteAtEnd, 0)
+	return err != inUse && err != syscall.ERROR_ACCESS_DENIED
+}
