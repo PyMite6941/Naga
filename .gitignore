@@ -4,6 +4,7 @@
 .venv/
 __pycache__/
 accounts.json
+*.saved.json
 build/
 dist/
 docs/DEVLOG.md

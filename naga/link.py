@@ -12,7 +12,13 @@ from naga.parser import node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 # A page can't call these directly. Otherwise a visitor could pick any file or address
-SERVER_ONLY = {"files", "internet", "system", "time"}
+SERVER_ONLY = {"files", "internet", "search", "system", "time"}
+# What a private program can use from something on the page. Anything else could reach the whole browser
+HARMLESS = set(
+    "append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower "
+    "isspace isupper items join keys ljust lower lstrip partition pop push remove removeprefix removesuffix replace reverse rfind "
+    "rindex rjust rpartition rsplit rstrip setdefault sort split splitlines startswith strip textContent title update upper value values zfill".split()
+)
 
 
 def read(path):
@@ -30,6 +36,7 @@ class Linker:
         self.sources = []  # (path, contents) for every library file used
         self.libraries = {}  # path -> (name, tree)
         self.loading = []
+        self.private = False  # can't the program send anything out?
 
     def find(self, name, line):
         if "__" in name:
@@ -51,7 +58,10 @@ class Linker:
         self.loading.append(path)
         try:
             data, text = read(path)
-            tree = self.link(parse(lex(text)), name)
+            parsed = parse(lex(text))
+            if self.private and os.path.dirname(path) != OWN:
+                self.keep_private(parsed)
+            tree = self.link(parsed, name)
             check(self.combine(tree), needs_main=False)
         except NagaError as problem:
             raise NagaError(line, f"in {name}.naga, {problem}") from None
@@ -63,6 +73,12 @@ class Linker:
     def link(self, tree, prefix=None):
         """Gives back the tree with every library name written in full."""
         _, line, imports, functions, shared = tree
+        found = next((item for item in imports if item[0] == "private"), None)
+        if found:
+            if prefix:
+                raise NagaError(found[1], "'private' belongs in the program, not in a library.")
+            self.private = True
+            self.keep_private(tree)
         for item in functions if prefix else []:
             if item[3].startswith("every."):
                 raise NagaError(item[1], "a library can't use 'every'. Put it in the program.")
@@ -91,6 +107,31 @@ class Linker:
             [(*item[:3], rename.full(item[3]), item[4], rename.body(item[5], item[2])) for item in functions],
             [(*item[:3], rename.full(item[3]), rename.expr(item[4], item[2])) for item in shared],
         )  # fmt: skip
+
+    def keep_private(self, tree):
+        """Refuses everything that could send something to another computer."""
+        names = set()
+        for kind, line, package, alias in tree[2]:
+            if kind == "import_python":
+                raise NagaError(line, f"a private program can't use Python packages, because '{package}' could go online by itself.")
+            if kind == "import_js":
+                raise NagaError(line, "a private program can't use js imports, because they could go online by themselves.")
+            if kind == "import_naga":
+                names.add(alias)
+                if package == "internet" and os.path.dirname(self.find(package, line)) == OWN:
+                    raise NagaError(line, "a private program can't use the internet.")
+        for item in [*tree[3], *tree[4]]:
+            if item[2] == "client":
+                self.keep_page(item[4:], names)
+
+    def keep_page(self, item, names):
+        if not isinstance(item, (tuple, list)):
+            return
+        if len(item) == 4 and item[0] == "attr" and type(item[1]) is int:
+            if item[3] not in HARMLESS and not (item[2][0] == "name" and item[2][2] in names):
+                raise NagaError(item[1], f"a private program can't use .{item[3]} on the page, because it could reach the whole browser.")
+        for part in item:
+            self.keep_page(part, names)
 
     def program(self, text):
         return self.combine(self.link(parse(lex(text))))

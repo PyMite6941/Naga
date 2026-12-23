@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"io/fs"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"sort"
@@ -25,6 +27,9 @@ import (
 )
 
 var natives map[string]func(th *Thread, a []Value) Value
+
+// The ones with yield. each gets every value, and gives back false when nobody wants more
+var nativeStreams map[string]func(th *Thread, a []Value, each func(x Value) bool)
 
 func numberOf(s string) Value {
 	n, _ := strconv.ParseFloat(s, 64)
@@ -61,7 +66,13 @@ func writeFile(path, contents string) error {
 	if err := os.WriteFile(spare, []byte(contents), 0o666); err != nil {
 		return err
 	}
-	return os.Rename(spare, path)
+	err := os.Rename(spare, path)
+	// A virus scanner or a sync program can be holding it for a moment
+	for i := 0; i < 20 && errors.Is(err, fs.ErrPermission); i++ {
+		time.Sleep(20 * time.Millisecond)
+		err = os.Rename(spare, path)
+	}
+	return err
 }
 
 func readText(data []byte) string {
@@ -71,8 +82,22 @@ func readText(data []byte) string {
 	return string(data)
 }
 
-// Sends a request, and gives back the status and the text. body is nil to only read
-func fetch(th *Thread, address string, headers *Dict, body any, seconds int) (int, string) {
+// The path of a file. \\computer\folder is on another computer
+func (th *Thread) place(v Value) string {
+	path := v.p.(string)
+	if th.program.private && len(path) > 1 && strings.Contains(`/\`, path[:1]) && strings.Contains(`/\`, path[1:2]) {
+		fail("a private program can't use files on another computer")
+	}
+	return path
+}
+
+func isHere(host string) bool {
+	address := net.ParseIP(host)
+	return strings.EqualFold(host, "localhost") || address != nil && address.IsLoopback()
+}
+
+// body is nil to only read
+func (th *Thread) request(address string, headers *Dict, body any) *http.Request {
 	var send io.Reader
 	method := "GET"
 	if contents, ok := body.(string); ok {
@@ -85,9 +110,31 @@ func fetch(th *Thread, address string, headers *Dict, body any, seconds int) (in
 	for i, name := range headers.keys {
 		request.Header.Set(name, str(th, headers.values[i]))
 	}
+	if th.program.private && !isHere(request.URL.Hostname()) {
+		fail("a private program can't talk to " + request.URL.Host)
+	}
+	return request
+}
+
+// A private program goes straight to this computer, and doesn't follow anyone somewhere else
+var direct = &http.Transport{IdleConnTimeout: 30 * time.Second}
+
+func (th *Thread) client(seconds int) *http.Client {
+	client := &http.Client{Timeout: time.Duration(seconds) * time.Second}
+	if th.program.private {
+		client.Transport = direct
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return client
+}
+
+// Sends a request, and gives back the status and the text
+func fetch(th *Thread, address string, headers *Dict, body any, seconds int) (int, string) {
+	request := th.request(address, headers, body)
 	status, answer := 0, []byte(nil)
+	var err error
 	th.wait(func() {
-		client := http.Client{Timeout: time.Duration(seconds) * time.Second}
+		client := th.client(seconds)
 		var reply *http.Response
 		if reply, err = client.Do(request); err != nil {
 			return
@@ -100,6 +147,47 @@ func fetch(th *Thread, address string, headers *Dict, body any, seconds int) (in
 		fail("can't reach " + request.URL.Host)
 	}
 	return status, readText(answer)
+}
+
+// Sends a request, and gives the status and then every line as soon as it arrives.
+// It stops when there's no news for some seconds, or when the visitor leaves
+func fetchLines(th *Thread, address string, headers *Dict, body any, seconds int, each func(x Value) bool) {
+	request := th.request(address, headers, body)
+	start := th.context
+	if start == nil {
+		start = context.Background()
+	}
+	ctx, stop := context.WithCancel(start)
+	defer stop()
+	longest := time.Duration(seconds) * time.Second
+	timer := time.AfterFunc(longest, stop)
+	defer timer.Stop()
+	var reply *http.Response
+	var err error
+	th.wait(func() { reply, err = th.client(0).Do(request.WithContext(ctx)) })
+	if err != nil {
+		fail("can't reach " + request.URL.Host)
+	}
+	defer reply.Body.Close()
+	timer.Stop()
+	if !each(text(strconv.Itoa(reply.StatusCode))) {
+		return
+	}
+	reader := bufio.NewReader(io.LimitReader(reply.Body, tooBig))
+	for err == nil {
+		var line string
+		th.wait(func() {
+			timer.Reset(longest)
+			line, err = reader.ReadString('\n')
+			timer.Stop()
+		})
+		if err != nil && err != io.EOF {
+			fail(request.URL.Host + " stopped answering")
+		}
+		if line = strings.TrimRight(line, "\r\n"); line != "" && !each(text(readText([]byte(line)))) {
+			return
+		}
+	}
 }
 
 func said(a []Value, i int) string { return a[i].p.(string) }
@@ -116,24 +204,25 @@ func init() {
 		"json.write": func(th *Thread, a []Value) Value { return text(string(writeJSON(th, nil, a[0], 0))) },
 
 		"files.read": func(th *Thread, a []Value) Value {
+			place := th.place(a[0])
 			var data []byte
 			var err error
-			th.wait(func() { data, err = os.ReadFile(said(a, 0)) })
+			th.wait(func() { data, err = os.ReadFile(place) })
 			file(err)
 			// Text files from Windows have \r\n. Python hides that too
 			return text(strings.ReplaceAll(strings.ReplaceAll(readText(data), "\r\n", "\n"), "\r", "\n"))
 		},
-		"files.write": func(th *Thread, a []Value) Value { file(writeFile(said(a, 0), said(a, 1))); return null },
+		"files.write": func(th *Thread, a []Value) Value { file(writeFile(th.place(a[0]), said(a, 1))); return null },
 		"files.append": func(th *Thread, a []Value) Value {
-			out, err := os.OpenFile(said(a, 0), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
+			out, err := os.OpenFile(th.place(a[0]), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
 			file(err)
 			_, err = out.WriteString(said(a, 1))
 			file(errors.Join(err, out.Close()))
 			return null
 		},
-		"files.exists": func(th *Thread, a []Value) Value { _, err := os.Stat(said(a, 0)); return truth(err == nil) },
+		"files.exists": func(th *Thread, a []Value) Value { _, err := os.Stat(th.place(a[0])); return truth(err == nil) },
 		"files.names": func(th *Thread, a []Value) Value {
-			entries, err := os.ReadDir(said(a, 0))
+			entries, err := os.ReadDir(th.place(a[0]))
 			file(err)
 			names := make([]string, len(entries))
 			for i, entry := range entries {
@@ -143,7 +232,7 @@ func init() {
 			return texts(names)
 		},
 		"files.delete": func(th *Thread, a []Value) Value {
-			info, err := os.Lstat(said(a, 0))
+			info, err := os.Lstat(th.place(a[0]))
 			file(err)
 			if info.IsDir() {
 				fail("files.delete doesn't delete folders")
@@ -160,9 +249,13 @@ func init() {
 			return text(answer)
 		},
 		"ai._fetch": func(th *Thread, a []Value) Value {
-			status, answer := fetch(th, said(a, 0), a[1].p.(*Dict), a[2].p, 120)
+			status, answer := fetch(th, said(a, 0), a[1].p.(*Dict), a[2].p, 600)
 			return list([]Value{number(float64(status)), text(answer)})
 		},
+		"ai._private": func(th *Thread, a []Value) Value { return truth(th.program.private) },
+
+		"search._files": searchFiles,
+		"search._best":  searchBest,
 
 		"system.words": func(th *Thread, a []Value) Value { return texts(th.program.words) },
 		"system.ask": func(th *Thread, a []Value) Value {
@@ -240,6 +333,11 @@ func init() {
 		},
 		"accounts._same": func(th *Thread, a []Value) Value {
 			return truth(hmac.Equal([]byte(said(a, 0)), []byte(said(a, 1))))
+		},
+	}
+	nativeStreams = map[string]func(th *Thread, a []Value, each func(x Value) bool){
+		"ai._lines": func(th *Thread, a []Value, each func(x Value) bool) {
+			fetchLines(th, said(a, 0), a[1].p.(*Dict), a[2].p, 300, each)
 		},
 	}
 }

@@ -16,17 +16,13 @@ def mangle(name):
     return f"_{name.replace('.', '__')}_" if "." in name else name + "_"
 
 
-def shared_names(tree, side):
-    return {item[3] for item in tree[4] if item[2] == side}
-
-
 def live_names(tree):
     # The live variables that the page uses. Only these are sent to it
     used = set()
     for item in tree[3]:
         if item[2] == "client":
             names_in(item[5], used)
-    return [item[3] for item in tree[4] if item[2] == "live" and item[3] in used]
+    return [item[3] for item in tree[4] if item[2] in ("live", "saved") and item[3] in used]
 
 
 def names_in(item, found):
@@ -73,8 +69,10 @@ def write_python(tree):
     lines += [f"import {package} as {mangle(alias)}" for kind, _, package, alias in imports if kind == "import_python"]
     for item in functions:
         if item[2] == "server":
-            lines += ["", "", *function(item, shared_names(tree, "server") | shared_names(tree, "live"))]
-    lines += [""] + [f"{mangle(item[3])} = {expr(item[4])}" for item in shared if item[2] != "client"]
+            lines += ["", "", *function(item, {item[3] for item in shared if item[2] != "client"})]
+    lines += [""] + [first_value(item) for item in shared if item[2] != "client"]
+    if saved := [item[3] for item in shared if item[2] == "saved"]:
+        lines += ["", "_saved = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in saved), "}"]
 
     # Only functions that a client fn calls can be reached over the network
     called = calls_in([item[5] for item in functions if item[2] == "client"], set())
@@ -84,6 +82,8 @@ def write_python(tree):
         if item[2] == "server" and item[3] in called
     ]
     main = next((item for item in functions if item[3] == "main"), None)
+    if any(item[0] == "private" for item in imports):
+        lines += ["", "", 'if __name__ == "__main__":', '    _sys.exit("a private program needs the native naga, because only that one can keep it private")']
     if main and main[2] == "server":
         start = [f"    _every({seconds}, {name})" for seconds, name in timers(tree, "server")]
         lines += ["", "", 'if __name__ == "__main__":', *start, "    _run_main(main_)", ""]
@@ -92,6 +92,12 @@ def write_python(tree):
         lines += ["_live = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in live_names(tree)), "}"]
         lines += [f"_timers = [{', '.join(f'({seconds}, {name})' for seconds, name in timers(tree, 'server'))}]", PYTHON_SERVER]
     return "\n".join(lines)
+
+
+def first_value(item):
+    value = expr(item[4])
+    # What was kept last time wins
+    return f"{mangle(item[3])} = " + (f"_kept({json.dumps(item[3])}, lambda: {value})" if item[2] == "saved" else value)
 
 
 def function(item, shared):
@@ -114,6 +120,8 @@ def statement(item, depth):
         return [f"{space}{mangle(item[2])} = {expr(item[3])}"]
     if kind == "return":
         return [f"{space}return" + (f" {expr(item[2])}" if item[2] is not None else "")]
+    if kind == "yield":
+        return [f"{space}yield {expr(item[2])}"]
     if kind == "if":
         lines, word = [], "if"
         while True:

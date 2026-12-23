@@ -58,6 +58,8 @@ You write both in Naga. When you need something that already exists, `import js`
 
 - Edge or Chrome draws the window. Windows has Edge already. On Mac and Linux, one of them (or Chromium) has to be installed.
 - The window is slower to open than Naga itself, because a browser has to start: expect a second or more.
+- The window takes about 130 MB of memory, and Naga itself about 10 MB.
+- Variables made with `saved let` are kept next to the program, so put it in a folder where it can write, not in Program Files. It can only be open once at a time.
 - A program works on the same kind of computer as yours, so a Windows one is made on Windows.
 - To use a built program as a normal website, start it with a port: `about.exe --port 8000`. See [Go online](online.md).
 - Windows may warn people about a program from the internet that isn't signed.

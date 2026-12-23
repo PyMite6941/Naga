@@ -16,7 +16,7 @@ class Token:
 
 
 KEYWORDS = set(
-    "import python js as server client fn let return if elif else while for in break continue "
+    "import python js as server client fn let return yield if elif else while for in break continue "
     "try catch and or not true false null".split()
 )
 

@@ -54,6 +54,7 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 ## What you get
 
 - **Apps with a window.** `naga build` makes [one file that opens as its own window](windows.md): JavaScript draws it, and Python works behind it.
+- **[Private AI apps](ai.md).** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours.
 - **Live variables.** Change a [`live let`](learn.md#8-live-variables) on the server, and every open page shows it by itself.
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
 - **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
@@ -75,5 +76,7 @@ Naga is one native program. It compiles your code in memory and starts it right 
 | Start Node.js with an empty program | 59 ms | 75 ms |
 
 Measured on one Windows laptop, 154 times each, so yours will be different. The Rust program was already compiled, which takes Rust about half a second.
+
+While nothing happens, a program with open pages uses no measurable processor time, and about 10 MB of memory. A window adds a browser, which takes about 130 MB.
 
 Heavy calculations are much slower than in Rust. Naga runs your code inside its own engine instead of turning it into machine code.

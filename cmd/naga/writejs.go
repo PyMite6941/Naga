@@ -77,20 +77,20 @@ func packageName(pkg string) string {
 func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__") + ".js" }
 
 type jsWriter struct {
-	servers   map[string]bool
+	servers   map[string]*Item
 	live      map[string]bool
 	temporary int
 	out       strings.Builder
 }
 
 func writeJS(tree *Tree, packages []string) string {
-	w := &jsWriter{servers: map[string]bool{}, live: map[string]bool{}}
+	w := &jsWriter{servers: map[string]*Item{}, live: map[string]bool{}}
 	for _, name := range liveNames(tree) {
 		w.live[name] = true
 	}
 	for _, item := range tree.functions {
 		if item.side == "server" {
-			w.servers[item.name] = true
+			w.servers[item.name] = item
 		}
 	}
 	lines := []string{"// Made by the Naga compiler. Change the .naga file, not this one."}
@@ -168,7 +168,7 @@ func liveNames(tree *Tree) (names []string) {
 		}
 	}
 	for _, item := range tree.shared {
-		if item.side == "live" && used[item.name] {
+		if item.isLive() && used[item.name] {
 			names = append(names, item.name)
 		}
 	}
@@ -242,13 +242,15 @@ func (w *jsWriter) statement(n *Node, space string) {
 		w.block(n.items, deeper)
 		w.line(space, "}")
 	case nFor:
-		over := ""
-		if isRange(n.a) {
+		over, word := "", "for"
+		if n.a.kind == nCall && n.a.a.kind == nName && isStream(w.servers[n.a.a.text]) {
+			over, word = "_stream_server("+quoteJS(n.a.a.text)+", ["+w.all(n.a.items)+"])", "for await"
+		} else if isRange(n.a) {
 			over = "_steps(" + w.all(n.a.items) + ")"
 		} else {
 			over = "_iter(" + w.expr(n.a) + ")"
 		}
-		w.line(space, "for (let ", mangle(n.text), " of ", over, ") {")
+		w.line(space, word, " (let ", mangle(n.text), " of ", over, ") {")
 		w.block(n.items, deeper)
 		w.line(space, "}")
 	case nAssign:
@@ -373,7 +375,7 @@ func (w *jsWriter) expr(n *Node) string {
 			if _, found := builtins[n.a.text]; found {
 				return "_" + n.a.text + "(" + arguments + ")"
 			}
-			if w.servers[n.a.text] {
+			if w.servers[n.a.text] != nil {
 				return "(await _call_server(" + quoteJS(n.a.text) + ", [" + arguments + "]))"
 			}
 		}

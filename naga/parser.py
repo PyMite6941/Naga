@@ -125,12 +125,14 @@ class Parser:
         while self.now.kind != "end":
             if self.is_at("import"):
                 imports.append(self.import_())
-            elif self.is_word("live", "let"):
-                line = self.next().line
+            elif self.is_word("live", "let") or self.is_word("saved", "let"):
+                side = self.next()
                 self.next()
                 name = self.need_name("a variable name")
-                self.need("=", f"after 'live let {name}'")
-                shared.append(("shared", line, "live", name, self.expr()))
+                self.need("=", f"after '{side.text} let {name}'")
+                shared.append(("shared", side.line, side.text, name, self.expr()))
+            elif self.now.kind == "name" and self.now.text == "private":
+                imports.append(("private", self.next().line, "", " private"))
             elif self.is_at("server", "client"):
                 side = self.next()
                 if self.now.kind == "name" and self.now.text == "every":
@@ -240,6 +242,8 @@ class Parser:
         if self.take("return"):
             has_value = self.now.line == line and self.now.kind != "end" and not self.is_at("}")
             return ("return", line, self.expr() if has_value else None)
+        if self.take("yield"):
+            return ("yield", line, self.expr())
         if self.is_at("if"):
             return self.if_()
         if self.take("while"):

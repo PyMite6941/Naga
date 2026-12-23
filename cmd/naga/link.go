@@ -13,7 +13,12 @@ import (
 )
 
 // A page can't call these directly. Otherwise a visitor could pick any file or address
-var serverOnly = map[string]bool{"files": true, "internet": true, "system": true, "time": true}
+var serverOnly = map[string]bool{"files": true, "internet": true, "search": true, "system": true, "time": true}
+
+// What a private program can use from something on the page. Anything else could reach the whole browser
+const harmless = " append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower " +
+	"isspace isupper items join keys ljust lower lstrip partition pop push remove removeprefix removesuffix replace reverse rfind " +
+	"rindex rjust rpartition rsplit rstrip setdefault sort split splitlines startswith strip textContent title update upper value values zfill "
 
 func own(path string) string {
 	data, err := naga.Files.ReadFile("naga/" + path)
@@ -53,6 +58,7 @@ type Linker struct {
 	packed    map[string]string // the libraries inside a built program
 	libraries []*Library
 	loading   []string
+	private   bool              // can't the program send anything out?
 	sources   map[string]string // name -> text, for every library that isn't Naga's own
 }
 
@@ -94,7 +100,11 @@ func (l *Linker) library(name string, line int) *Library {
 	var tree *Tree
 	if err := guard(func() {
 		text = decode(name+".naga", []byte(text))
-		tree = l.link(parse(text), name)
+		parsed := parse(text)
+		if l.private && !builtIn {
+			l.keepPrivate(parsed)
+		}
+		tree = l.link(parsed, name)
 		check(l.combine(tree, false), false)
 	}); err != nil {
 		mistake(line, "in %s.naga, %s", name, err)
@@ -120,6 +130,16 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 			if strings.HasPrefix(item.name, "every.") {
 				mistake(item.line, "a library can't use 'every'. Put it in the program.")
 			}
+		}
+	}
+	for _, item := range tree.imports {
+		if item.kind == iPrivate {
+			if prefix != "" {
+				mistake(item.line, "'private' belongs in the program, not in a library.")
+			}
+			l.private = true
+			l.keepPrivate(tree)
+			break
 		}
 	}
 	rename := &Renamer{prefix: prefix, own: map[string]bool{}, names: map[string]*Library{}}
@@ -164,6 +184,39 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 		result.shared = append(result.shared, rename.item(item))
 	}
 	return result
+}
+
+// Refuses everything that could send something to another computer
+func (l *Linker) keepPrivate(tree *Tree) {
+	names := map[string]bool{}
+	for _, item := range tree.imports {
+		switch item.kind {
+		case iPython:
+			mistake(item.line, "a private program can't use Python packages, because '%s' could go online by itself.", item.pkg)
+		case iJS:
+			mistake(item.line, "a private program can't use js imports, because they could go online by themselves.")
+		case iNaga:
+			names[item.name] = true
+			if item.pkg == "internet" {
+				if _, _, builtIn := l.find(item.pkg, item.line); builtIn {
+					mistake(item.line, "a private program can't use the internet.")
+				}
+			}
+		}
+	}
+	look := func(n *Node) {
+		if n.kind == nAttr && !strings.Contains(harmless, " "+n.text+" ") && !(n.a.kind == nName && names[n.a.text]) {
+			mistake(n.line, "a private program can't use .%s on the page, because it could reach the whole browser.", n.text)
+		}
+	}
+	for _, items := range [][]*Item{tree.functions, tree.shared} {
+		for _, item := range items {
+			if item.side == "client" {
+				walk(item.body, look)
+				walk([]*Node{item.value}, look)
+			}
+		}
+	}
 }
 
 // Adds the parts of the libraries that this tree uses, and nothing else.
@@ -243,7 +296,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 // Only Naga's own libraries can have native parts. Someone's own files.naga stays theirs
 func (l *Linker) hasNative(name string) bool {
 	library, _, found := strings.Cut(name, ".")
-	if !found || natives[name] == nil {
+	if !found || natives[name] == nil && nativeStreams[name] == nil {
 		return false
 	}
 	for _, item := range l.libraries {

@@ -18,6 +18,7 @@ _PAGE = b"""<!doctype html>
 body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }
 button, input { font: inherit; padding: .3rem .7rem }
 label { display: block; margin: .5rem 0 }
+p { white-space: pre-wrap }
 .error { color: light-dark(#b00020, #ff8a9a) }
 </style>
 <body></body>
@@ -25,6 +26,7 @@ label { display: block; margin: .5rem 0 }
 </html>
 """
 _FOLDER = _os.path.dirname(_os.path.abspath(__file__))
+_CANNOT_SEND = "only numbers, strings, true/false, null, lists and dictionaries can be sent to the client"
 _MAX_HEAD = 32_000
 _MAX_REQUEST = 1_000_000
 _MAX_SECONDS = 30
@@ -81,6 +83,36 @@ def _stream(connection):
         _time.sleep(0.1)
         quiet += 1
         now = _live_now()
+
+
+def _send_values(connection, values):
+    # For a function with yield. Every line is JSON, and the last one has no value in it
+    json = _json()
+    connection.settimeout(_MAX_SECONDS)
+    connection.sendall(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n"
+        b"X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+    )
+    def pieces():
+        try:
+            for value in values:
+                try:
+                    yield json.dumps({"value": value}, allow_nan=False)
+                except (TypeError, ValueError, RecursionError):
+                    raise RuntimeError(_CANNOT_SEND) from None
+            _keep()
+            yield f'{{"live": {_live_now()}}}' if _live else "{}"
+        except _Refuse as problem:
+            yield json.dumps({"error": problem.args[1]})
+        except Exception as problem:
+            print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
+            yield json.dumps({"error": _message(problem)})
+
+    try:
+        for line in pieces():
+            connection.sendall(line.encode() + b"\n")
+    finally:
+        values.close()  # stops it when the visitor left early
 
 
 def _json():
@@ -147,12 +179,14 @@ def _call(connection, path, headers, body, end):
     except Exception as problem:
         print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None
+    if hasattr(result, "send") and hasattr(result, "gi_frame"):
+        return result
     try:
+        _keep()
         text = json.dumps({"result": result}, allow_nan=False)
         return (f'{text[:-1]}, "live": {_live_now()}}}' if _live else text).encode()
     except (TypeError, ValueError, RecursionError):
-        message = "only numbers, strings, true/false, null, lists and dictionaries can be sent to the client"
-        raise _Refuse(500, message) from None
+        raise _Refuse(500, _CANNOT_SEND) from None
 
 
 def _file(path):
@@ -203,6 +237,8 @@ def _answer(connection, address):
             elif method == "POST":
                 _check_visitor(address, headers)
                 body = _call(connection, path, headers, body, end)
+                if type(body) is not bytes:
+                    return _send_values(connection, body)
             else:
                 raise _Refuse(405, "use GET or POST")
         except _Refuse as problem:

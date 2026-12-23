@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sync"
@@ -14,6 +15,7 @@ type Frame struct {
 	v      []Value
 	th     *Thread
 	result Value
+	each   func(x Value) bool // gets what yield gives. False means that nobody wants more
 }
 
 type flow uint8
@@ -49,16 +51,32 @@ type Program struct {
 	shared      bool // is there more than one thread?
 	interrupted atomic.Bool
 	functions   map[string]*Func
+	streams     map[string]bool // the functions with yield
 	globals     map[string]*Global
 	linker      *Linker
 	folder      string
 	words       []string
 	bridge      Bridge
+	private     bool // can't it send anything out?
+	saved       Saved
+	generation  int64         // goes up each time some code could have changed something
+	wake        chan struct{} // closed when that happens, if a page is waiting for it
+	watchers    atomic.Int32
 	unpack      func() (python, folder string, err error) // for a built program with Python inside
 }
 
 func newProgram(linker *Linker, folder string, words []string) *Program {
-	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, globals: map[string]*Global{}}
+	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, wake: make(chan struct{})}
+}
+
+// Unlocks, and tells the pages that something could have changed
+func (p *Program) release() {
+	p.generation++
+	if p.watchers.Load() > 0 {
+		close(p.wake)
+		p.wake = make(chan struct{})
+	}
+	p.lock.Unlock()
 }
 
 // Thread is one visitor's request, or the main program
@@ -67,7 +85,8 @@ type Thread struct {
 	frames  []*Frame
 	depth   int
 	ticks   int
-	line    *Line // the connection to python, if it was used
+	line    *Line           // the connection to python, if it was used
+	context context.Context // ends when the visitor leaves, or nil
 }
 
 const maxCalls = 10_000
@@ -106,7 +125,7 @@ func (th *Thread) rest() {
 		panic(stopped{})
 	}
 	if th.program.shared {
-		th.program.lock.Unlock()
+		th.program.release()
 		th.program.lock.Lock()
 	}
 }
@@ -116,7 +135,7 @@ type stopped struct{}
 
 // Runs something slow while other visitors go on. It can't touch any Naga values
 func (th *Thread) wait(work func()) {
-	th.program.lock.Unlock()
+	th.program.release()
 	defer th.program.lock.Lock()
 	work()
 }
@@ -170,12 +189,31 @@ func (th *Thread) call(function Value, a []Value) Value {
 	return null
 }
 
+// Runs a function with yield. work gets every value, and gives back false to stop
+func (th *Thread) stream(fn *Func, a []Value, work func(x Value) bool) {
+	f := th.enter(max(fn.slots, len(a)))
+	copy(f.v, a)
+	problem, failed := "", false
+	f.each = func(x Value) bool {
+		more := false
+		// A mistake in the loop isn't a mistake in the function, so a try inside the function can't catch it
+		problem, failed = th.attempt(func() { more = work(x) })
+		return more && !failed
+	}
+	fn.run(f)
+	f.each = nil
+	if failed {
+		fail(problem)
+	}
+}
+
 // Loading
 
 func (p *Program) load(th *Thread, tree *Tree) {
 	for _, item := range tree.functions {
 		if item.side == "server" {
 			p.functions[item.name] = &Func{name: item.name, parameters: len(item.parameters)}
+			p.streams[item.name] = item.yields
 		}
 	}
 	for _, items := range [][]*Item{tree.imports, tree.shared} {
@@ -197,7 +235,11 @@ func (p *Program) load(th *Thread, tree *Tree) {
 	}
 	for _, item := range tree.shared {
 		if item.side != "client" {
-			p.globals[item.name].v = p.evaluate(th, item.value)
+			if old := p.saved.old; item.side == "saved" && old != nil && old.find(item.name) >= 0 {
+				p.globals[item.name].v = old.values[old.find(item.name)]
+			} else {
+				p.globals[item.name].v = p.evaluate(th, item.value)
+			}
 		}
 	}
 }
@@ -214,7 +256,10 @@ func (p *Program) startTimers(tree *Tree) {
 				time.Sleep(wait)
 				p.lock.Lock()
 				message, failed := th.attempt(func() { th.call(Value{p: fn}, nil) })
-				p.lock.Unlock()
+				if problem, broken := th.attempt(func() { p.keep(th, wait) }); broken && !failed {
+					message, failed = problem, true
+				}
+				p.release()
 				if failed {
 					fmt.Fprintln(os.Stderr, "error in 'every':", message)
 				}
@@ -230,7 +275,10 @@ func (p *Program) define(item *Item) {
 	}
 	fn := p.functions[item.name]
 	fn.parameters = len(item.parameters)
-	if native := natives[item.name]; native != nil && p.linker.hasNative(item.name) {
+	if native := nativeStreams[item.name]; native != nil && p.linker.hasNative(item.name) {
+		amount := len(item.parameters)
+		fn.body = []Stmt{func(f *Frame) flow { native(f.th, f.v[:amount], f.each); return goReturn }}
+	} else if native := natives[item.name]; native != nil && p.linker.hasNative(item.name) {
 		amount := len(item.parameters)
 		for _, n := range item.body {
 			if n.kind == nType {
@@ -300,6 +348,14 @@ func (c *compiler) statement(n *Node) Stmt {
 		}
 		value := c.expr(n.a)
 		return func(f *Frame) flow { f.result = value(f); return goReturn }
+	case nYield:
+		value := c.expr(n.a)
+		return func(f *Frame) flow {
+			if !f.each(value(f)) {
+				return goReturn
+			}
+			return goOn
+		}
 	case nIf:
 		test, then, other := c.test(n.a), c.block(n.items), c.block(n.other)
 		return func(f *Frame) flow {
@@ -380,18 +436,30 @@ func (c *compiler) loop(n *Node) Stmt {
 			return goOn
 		}
 	}
-	over := c.expr(n.a)
+	var over Expr
+	var stream *Func
+	var arguments []Expr
+	if n.a.kind == nCall && n.a.a.kind == nName && c.program.streams[n.a.a.text] {
+		stream, arguments = c.program.functions[n.a.a.text], c.all(n.a.items)
+	} else {
+		over = c.expr(n.a)
+	}
 	slot, body := c.slot(n.text), c.block(n.items)
 	return func(f *Frame) flow {
 		result := goOn
-		each(f.th, over(f), func(x Value) bool {
+		work := func(x Value) bool {
 			f.v[slot] = x
 			next := runAll(body, f)
 			if next == goReturn {
 				result = next
 			}
 			return next != goBreak && next != goReturn
-		})
+		}
+		if stream != nil {
+			f.th.stream(stream, collect(f, arguments), work)
+		} else {
+			each(f.th, over(f), work)
+		}
 		return result
 	}
 }

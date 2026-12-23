@@ -52,7 +52,7 @@ func readTyped(source string) (parts []typed, unfinished bool, err error) {
 			case p.isAt("fn"):
 				// fn on its own means server fn here
 				parts = append(parts, typed{item: p.function(Token{tKeyword, "server", p.now.line})})
-			case p.isWord("live", "let"):
+			case p.isWord("live", "let") || p.isWord("saved", "let"):
 				p.next() // with no page, it's the same as let
 				parts = append(parts, typed{statement: p.statement()})
 			case p.isAt("server") || p.isAt("client"):
@@ -79,6 +79,8 @@ func (s *Shell) one(part typed) {
 		switch n.kind {
 		case nReturn:
 			mistake(n.line, "return only works inside a function.")
+		case nYield:
+			mistake(n.line, "yield only works inside a function.")
 		case nLet:
 			// A let here can be used by every function, and typing it again replaces it
 			item, n = &Item{kind: iShared, line: n.line, side: "server", name: n.text, value: n.a}, nil
@@ -165,6 +167,7 @@ func (s *Shell) one(part typed) {
 		}
 		// Replaced in place, so older functions use the new one too
 		*p.functions[fresh.name] = Func{name: fresh.name, id: p.functions[fresh.name].id}
+		p.streams[fresh.name] = fresh.yields
 		p.define(fresh)
 	default:
 		var value Value

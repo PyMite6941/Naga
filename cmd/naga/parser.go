@@ -42,13 +42,14 @@ const (
 	nContinue
 	nLive
 	nEvery
+	nYield
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
 //	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
 //	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
-//	assign a = b, expr a, type text is typ, live items, every typ seconds
+//	assign a = b, expr a, yield a, type text is typ, live items, every typ seconds
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -68,6 +69,7 @@ const (
 	iNaga
 	iFn
 	iShared
+	iPrivate
 )
 
 // Item is anything outside a function: an import, a function or a shared variable.
@@ -79,6 +81,12 @@ type Item struct {
 	parameters []string
 	body       []*Node
 	value      *Node
+	yields     bool // does this function give its values one at a time?
+}
+
+// The shared variables that every page can see
+func (item *Item) isLive() bool {
+	return item.kind == iShared && (item.side == "live" || item.side == "saved")
 }
 
 type Tree struct{ imports, functions, shared []*Item }
@@ -135,6 +143,7 @@ type Parser struct {
 	inside   int // how many ( [ or dictionary { are open
 	nesting  int
 	blocks   int
+	yields   bool // was there a yield in this function?
 }
 
 func newParser(tokens []Token) *Parser { return &Parser{tokens: tokens, now: tokens[0]} }
@@ -224,12 +233,14 @@ func (p *Parser) program() *Tree {
 		switch {
 		case p.isAt("import"):
 			tree.imports = append(tree.imports, p.importItem())
-		case p.isWord("live", "let"):
-			line := p.next().line
+		case p.isWord("live", "let") || p.isWord("saved", "let"):
+			side := p.next()
 			p.next()
 			name := p.needName("a variable name")
-			p.need("=", "after 'live let "+name+"'")
-			tree.shared = append(tree.shared, &Item{kind: iShared, line: line, side: "live", name: name, value: p.expr()})
+			p.need("=", "after '"+side.text+" let "+name+"'")
+			tree.shared = append(tree.shared, &Item{kind: iShared, line: side.line, side: side.text, name: name, value: p.expr()})
+		case p.now.kind == tName && p.now.text == "private":
+			tree.imports = append(tree.imports, &Item{kind: iPrivate, line: p.next().line, name: " private"})
 		case p.isAt("server") || p.isAt("client"):
 			side := p.next()
 			if p.now.kind == tName && p.now.text == "every" {
@@ -311,7 +322,9 @@ func (p *Parser) function(side Token) *Item {
 		}
 	}
 	p.need(")", "after the parameters")
+	p.yields = false
 	item.body = append(item.body, p.block()...)
+	item.yields = p.yields
 	return item
 }
 
@@ -323,8 +336,9 @@ func (p *Parser) every(side Token, number int) *Item {
 		mistake(p.now.line, "say how many seconds, like: %s every 5 { ... }. The least is 0.1.", side.text)
 	}
 	first := &Node{kind: nEvery, line: side.line, typ: p.next().text}
+	p.yields = false
 	body := append([]*Node{first}, p.block()...)
-	return &Item{kind: iFn, line: side.line, side: side.text, name: "every." + strconv.Itoa(number), body: body}
+	return &Item{kind: iFn, line: side.line, side: side.text, name: "every." + strconv.Itoa(number), body: body, yields: p.yields}
 }
 
 // Statements
@@ -371,6 +385,10 @@ func (p *Parser) statement() *Node {
 				n.a = p.expr()
 			}
 			return n
+		case "yield":
+			p.next()
+			p.yields = true
+			return &Node{kind: nYield, line: line, a: p.expr()}
 		case "if":
 			return p.ifStatement()
 		case "while":

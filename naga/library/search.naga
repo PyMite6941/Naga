@@ -1,0 +1,114 @@
+# Finds the parts of your own files that fit a question. It works without an AI, and needs no extra memory
+import naga math
+import python os
+import python pathlib
+import python re as words
+
+# Every .txt and .md file in a folder and the folders in it, as [name, text]
+server fn _files(folder: str) {
+    let start = pathlib.Path(folder)
+    if not start.is_dir() { fail("can't find a folder called " + folder) }
+    let found = []
+    for path in start.rglob("*") {
+        let name = path.relative_to(start).as_posix()
+        let hidden = false
+        for part in name.split("/") {
+            if part.startswith(".") or part == "naga_env" { hidden = true }
+        }
+        let ending = path.suffix.lower()
+        if hidden or ending not in [".md", ".txt"] or not path.is_file() { continue }
+        if path.stat().st_size > 5000000 {
+            print("search skipped " + name + ", because it's bigger than 5 MB")
+            continue
+        }
+        push(found, [name, path.read_text("utf-8", "replace")])
+    }
+    found.sort()
+    return found
+}
+
+# Cuts a text into parts of about 1,000 letters, between paragraphs where possible
+server fn _cut(text) {
+    let parts = []
+    let now = ""
+    for paragraph in text.split("\n\n") {
+        let more = paragraph.strip()
+        while more {
+            if now and len(now) + len(more) > 1000 {
+                push(parts, now)
+                now = ""
+            }
+            if now { now += "\n\n" }
+            now += more[:1000]
+            more = more[1000:]
+        }
+    }
+    if now { push(parts, now) }
+    return parts
+}
+
+server fn _words(text) {
+    let found = []
+    for word in words.findall("[^\\W_]+", text.lower()) {
+        # So that dog finds dogs too
+        if len(word) > 3 { word = word.removesuffix("s") }
+        push(found, word)
+    }
+    return found
+}
+
+# The places of the best texts, best first. A word that few texts have counts more (this is called BM25)
+server fn _best(texts: list, question: str, amount: num) {
+    let wanted = []
+    for word in _words(question) {
+        if word not in wanted { push(wanted, word) }
+    }
+    let counts = []
+    let lengths = []
+    let total = 0
+    let with = []
+    for word in wanted { push(with, 0) }
+    for text in texts {
+        let all = _words(text)
+        let row = []
+        for i in range(len(wanted)) {
+            push(row, all.count(wanted[i]))
+            if row[i] { with[i] += 1 }
+        }
+        push(counts, row)
+        push(lengths, len(all))
+        total += len(all)
+    }
+    let ranked = []
+    for i in range(len(texts)) {
+        let score = 0
+        for j in range(len(wanted)) {
+            let times = counts[i][j]
+            if times {
+                let rare = math.log(1 + (len(texts) - with[j] + 0.5) / (with[j] + 0.5))
+                score += rare * times * 2.2 / (times + 1.2 * (0.25 + 0.75 * lengths[i] * len(texts) / total))
+            }
+        }
+        if score > 0 { push(ranked, [-score, i]) }
+    }
+    ranked.sort()
+    let result = []
+    for pair in ranked[:amount] { push(result, pair[1]) }
+    return result
+}
+
+# The 5 parts that fit the question best, as {"file": name, "text": text}
+server fn find(folder: str, question: str) {
+    let parts = []
+    let texts = []
+    for file in _files(folder) {
+        for text in _cut(file[1]) {
+            push(parts, {"file": file[0], "text": text})
+            # A file called dentist.md is probably about the dentist
+            push(texts, file[0] + " " + text)
+        }
+    }
+    let result = []
+    for place in _best(texts, question, 5) { push(result, parts[place]) }
+    return result
+}

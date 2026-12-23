@@ -7,8 +7,7 @@ function _element(tag, text, parent = _parent ?? document.body) {
     return element;
 }
 function _show(x) {
-    _element("p", _str(x));
-    return null;
+    return _element("p", _str(x)); // so the program can change it later
 }
 function _report(error) {
     console.error(error);
@@ -43,23 +42,48 @@ function _clear() {
     return null;
 }
 
-async function _call_server(name, values) {
+async function _ask_server(name, values) {
     if (_parent !== null) throw new Error("a live block can't call a server fn, because it runs again and again. Use a live let instead.");
     const body = JSON.stringify(values.map(_sendable));
-    let answer;
     try {
-        const reply = await fetch("/call/" + name, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body,
-        });
-        answer = await reply.json();
+        return await fetch("/call/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     } catch {
-        throw new Error("can't reach the server");
+        _no_server();
     }
+}
+function _no_server() {
+    throw new Error("can't reach the server");
+}
+async function _call_server(name, values) {
+    const reply = await _ask_server(name, values);
+    const answer = await reply.json().catch(_no_server);
     if ("live" in answer) await _use_live(answer.live);
     if ("error" in answer) throw new Error(answer.error);
     return answer.result;
+}
+// For a server fn with yield. Every line of the answer is JSON, and the last one has no value in it
+async function* _stream_server(name, values) {
+    const reader = (await _ask_server(name, values)).body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    try {
+        while (true) {
+            const { done, value } = await reader.read().catch(_no_server);
+            text += done ? "\n" : decoder.decode(value, { stream: true });
+            const lines = text.split("\n");
+            text = lines.pop();
+            for (const line of lines) {
+                if (line === "") _no_server(); // it stopped halfway
+                const news = JSON.parse(line);
+                if ("live" in news) await _use_live(news.live);
+                if ("error" in news) throw new Error(news.error);
+                if (!("value" in news)) return;
+                yield news.value;
+            }
+        }
+    } finally {
+        reader.cancel().catch(() => {}); // tells the server when the loop stopped early
+    }
 }
 
 // Live variables. The server sends their values each time one changes, and then every live block runs again

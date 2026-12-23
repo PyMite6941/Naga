@@ -50,7 +50,7 @@ class Shell:
                     # fn on its own means server fn here
                     side = type(parser.now)("keyword", "server", parser.now.line)
                     parts.append((parser.function(side), False))
-                elif parser.is_word("live", "let"):
+                elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
                     parser.next()  # with no page, it's the same as let
                     parts.append((parser.statement(), True))
                 elif parser.is_at("server", "client"):
@@ -75,6 +75,8 @@ class Shell:
 
     def one(self, part, is_statement):
         kind, line = part[:2]
+        if kind == "yield":
+            raise NagaError(line, "yield only works inside a function.")
         if kind == "return":
             raise NagaError(line, "return only works inside a function.")
         if kind == "let":

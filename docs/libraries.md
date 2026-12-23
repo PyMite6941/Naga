@@ -24,9 +24,17 @@ That's a whole chat app.
 | Function | Where | Does |
 |---|---|---|
 | `ai.chat(instructions)` | client | puts a chat on the page |
+| `ai.stream(question)` | both | gives the answer piece by piece, for a `for` loop |
+| `ai.stream_as(instructions, question)` | both | the same, and tells the AI how to behave |
+| `ai.stream_from(texts, question)` | both | the same, but answers from your own texts |
+| `ai.data(text, shape)` | both | finds facts in a text, as values you can use |
 | `ai.ask(question)` | both | gives back the answer as text |
 | `ai.ask_as(instructions, question)` | both | the same, and tells the AI how to behave |
+| `ai.ask_from(texts, question)` | both | answers from your own texts |
+| `ai.warm_up()` | both | loads an Ollama model early, so the first answer comes sooner |
 | `ai.pick(text, choices)` | both | gives back the choice that fits the text |
+
+[Private AI apps](ai.md) shows how to use them.
 
 It uses the first AI it finds:
 
@@ -40,9 +48,19 @@ Put the key in a file called `.env` next to your program, and never share that f
 GROQ_API_KEY=your-key-here
 ```
 
-`NAGA_AI_MODEL` picks another model. With Claude, if a request is declined for safety reasons, Naga lets the API try another Claude model.
+`NAGA_AI_MODEL` picks another model. Without it, Naga takes the Ollama model that's already in memory, or the biggest one that fits a normal laptop (up to 3 GB). It asks Ollama to free that memory 2 minutes after the last question. With Claude, if a request is declined for safety reasons, Naga lets the API try another Claude model.
 
 **Before you go online:** anyone who opens a page with `ai.chat` or `ai.ask` on it can use your AI and spend your money, and can change the instructions too. Put the call in your own `server fn`, and check who is asking with `accounts.who`.
+
+## search
+
+Finds the parts of your own files that fit a question. It doesn't need an AI.
+
+| Function | Where | Does |
+|---|---|---|
+| `search.find(folder, question)` | server | gives back the 5 best parts, as `{"file": name, "text": text}` |
+
+It reads every `.txt` and `.md` file in the folder and the folders in it, each time you ask, so nothing has to be prepared. It looks for the same words, not the same meaning: "dog" finds "dogs", but not "puppy". It works best for languages that put spaces between words.
 
 ## accounts
 

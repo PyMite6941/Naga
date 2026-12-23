@@ -51,6 +51,7 @@ naga hello.naga
 |---|---|
 | `naga` | opens the shell, to try things one line at a time |
 | `naga app.naga` | compiles and runs a program right away |
+| `naga app.naga --window` | the same, in a window of its own |
 | `naga build app.naga` | makes one file that runs by itself, as a window if it has a page |
 | `naga setup` | installs `naga`, and shows which extras you have |
 | `naga env` | makes one folder for Python and npm packages |
@@ -60,9 +61,12 @@ naga hello.naga
 ## What makes it nice
 
 - **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
-- **Live variables.** Change a `live let` on the server, and every open page shows it by itself. `every 5 { }` runs work in the background.
+- **Private AI apps.** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours, and [`examples/ask.naga`](examples/ask.naga) answers questions about your own notes in about 40 lines.
+- **AI that fits the language.** Answers appear word by word with `for piece in ai.stream(question) { }`, and `ai.data(text, {"shop": "str", "total": "num"})` gives you values instead of text.
+- **Live variables.** Change a `live let` on the server, and every open page shows it by itself. A `saved let` is still there tomorrow. `every 5 { }` runs work in the background.
 - **Libraries with both halves.** `import naga ai` brings the chat box *and* the server code behind it. `accounts` does the same for logging in.
 - **The same answer on both sides.** Python and JavaScript disagree on `[]`, `-1 % 5` and more. Naga gives one answer, and the tests run every rule in both.
+- **Light.** A waiting program uses about 10 MB of memory and no measurable processor time.
 - **Starts almost instantly.** Compiling and starting a small program takes about 20 ms, where starting Python or Node.js takes about 60 to 80.
 - **Errors that help.** Type `&&`, `const`, `def` or `None` and Naga tells you its word for it.
 - **Converts your old code.** The converter is tested by running programs before and after, and comparing the answers.
