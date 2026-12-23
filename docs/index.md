@@ -66,6 +66,8 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 ## What you get
 
 - **Apps made of objects.** Windows, tables, charts and forms are [objects](ui.md), like in Java. Change `table.rows`, and the page changes. No HTML or CSS.
+- **HTML in the code.** `show(<p>Hi {name}</p>)` works [as it is](tags.md), without React or anything to install. `"\[red]Stop\[\red]"` gives text a colour.
+- **Data science.** [pandas, numpy and matplotlib](data.md) on the server, and their tables and pictures on the page.
 - **Apps with a window.** `naga build` makes [one file that opens as its own window](windows.md): JavaScript draws it, and Python works behind it.
 - **[Private AI apps](ai.md).** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours.
 - **Live variables.** Change a [`live let`](learn.md#8-live-variables) on the server, and every open page shows it by itself.

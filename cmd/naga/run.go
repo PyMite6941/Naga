@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,6 +63,7 @@ type Program struct {
 	words       []string
 	bridge      Bridge
 	private     bool // can't it send anything out?
+	page        bool // is there a page?
 	saved       Saved
 	generation  int64         // goes up each time some code could have changed something
 	wake        chan struct{} // closed when that happens, if a page is waiting for it
@@ -407,7 +409,7 @@ func (c *compiler) statement(n *Node) Stmt {
 			return runAll(caught, f)
 		}
 	case nType:
-		slot, kind, name := c.slot(n.text), n.typ, n.text
+		slot, kind, name := c.slot(n.text), n.typ, strings.TrimSuffix(n.text, ".")
 		return func(f *Frame) flow { needType(f.th, f.v[slot], kind, name); return goOn }
 	case nEvery:
 		return func(f *Frame) flow { return goOn }
@@ -592,6 +594,9 @@ func (c *compiler) test(n *Node) Test {
 				if x.p == nil && y.p == nil {
 					return (x.n == y.n) == same
 				}
+				if isPython(x) || isPython(y) {
+					return isTrue(f.th, compareInPython(f.th, n.text, x, y))
+				}
 				return equal(f.th, x, y, 0) == same
 			}
 		case "<":
@@ -675,7 +680,7 @@ func (c *compiler) expr(n *Node) Expr {
 			stop = c.expr(n.c)
 		}
 		return func(f *Frame) Value { b, from := box(f), start(f); return slice(f.th, b, from, stop(f)) }
-	case nMine:
+	case nMine, nNamed:
 		return c.expr(n.a)
 	case nAttr:
 		if i := c.ownField(n); i >= 0 {
@@ -707,11 +712,25 @@ func (c *compiler) binary(n *Node) Expr {
 			}
 			return b(f)
 		}
-	case "in", "==", "!=", "<", ">", "<=", ">=":
+	case "in":
 		test := c.test(n)
 		return func(f *Frame) Value { return truth(test(f)) }
 	}
 	a, b := c.expr(n.a), c.expr(n.b)
+	switch n.text {
+	case "==", "!=", "<", ">", "<=", ">=":
+		symbol := n.text
+		return func(f *Frame) Value {
+			x, y := a(f), b(f)
+			if isPython(x) || isPython(y) {
+				return compareInPython(f.th, symbol, x, y)
+			}
+			if symbol == "==" || symbol == "!=" {
+				return truth(equal(f.th, x, y, 0) == (symbol == "=="))
+			}
+			return truth(compare(f.th, symbol, x, y))
+		}
+	}
 	// The most common ones look for two numbers first
 	switch n.text {
 	case "+":
@@ -790,9 +809,27 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 		return func(f *Frame) Value { return f.th.callOn(f.v[0], above.method(name), collect(f, arguments)) }
 	}
 	box, name := c.expr(n.a.a), n.a.text
+	var named Expr
+	if last := len(n.items) - 1; last >= 0 && n.items[last].kind == nNamed {
+		all := &Node{kind: nDict, line: n.line}
+		for i, item := range n.items {
+			if item.kind == nNamed {
+				arguments = arguments[:min(i, len(arguments))]
+				all.keys, all.items = append(all.keys, item.text), append(all.items, item.a)
+			}
+		}
+		named = c.expr(all)
+	}
 	return func(f *Frame) Value {
 		b := box(f)
+		if named != nil && !isPython(b) {
+			fail("values with a name only work for functions from Python packages")
+		}
 		if isPython(b) {
+			if named != nil {
+				values := collect(f, arguments)
+				return f.th.python("named", name, append([]Value{b, named(f)}, values...)...)
+			}
 			return f.th.python("method", name, append([]Value{b}, collect(f, arguments)...)...)
 		}
 		if object, is := b.p.(*Object); is {
@@ -828,7 +865,7 @@ func callBuiltin(name string, arguments []Expr) Expr {
 		return func(f *Frame) Value { fail(str(f.th, first(f))); return null }
 	case "print":
 		return func(f *Frame) Value {
-			os.Stdout.WriteString(str(f.th, first(f)) + "\n")
+			os.Stdout.WriteString(painted(os.Stdout, str(f.th, first(f))) + "\n")
 			return null
 		}
 	}

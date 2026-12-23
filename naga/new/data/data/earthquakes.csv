@@ -1,0 +1,489 @@
+day,time,place,size,depth
+2026-12-23,00:45,"7 km SE of El Cacao, Panama",4.7,10
+2026-12-23,00:05,"62 km NW of Abra Pampa, Argentina",4.7,266.679
+2026-12-22,20:21,"229 km SE of Hihifo, Tonga",5.2,10
+2026-12-22,19:55,"152 km WSW of Santa Genoveva de Docordó, Colombia",4.7,10
+2026-12-22,17:43,"120 km S of Akureyri, Iceland",5.4,10
+2026-12-22,16:37,Carlsberg Ridge,4.6,10
+2026-12-22,16:32,"2 km WNW of Agrón, Spain",4.8,7.412
+2026-12-22,15:00,"46 km SW of Kandrian, Papua New Guinea",4.5,68.056
+2026-12-22,11:33,"203 km ESE of Ust’-Kamchatsk Staryy, Russia",4.5,10
+2026-12-22,09:30,"111 km SW of Bandar Lampung, Indonesia",5,30.82
+2026-12-22,05:42,"41 km WSW of Carahue, Chile",4.9,34.867
+2026-12-22,03:46,"56 km ESE of Neiafu, Tonga",4.7,10
+2026-12-22,02:20,"53 km WSW of Carahue, Chile",4.5,32.091
+2026-12-22,01:16,"176 km SE of Vilyuchinsk, Russia",4.9,23.278
+2026-12-22,00:48,"257 km W of Tual, Indonesia",4.6,100.951
+2026-12-22,00:13,"178 km NE of Nagqu, China",4.5,10
+2026-12-21,20:47,"54 km W of Atka, Alaska",5.5,118.503
+2026-12-21,18:55,"Izu Islands, Japan region",5.1,54.115
+2026-12-21,16:56,"136 km S of Dampit, Indonesia",4.6,35
+2026-12-21,16:53,"28 km W of Liuli, Tanzania",4.9,10
+2026-12-21,13:15,"20 km SE of Ōfunato, Japan",4.5,56.682
+2026-12-21,12:40,"32 km ESE of Erciş, Turkey",5.3,10
+2026-12-21,07:23,"8 km NE of La Cocha, Argentina",5,10
+2026-12-21,06:54,"15 km S of Ōarai, Japan",4.6,40.166
+2026-12-21,04:11,"85 km SSW of Finschhafen, Papua New Guinea",4.5,46.888
+2026-12-21,01:48,"132 km NW of Neiafu, Tonga",4.9,205.106
+2026-12-21,00:06,"150 km NW of Puerto Villamil, Ecuador",4.8,10
+2026-12-20,14:41,"101 km W of El Aguilar, Argentina",4.5,203.268
+2026-12-20,14:37,"117 km SSE of Kūh Sefīd, Iran",4.6,10
+2026-12-20,13:09,"185 km NE of Neiafu, Tonga",5.2,10
+2026-12-20,10:40,"60 km E of Madang, Papua New Guinea",4.7,143.923
+2026-12-20,09:44,southern Mid-Atlantic Ridge,4.7,10
+2026-12-20,08:56,northern Mid-Atlantic Ridge,5.4,10
+2026-12-20,08:16,"146 km WSW of Ternate, Indonesia",4.9,35
+2026-12-20,08:01,southeast of Easter Island,4.9,10
+2026-12-20,05:48,"6 km E of Corinto, Nicaragua",4.9,123.393
+2026-12-20,04:49,"264 km W of Tual, Indonesia",4.6,73.315
+2026-12-20,04:03,Southwest Indian Ridge,4.7,10
+2026-12-20,04:01,Southwest Indian Ridge,4.9,10
+2026-12-20,03:54,"15 km SSE of Shūsh, Iran",4.5,10
+2026-12-20,01:00,South Sandwich Islands region,5.8,10
+2026-12-20,00:32,"43 km S of Guisa, Cuba",4.8,10
+2026-12-19,22:17,"57 km SW of Port-Vila, Vanuatu",4.7,35
+2026-12-19,21:56,"105 km SSE of Lata, Solomon Islands",4.5,74.967
+2026-12-19,21:36,"34 km ESE of Erciş, Turkey",5.8,10
+2026-12-19,20:53,"181 km SSW of Severo-Kuril’sk, Russia",4.7,61.97
+2026-12-19,18:29,"Kermadec Islands, New Zealand",4.5,213.822
+2026-12-19,14:43,"294 km E of Levuka, Fiji",4.9,525.171
+2026-12-19,14:13,"45 km S of Jurm, Afghanistan",4.5,210.61
+2026-12-19,08:30,"43 km SE of Astypálaia, Greece",4.6,127.872
+2026-12-19,08:22,"170 km ESE of Kimbe, Papua New Guinea",4.5,10
+2026-12-19,06:03,"252 km SE of Masohi, Indonesia",5.7,10
+2026-12-19,05:42,"44 km SSE of Champerico, Guatemala",4.5,35
+2026-12-19,04:56,"56 km S of Champerico, Guatemala",5.5,35
+2026-12-19,04:12,"45 km SSE of Champerico, Guatemala",5.3,35
+2026-12-19,04:00,"16 km S of Nyaungdon, Burma (Myanmar)",4.6,10
+2026-12-18,23:21,"17 km WSW of Charikar, Afghanistan",4.9,10
+2026-12-18,23:00,central Mid-Atlantic Ridge,5,10
+2026-12-18,22:38,"100 km W of El Aguilar, Argentina",5.1,202.816
+2026-12-18,22:28,"244 km N of Saipan, Northern Mariana Islands",5.6,112.588
+2026-12-18,22:11,"57 km WSW of Puerto Madero, Mexico",5,86.06
+2026-12-18,22:05,"123 km SW of Puerto Madero, Mexico",4.5,10
+2026-12-18,20:02,"117 km SSW of Labuan, Indonesia",4.6,18.312
+2026-12-18,19:42,central Mid-Atlantic Ridge,5.5,10
+2026-12-18,18:03,"123 km WSW of Gorontalo, Indonesia",4.5,193.271
+2026-12-18,14:24,"90 km WNW of San Antonio de los Cobres, Argentina",4.5,179.254
+2026-12-18,14:20,"11 km SW of Ha, Bhutan",4.5,10
+2026-12-18,13:23,"100 km SSE of Lorengau, Papua New Guinea",4.9,10
+2026-12-18,12:54,"East of Hokkaido, Japan",7.1,79.744
+2026-12-18,10:29,"48 km SE of San Pedro de Atacama, Chile",4.5,119.581
+2026-12-18,10:13,"296 km S of Sigatoka, Fiji",4.8,10
+2026-12-18,08:57,"180 km S of Lata, Solomon Islands",4.9,10
+2026-12-18,07:06,"76 km SSW of Ende, Indonesia",5.9,104.467
+2026-12-18,06:52,south of the Fiji Islands,4.6,523.549
+2026-12-18,04:21,"98 km WNW of Kirakira, Solomon Islands",4.8,59.617
+2026-12-18,03:45,"52 km ENE of Ossora, Russia",5.2,10
+2026-12-18,03:11,"59 km ENE of Ossora, Russia",5.2,10
+2026-12-18,01:40,"277 km SSW of Ambon, Indonesia",4.5,10
+2026-12-17,18:57,South Sandwich Islands region,4.8,103.648
+2026-12-17,16:53,"Bonin Islands, Japan region",4.5,511.107
+2026-12-17,15:42,"94 km N of Ruteng, Indonesia",4.8,10
+2026-12-17,14:36,"80 km N of Ruteng, Indonesia",5.1,13.121
+2026-12-17,10:25,"167 km SSE of King Cove, Alaska",4.8,10
+2026-12-17,09:27,"174 km SSE of Alo, Wallis and Futuna",4.7,418.973
+2026-12-17,08:18,south of Africa,5,10
+2026-12-16,23:36,"55 km ENE of Ossora, Russia",4.9,10
+2026-12-16,21:13,"Rat Islands, Aleutian Islands, Alaska",5.7,146
+2026-12-16,21:05,"58 km ENE of Ossora, Russia",4.6,10
+2026-12-16,20:49,"64 km NE of Ossora, Russia",4.9,10
+2026-12-16,17:27,"268 km SSW of Severo-Kuril’sk, Russia",4.8,62.788
+2026-12-16,11:51,"27 km E of Marihatag, Philippines",4.9,10
+2026-12-16,10:53,southeast of Easter Island,5.2,10
+2026-12-16,10:45,"22 km NNE of Sincik, Turkey",4.5,10
+2026-12-16,10:30,"198 km SSW of Panguna, Papua New Guinea",4.5,10
+2026-12-16,09:47,"277 km SSW of Severo-Kuril’sk, Russia",5,81.994
+2026-12-16,08:09,"3 km E of Kimbe, Papua New Guinea",4.6,106.562
+2026-12-16,05:59,"91 km SW of El Palmarcito, Mexico",5.4,47.581
+2026-12-16,04:53,"150 km ENE of Santa Cruz das Flores, Portugal",5,10
+2026-12-16,02:43,"120 km WSW of Santiago de Cao, Peru",4.5,35
+2026-12-16,02:03,south of the Fiji Islands,4.5,532.149
+2026-12-16,01:00,"Bonin Islands, Japan region",5.7,567.115
+2026-12-15,22:23,"27 km ESE of Lata, Solomon Islands",4.5,104.066
+2026-12-15,21:54,south of the Kermadec Islands,4.5,35
+2026-12-15,20:50,"181 km SW of Nikolski, Alaska",4.6,10
+2026-12-15,19:23,"140 km NW of Tobelo, Indonesia",4.6,78.919
+2026-12-15,19:12,"24 km NW of Norsup, Vanuatu",5.3,34.061
+2026-12-15,18:54,"92 km SE of Gul’cha, Kyrgyzstan",4.7,10
+2026-12-15,17:52,"Bonin Islands, Japan region",4.8,10
+2026-12-15,17:50,"48 km SE of Boyuibe, Bolivia",4.5,556.13
+2026-12-15,15:26,"40 km W of Palaióchora, Greece",4.5,48.9
+2026-12-15,14:11,South Sandwich Islands region,5.2,113.689
+2026-12-15,14:05,"271 km SSW of Pagar Alam, Indonesia",4.9,10
+2026-12-15,13:11,"3 km WNW of Nuing, Philippines",4.9,53.597
+2026-12-15,13:01,"6 km NW of Sarangani, Philippines",4.7,10.769
+2026-12-15,08:08,"48 km E of Ossora, Russia",4.8,27.735
+2026-12-15,06:43,"97 km WSW of Abra Pampa, Argentina",4.6,235.282
+2026-12-15,06:21,"52 km ENE of Ossora, Russia",5.3,10
+2026-12-15,05:15,"125 km WNW of Ternate, Indonesia",4.7,39.524
+2026-12-15,02:54,"68 km E of Ossora, Russia",4.8,10
+2026-12-15,02:25,"14 km W of Sarangani, Philippines",4.7,77.804
+2026-12-15,02:19,"161 km ESE of Taira, Japan",4.7,10
+2026-12-14,23:16,"285 km E of Levuka, Fiji",4.5,572.372
+2026-12-14,21:54,"267 km ESE of Attu Station, Alaska",4.5,10
+2026-12-14,21:03,Mid-Indian Ridge,4.8,10
+2026-12-14,20:42,east of the Kuril Islands,4.5,10
+2026-12-14,16:20,Mariana Islands region,4.6,62.416
+2026-12-14,14:53,"103 km SE of Vilyuchinsk, Russia",5.2,47.512
+2026-12-14,11:06,"31 km NNW of Bima, Indonesia",4.6,10
+2026-12-14,10:08,"46 km ENE of Ossora, Russia",5.7,10
+2026-12-14,09:00,Carlsberg Ridge,4.8,10
+2026-12-14,08:56,"211 km SSE of Tateyama, Japan",4.8,52.915
+2026-12-14,08:49,"45 km W of San Agustín de Valle Fértil, Argentina",4.6,10
+2026-12-14,07:01,"98 km NW of Amagi, Japan",4.5,142.702
+2026-12-14,06:41,"236 km E of Inhambane, Mozambique",4.9,10
+2026-12-14,04:55,"108 km WNW of Gizo, Solomon Islands",5.1,95.477
+2026-12-14,03:07,South Sandwich Islands region,4.9,10
+2026-12-14,02:09,"79 km ENE of Hihifo, Tonga",5.1,10
+2026-12-13,22:09,"5 km NE of San Andrés Paxtlán, Mexico",5.1,10
+2026-12-13,22:03,"22 km ENE of Bagacay, Philippines",4.5,76.991
+2026-12-13,21:13,"75 km ENE of Dingxi, China",5.4,10
+2026-12-13,19:45,"266 km ESE of Attu Station, Alaska",5.4,10
+2026-12-13,18:15,"144 km ESE of Kimbe, Papua New Guinea",5.1,10
+2026-12-13,17:13,"150 km W of Houma, Tonga",4.8,232.822
+2026-12-13,16:53,"19 km WNW of Ōtsuchi, Japan",4.7,66.052
+2026-12-13,13:27,"43 km NNW of Malfa, Italy",4.7,299.118
+2026-12-13,13:06,"253 km NNE of Lospalos, Timor Leste",4.5,304.53
+2026-12-13,12:41,"24 km WSW of Ovalle, Chile",4.6,58.105
+2026-12-13,10:34,"110 km SW of Brisas Barra de Suchiate, Mexico",4.5,10
+2026-12-13,08:55,"212 km ESE of Yigo Village, Guam",5,10
+2026-12-13,08:39,"15 km SW of Lata, Solomon Islands",5.1,10
+2026-12-13,07:52,"64 km SW of Merizo Village, Guam",4.6,6.987
+2026-12-13,06:06,"69 km SSE of Amahai, Indonesia",4.5,111.822
+2026-12-13,04:16,"96 km ENE of Barcelona, Philippines",4.6,10
+2026-12-13,01:51,"28 km SSW of Mendi, Papua New Guinea",4.9,10
+2026-12-13,01:15,Mariana Islands region,5,150.117
+2026-12-13,00:32,"36 km WNW of Ollagüe, Chile",4.5,137.114
+2026-12-12,21:52,south of the Fiji Islands,5,503.993
+2026-12-12,21:22,"132 km WSW of Nikolski, Alaska",4.8,50.869
+2026-12-12,20:37,"41 km WSW of Panguna, Papua New Guinea",4.9,124.717
+2026-12-12,19:38,"268 km NW of Abepura, Indonesia",4.5,10
+2026-12-12,16:57,"54 km S of Shikotan, Russia",4.6,51.439
+2026-12-12,16:47,west of Macquarie Island,4.5,10
+2026-12-12,16:16,"173 km N of Lospalos, Timor Leste",4.5,388.992
+2026-12-12,15:35,"196 km NNW of Houma, Tonga",4.9,272.081
+2026-12-12,14:02,Reykjanes Ridge,4.8,10
+2026-12-12,13:44,Reykjanes Ridge,4.8,10
+2026-12-12,13:09,Reykjanes Ridge,5.2,10
+2026-12-12,11:20,"187 km NW of Tobelo, Indonesia",5.5,37.381
+2026-12-12,11:17,"124 km ESE of Madimba, Tanzania",5.2,10
+2026-12-12,09:27,"9 km SSE of Bukid, Philippines",5,204.392
+2026-12-12,08:17,"179 km NW of Tobelo, Indonesia",4.6,46.577
+2026-12-12,07:59,"29 km SW of San Luqueño, Mexico",4.8,81.949
+2026-12-12,07:01,"16 km NE of Severo-Vostotchnyi Bank, Azerbaijan",4.7,38.476
+2026-12-12,03:25,"247 km SSW of Cilacap, Indonesia",4.6,10
+2026-12-12,01:20,"178 km NW of Tobelo, Indonesia",5,35
+2026-12-12,00:38,Mauritius - Reunion region,4.7,10
+2026-12-11,19:02,"145 km S of Isangel, Vanuatu",4.7,35
+2026-12-11,16:24,"120 km SSE of Sarangani, Philippines",4.9,88.826
+2026-12-11,15:53,"104 km E of Tomioka, Japan",5,29.626
+2026-12-11,14:39,"93 km WSW of Challapata, Bolivia",4.6,208.337
+2026-12-11,13:38,south of the Fiji Islands,4.5,557.581
+2026-12-11,13:20,"238 km W of Adak, Alaska",5.1,10
+2026-12-11,12:58,"77 km ENE of Mutsu, Japan",5,88.951
+2026-12-11,07:40,"57 km E of Onagawa Chō, Japan",4.8,53.44
+2026-12-11,05:46,"16 km ESE of Shi Yomi, India",4.8,10
+2026-12-11,05:00,"8 km NNW of Minto, Alaska",5.2,5
+2026-12-11,03:11,south of the Fiji Islands,4.6,601.711
+2026-12-11,02:17,"81 km S of Panguna, Papua New Guinea",5,35
+2026-12-11,01:44,Kuril Islands,4.5,10
+2026-12-10,21:21,"16 km ENE of Caraballeda, Venezuela",4.6,10
+2026-12-10,18:01,"296 km S of Aqqan, China",4.7,10
+2026-12-10,16:56,"46 km NW of San Antonio de los Cobres, Argentina",4.7,201.421
+2026-12-10,16:22,"Pulau Pulau Tanimbar, Indonesia",5.1,10
+2026-12-10,13:16,"110 km E of Gualaquiza, Ecuador",4.9,10
+2026-12-10,11:04,"289 km ESE of Levuka, Fiji",4.5,504.956
+2026-12-10,07:42,"188 km W of Abepura, Indonesia",4.5,43.006
+2026-12-10,07:39,"270 km ESE of Attu Station, Alaska",4.9,10
+2026-12-10,05:09,"225 km NW of Port-Olry, Vanuatu",4.9,10
+2026-12-10,02:56,"42 km SW of Sigli, Indonesia",4.5,10
+2026-12-10,02:07,"121 km WNW of Hihifo, Tonga",5.1,273.043
+2026-12-10,00:17,"12 km SE of Kíssamos, Greece",4.5,10
+2026-12-09,23:45,"Kermadec Islands, New Zealand",5,10
+2026-12-09,22:28,"59 km W of Pizarro, Colombia",4.5,10
+2026-12-09,21:41,"32 km S of Kimbe, Papua New Guinea",5.1,97.338
+2026-12-09,20:21,"80 km SSW of Lakatoro, Vanuatu",4.6,10
+2026-12-09,18:01,"61 km SSW of Trenggalek, Indonesia",5,64.449
+2026-12-09,17:56,"Rat Islands, Aleutian Islands, Alaska",4.6,16.998
+2026-12-09,17:32,"79 km SE of Phek, India",4.6,106.585
+2026-12-09,16:47,southeast of the Loyalty Islands,4.5,86.874
+2026-12-09,16:07,"22 km ENE of Calingasta, Argentina",4.5,117.509
+2026-12-09,14:49,western Indian-Antarctic Ridge,5.9,10
+2026-12-09,14:26,south of the Fiji Islands,4.5,510.008
+2026-12-09,12:03,"133 km SW of Bandar Lampung, Indonesia",4.5,38.138
+2026-12-09,11:10,"121 km ENE of Murghob, Tajikistan",4.5,144.987
+2026-12-09,11:07,"268 km SSE of Tabiauan, Philippines",5.3,544.101
+2026-12-09,09:54,"154 km WSW of Tual, Indonesia",4.6,35
+2026-12-09,09:08,"25 km SSW of Lae, Papua New Guinea",5.1,24.326
+2026-12-09,07:08,"11 km E of Mugur-Aksy, Russia",4.5,10
+2026-12-09,04:04,"42 km NNW of Güiria, Venezuela",4.6,108.496
+2026-12-08,22:13,"272 km SE of Attu Station, Alaska",5.1,10
+2026-12-08,21:06,Carlsberg Ridge,4.5,10
+2026-12-08,20:51,Carlsberg Ridge,4.7,10
+2026-12-08,20:10,"82 km SE of Gorontalo, Indonesia",4.6,159.498
+2026-12-08,14:06,"148 km S of Severo-Kuril’sk, Russia",4.5,51.084
+2026-12-08,11:59,"11 km SW of Camargo, Bolivia",4.5,325.13
+2026-12-08,11:07,"17 km S of Neochórion, Greece",4.6,10
+2026-12-08,05:55,"162 km NE of Lospalos, Timor Leste",5,140.685
+2026-12-08,05:12,"128 km SSW of Kokopo, Papua New Guinea",4.9,66.655
+2026-12-08,05:06,"91 km SSE of Hihifo, Tonga",4.6,10
+2026-12-08,04:18,"174 km NNW of Sola, Vanuatu",4.9,208.9
+2026-12-08,01:28,"180 km SE of Hihifo, Tonga",5,10
+2026-12-08,01:03,"18 km NNE of Labuan Lombok, Indonesia",5,10
+2026-12-07,15:23,"126 km NNE of Caluula, Somalia",4.7,10
+2026-12-07,14:51,"38 km NW of Ruteng, Indonesia",4.5,10
+2026-12-07,14:34,"115 km NNE of Caluula, Somalia",4.5,10
+2026-12-07,14:16,"132 km NNE of Caluula, Somalia",4.5,10
+2026-12-07,13:12,"124 km ENE of Diego de Almagro, Chile",5,112.638
+2026-12-07,13:02,Pacific-Antarctic Ridge,4.5,10
+2026-12-07,12:22,"6 km SE of Jovellar, Philippines",4.5,149.764
+2026-12-07,12:14,"91 km ESE of Madang, Papua New Guinea",4.7,92.145
+2026-12-07,11:08,"179 km NW of Port-Olry, Vanuatu",4.9,10
+2026-12-07,07:10,"71 km S of Gorontalo, Indonesia",4.6,127.828
+2026-12-07,05:57,"15 km SSE of Nakashibetsu, Japan",4.5,112.962
+2026-12-07,04:09,"108 km SSE of Lata, Solomon Islands",4.8,35
+2026-12-07,03:00,"249 km E of Levuka, Fiji",4.9,571.167
+2026-12-07,01:08,"6 km WNW of Santa Ana Huista, Guatemala",5,226.58
+2026-12-06,22:22,"120 km NNE of Cabodiongan, Philippines",4.6,10
+2026-12-06,19:50,"75 km SSE of Vilyuchinsk, Russia",4.8,75.898
+2026-12-06,19:26,"123 km ENE of Turpan, China",4.9,10
+2026-12-06,18:31,west of the Galapagos Islands,5,10
+2026-12-06,17:33,"57 km NW of Baa, Indonesia",5.2,55.58
+2026-12-06,16:17,Antarctic Peninsula,4.7,10
+2026-12-06,13:50,"54 km NNW of Pante Makasar, Timor Leste",4.6,119.024
+2026-12-06,13:24,"266 km ESE of Attu Station, Alaska",4.7,10
+2026-12-06,12:47,"256 km ESE of Tadine, New Caledonia",5.2,10
+2026-12-06,12:21,D'Entrecasteaux Islands region,5.5,10
+2026-12-06,12:17,D'Entrecasteaux Islands region,4.8,10
+2026-12-06,11:40,D'Entrecasteaux Islands region,4.9,10
+2026-12-06,10:00,Fiji region,4.8,578.137
+2026-12-06,09:12,"294 km SW of Gizo, Solomon Islands",4.6,10
+2026-12-06,07:15,"98 km N of Baukau, Timor Leste",4.5,10.147
+2026-12-06,06:03,"112 km NNE of Bangkalan, Indonesia",5.6,574.443
+2026-12-05,22:23,"87 km WSW of Modisi, Indonesia",4.5,115.782
+2026-12-05,21:55,"92 km SW of Contamana, Peru",4.7,10
+2026-12-05,21:36,Southwest Indian Ridge,4.7,10
+2026-12-05,20:28,"103 km NNE of Tatsugō, Japan",4.6,74.381
+2026-12-05,19:22,south of the Kermadec Islands,4.8,10
+2026-12-05,15:45,"83 km SSE of Mil’kovo, Russia",4.5,132.254
+2026-12-05,13:55,"96 km SE of Ozernovskiy, Russia",4.9,56.238
+2026-12-05,13:06,"237 km SSE of Sarangani, Philippines",4.8,10
+2026-12-05,12:46,"55 km NNE of Tocopilla, Chile",4.6,76.261
+2026-12-05,10:40,"35 km SSE of San Mateo del Mar, Mexico",4.7,50.527
+2026-12-05,10:23,South Sandwich Islands region,4.6,10
+2026-12-05,09:17,South Sandwich Islands region,4.7,106.764
+2026-12-05,09:12,"18 km W of Palora, Ecuador",4.5,150.264
+2026-12-05,09:03,"6 km SE of Pondaguitan, Philippines",4.5,70.06
+2026-12-05,07:12,"141 km S of Severo-Kuril’sk, Russia",4.5,37.006
+2026-12-05,05:49,southern East Pacific Rise,6,10
+2026-12-05,04:15,"77 km ESE of Pangai, Tonga",4.9,10
+2026-12-05,03:36,"232 km E of Lospalos, Timor Leste",4.7,10
+2026-12-05,02:36,"77 km SSW of Severo-Kuril’sk, Russia",4.5,80.49
+2026-12-04,22:15,Fiji region,6.4,571
+2026-12-04,21:37,"35 km SSW of Rangkasbitung, Indonesia",4.5,66.839
+2026-12-04,18:30,Prince Edward Islands region,5,10
+2026-12-04,13:29,"110 km SE of Gizo, Solomon Islands",4.5,10
+2026-12-04,12:47,"113 km WNW of Lata, Solomon Islands",5.3,10
+2026-12-04,11:07,west of Macquarie Island,5.1,10
+2026-12-04,09:18,South Sandwich Islands region,4.9,10
+2026-12-04,03:23,"121 km S of Unalaska, Alaska",5.4,17.493
+2026-12-04,02:44,"120 km ENE of Hihifo, Tonga",4.8,10
+2026-12-03,21:37,"274 km ESE of Attu Station, Alaska",4.8,10
+2026-12-03,19:25,"84 km WSW of Buala, Solomon Islands",4.7,94.189
+2026-12-03,18:07,southeast Indian Ridge,4.8,10
+2026-12-03,17:42,"6 km NW of Ave María, Panama",5,10
+2026-12-03,16:03,Tonga region,4.9,10
+2026-12-03,14:46,northern Mid-Atlantic Ridge,4.6,10
+2026-12-03,14:15,northern Mid-Atlantic Ridge,4.7,10
+2026-12-03,12:01,"21 km ESE of Tosya, Turkey",5.4,10
+2026-12-03,11:32,"64 km NNW of Ende, Indonesia",5.3,10
+2026-12-03,10:59,"262 km WSW of Adak, Alaska",5.7,17.966
+2026-12-03,09:41,"147 km WSW of Puerto Madero, Mexico",4.8,10
+2026-12-03,08:54,Mariana Islands region,4.9,52.292
+2026-12-03,07:10,"65 km SW of Panguna, Papua New Guinea",4.5,33.211
+2026-12-03,02:57,southeast of Easter Island,5.6,10
+2026-12-03,02:21,"48 km NNE of Eimeo, Australia",4.9,10
+2026-12-02,23:47,south of the Kermadec Islands,4.6,71.488
+2026-12-02,21:47,"239 km WSW of Adak, Alaska",4.9,10
+2026-12-02,20:07,"192 km NW of Tobelo, Indonesia",5.4,10
+2026-12-02,19:05,"166 km SSW of ‘Ohonua, Tonga",5.1,35
+2026-12-02,18:20,southern Mid-Atlantic Ridge,5.1,10
+2026-12-02,17:45,"30 km S of Mulatupo, Panama",5,10
+2026-12-02,16:51,West Chile Rise,5.1,10
+2026-12-02,15:59,"196 km NW of Tobelo, Indonesia",5.3,35
+2026-12-02,15:48,"54 km NE of Yigo Village, Guam",4.5,109.831
+2026-12-02,15:46,"64 km N of Chickaloon, Alaska",4.6,51.7
+2026-12-02,14:13,northern Mid-Atlantic Ridge,4.6,10
+2026-12-02,13:17,"22 km W of Pariaman, Indonesia",5,89.57
+2026-12-02,11:07,"42 km SE of Severo-Kuril’sk, Russia",5.2,76.608
+2026-12-02,10:33,"81 km NW of Ternate, Indonesia",4.5,81.644
+2026-12-02,10:30,"75 km ESE of Kitaibaraki, Japan",4.5,35
+2026-12-02,10:01,"229 km E of Kuril’sk, Russia",5,43.124
+2026-12-02,07:01,"51 km NW of Isangel, Vanuatu",4.6,157.128
+2026-12-02,06:43,"264 km WSW of Adak, Alaska",4.5,10
+2026-12-02,06:28,"264 km WSW of Adak, Alaska",5.1,10
+2026-12-02,06:02,"66 km N of Isangel, Vanuatu",5.2,237.999
+2026-12-02,05:09,"9 km NW of Point MacKenzie, Alaska",4.8,38.1
+2026-12-02,04:10,"176 km S of Severo-Kuril’sk, Russia",4.8,23.238
+2026-12-02,03:18,"54 km WNW of Kirakira, Solomon Islands",4.6,81.476
+2026-12-02,02:58,"153 km E of Kuril’sk, Russia",4.7,81.174
+2026-12-02,02:57,"33 km WSW of Nanwalek, Alaska",5.2,69.7
+2026-12-02,02:15,"277 km ESE of Attu Station, Alaska",4.5,10
+2026-12-02,01:06,"19 km SSW of Hihifo, Tonga",4.7,104.187
+2026-12-02,00:24,"20 km WNW of Tyrma, Russia",4.7,10
+2026-12-01,22:04,"179 km N of Hicks Bay, New Zealand",4.5,10
+2026-12-01,21:55,"178 km N of Hicks Bay, New Zealand",4.8,10
+2026-12-01,18:02,"151 km N of Hihifo, Tonga",4.5,10
+2026-12-01,15:59,"Rat Islands, Aleutian Islands, Alaska",4.8,9.219
+2026-12-01,15:27,"13 km ESE of Bagadó, Colombia",4.6,111.631
+2026-12-01,12:52,"74 km S of Shikotan, Russia",4.6,35
+2026-12-01,12:11,"174 km W of Gorontalo, Indonesia",4.8,156.297
+2026-12-01,11:14,northern Mid-Atlantic Ridge,4.7,10
+2026-12-01,09:56,"46 km ESE of Īlām, Iran",4.9,10
+2026-12-01,09:26,south of the Fiji Islands,4.6,590.381
+2026-12-01,08:03,"25 km NW of Albardón, Argentina",4.6,102.239
+2026-12-01,07:20,"19 km NNW of Maliana, Timor Leste",4.8,10
+2026-12-01,01:31,"57 km NE of Camiña, Chile",4.6,125.871
+2026-11-30,23:39,"267 km SE of Attu Station, Alaska",4.5,10
+2026-11-30,23:29,"103 km ESE of Pangai, Tonga",4.8,10
+2026-11-30,22:18,"32 km WSW of Vanimo, Papua New Guinea",4.7,20.648
+2026-11-30,21:52,South Sandwich Islands region,5,115.743
+2026-11-30,20:24,"271 km ESE of Attu Station, Alaska",5.2,10
+2026-11-30,20:07,"185 km SE of Hihifo, Tonga",4.6,10
+2026-11-30,19:17,"264 km ESE of Attu Station, Alaska",4.7,10
+2026-11-30,17:25,"233 km SSE of Isangel, Vanuatu",4.7,167.859
+2026-11-30,15:57,"293 km ESE of Attu Station, Alaska",4.5,10
+2026-11-30,15:50,"22 km WSW of Tiquisate, Guatemala",4.7,86.779
+2026-11-30,15:30,"277 km ESE of Attu Station, Alaska",4.5,10
+2026-11-30,15:16,"23 km NE of El Bolsón, Argentina",4.6,215.324
+2026-11-30,13:35,"3 km S of Nueva Palestina, Mexico",6.8,127
+2026-11-30,13:11,"269 km ESE of Attu Station, Alaska",4.5,10
+2026-11-30,12:59,"278 km ESE of Attu Station, Alaska",5,10
+2026-11-30,12:53,"273 km ESE of Attu Station, Alaska",5.2,10
+2026-11-30,10:47,"230 km ESE of Attu Station, Alaska",4.5,10
+2026-11-30,10:36,"68 km NNW of Yelizovo, Russia",4.5,190.872
+2026-11-30,10:33,northern Mid-Atlantic Ridge,5.3,10
+2026-11-30,10:32,"71 km NNE of Isangel, Vanuatu",4.8,293.082
+2026-11-30,07:48,"65 km NNW of Arthurs Point, New Zealand",4.6,10
+2026-11-30,07:45,"275 km ESE of Attu Station, Alaska",4.7,10
+2026-11-30,07:12,Kermadec Islands region,5.2,10
+2026-11-30,07:07,"275 km ESE of Attu Station, Alaska",4.5,9.158
+2026-11-30,07:04,"289 km ESE of Attu Station, Alaska",4.9,10
+2026-11-30,06:52,"287 km ESE of Attu Station, Alaska",5.4,10
+2026-11-30,06:36,"28 km ENE of Mungaa, Tanzania",4.5,10
+2026-11-30,06:25,"283 km ESE of Attu Station, Alaska",4.9,10
+2026-11-30,05:21,"286 km ESE of Attu Station, Alaska",5.3,10
+2026-11-30,05:21,"274 km SSE of Attu Station, Alaska",5.5,31
+2026-11-30,05:18,"Rat Islands, Aleutian Islands, Alaska",5,9.372
+2026-11-30,04:57,southeast of Easter Island,4.5,10
+2026-11-30,04:55,"270 km ESE of Attu Station, Alaska",4.8,10
+2026-11-30,04:36,"292 km ESE of Attu Station, Alaska",4.6,10
+2026-11-30,04:36,"273 km ESE of Attu Station, Alaska",4.7,10
+2026-11-30,03:51,"15 km S of Karluk, Alaska",4.6,28.4
+2026-11-30,03:47,"294 km ESE of Attu Station, Alaska",4.8,10
+2026-11-30,03:35,"279 km ESE of Attu Station, Alaska",5.4,10
+2026-11-30,03:25,south of the Fiji Islands,4.5,510.356
+2026-11-30,03:24,"282 km ESE of Attu Station, Alaska",4.6,10
+2026-11-30,03:18,"273 km ESE of Attu Station, Alaska",5.3,10
+2026-11-30,03:16,"Rat Islands, Aleutian Islands, Alaska",4.6,10.876
+2026-11-30,03:12,"282 km ESE of Attu Station, Alaska",5.8,10
+2026-11-30,03:07,"274 km ESE of Attu Station, Alaska",7.4,10
+2026-11-30,02:49,"186 km NW of Tobelo, Indonesia",4.7,49.076
+2026-11-30,02:48,"72 km NNW of Thang, India",5.1,41.175
+2026-11-29,21:48,"104 km ENE of Georgetown, Saint Helena",5,10
+2026-11-29,20:29,"173 km NW of Sola, Vanuatu",5.2,10
+2026-11-29,19:32,"8 km SSW of Bayano, Panama",4.6,10
+2026-11-29,17:12,south of the Kermadec Islands,4.6,35
+2026-11-29,17:04,"64 km NNW of Yelizovo, Russia",4.5,187.248
+2026-11-29,15:58,"19 km E of Port-Olry, Vanuatu",4.5,126.175
+2026-11-29,15:18,"57 km WSW of Modisi, Indonesia",4.5,139.089
+2026-11-29,11:44,"26 km SW of Ialibu, Papua New Guinea",4.5,10
+2026-11-29,08:38,"52 km WNW of Finschhafen, Papua New Guinea",4.6,76.125
+2026-11-29,07:34,central Mid-Atlantic Ridge,5.3,10
+2026-11-29,06:51,Prince Edward Islands region,5.3,10
+2026-11-29,06:15,Prince Edward Islands region,4.5,10
+2026-11-29,04:54,"180 km NW of Tobelo, Indonesia",5,35
+2026-11-29,04:17,"38 km WNW of Naha, Japan",5,40.735
+2026-11-29,04:14,"78 km SSW of Lakatoro, Vanuatu",5.1,10
+2026-11-29,02:27,"195 km N of Hicks Bay, New Zealand",5.1,10
+2026-11-29,01:30,"183 km NW of Tobelo, Indonesia",5.4,35
+2026-11-29,01:04,"152 km NW of Tobelo, Indonesia",4.5,35
+2026-11-28,23:31,"203 km E of Sola, Vanuatu",4.8,10
+2026-11-28,21:14,"184 km NW of Tobelo, Indonesia",5.2,27.12
+2026-11-28,21:12,"174 km NW of Tobelo, Indonesia",5.1,22.95
+2026-11-28,21:03,"177 km NW of Tobelo, Indonesia",5.2,35
+2026-11-28,20:20,"12 km ESE of Ambon, Indonesia",4.5,109.752
+2026-11-28,20:13,"56 km SSW of Watson Lake, Canada",5.1,10
+2026-11-28,19:41,"7 km WSW of Manhattan Beach, CA",4.5,12.75
+2026-11-28,19:25,,4.5,10
+2026-11-28,17:38,"191 km N of Hicks Bay, New Zealand",5.2,10
+2026-11-28,17:30,"5 km SW of Manhattan Beach, CA",5.01,12.82
+2026-11-28,17:10,"184 km N of Hicks Bay, New Zealand",5.5,10
+2026-11-28,16:30,south of the Kermadec Islands,4.5,10
+2026-11-28,13:15,"60 km NNW of Yelizovo, Russia",6.7,191
+2026-11-28,11:07,"43 km S of Tobelo, Indonesia",4.7,154.58
+2026-11-28,09:16,"136 km E of Neiafu, Tonga",4.6,10
+2026-11-28,08:30,"134 km WSW of Banda Aceh, Indonesia",4.5,37.308
+2026-11-28,02:55,"27 km NNW of Cuya, Chile",4.6,79.547
+2026-11-28,02:25,"83 km W of San Antonio de los Cobres, Argentina",5.2,170.352
+2026-11-28,01:36,"137 km NE of Bitung, Indonesia",4.6,80.229
+2026-11-28,01:17,"74 km NNW of Phôngsali, Laos",5.1,10
+2026-11-28,01:08,"172 km N of Hicks Bay, New Zealand",4.8,10
+2026-11-27,21:47,"Izu Islands, Japan region",4.5,10
+2026-11-27,12:48,"131 km WNW of Neiafu, Tonga",4.5,271.603
+2026-11-27,11:02,"182 km SSE of Vilyuchinsk, Russia",4.9,33.002
+2026-11-27,04:44,"Off the coast of Aisen, Chile",5,10
+2026-11-27,04:17,"150 km WNW of Tobelo, Indonesia",4.7,33.595
+2026-11-27,02:14,"14 km NE of Tasiilaq, Greenland",4.5,9.894
+2026-11-27,02:13,"88 km SSE of Sola, Vanuatu",5,10
+2026-11-27,00:07,"111 km SSE of Auki, Solomon Islands",5.1,65.709
+2026-11-26,19:33,"Bonin Islands, Japan region",5.1,84.412
+2026-11-26,16:18,"93 km SSE of Sarangani, Philippines",4.5,166.5
+2026-11-26,15:26,Revilla Gigedo Islands region,5.7,10
+2026-11-26,09:22,"265 km WNW of Houma, Tonga",5.2,493.861
+2026-11-26,09:08,"204 km S of Taliwang, Indonesia",5.5,15.139
+2026-11-26,09:00,"225 km S of Taliwang, Indonesia",4.8,10
+2026-11-26,03:30,"90 km SW of Puerto Madero, Mexico",4.6,10
+2026-11-26,02:09,"183 km N of Hicks Bay, New Zealand",5,10
+2026-11-26,01:48,"193 km N of Hicks Bay, New Zealand",5.2,10
+2026-11-25,23:26,"141 km NNE of Neiafu, Tonga",4.6,35
+2026-11-25,23:20,"99 km NNE of Neiafu, Tonga",4.6,35
+2026-11-25,21:32,"190 km N of Hicks Bay, New Zealand",4.6,10
+2026-11-25,20:48,"134 km SSE of Lata, Solomon Islands",4.6,131.325
+2026-11-25,18:59,"25 km WNW of Port-Vila, Vanuatu",4.6,51.413
+2026-11-25,18:07,"6 km WSW of Itháki, Greece",4.5,41.804
+2026-11-25,12:08,"71 km NNE of Luwuk, Indonesia",5.1,109.066
+2026-11-25,08:47,"77 km ESE of Hengchun, Taiwan",5.3,10
+2026-11-25,08:18,Mauritius - Reunion region,4.6,10
+2026-11-25,06:34,"179 km N of Hicks Bay, New Zealand",5.2,10
+2026-11-25,06:05,"181 km N of Hicks Bay, New Zealand",4.6,10
+2026-11-25,04:30,"174 km ESE of Kimbe, Papua New Guinea",4.7,10
+2026-11-25,01:38,Balleny Islands region,5.9,10
+2026-11-24,23:29,"1 km W of Cabatuan, Philippines",4.7,36.512
+2026-11-24,22:36,"52 km W of San Juan, Peru",4.5,10
+2026-11-24,21:11,"210 km WNW of Panguna, Papua New Guinea",5.1,10
+2026-11-24,20:27,"50 km SSW of Ovalle, Chile",4.5,47.435
+2026-11-24,16:40,"47 km SSE of Kushima, Japan",4.6,49.863
+2026-11-24,16:20,"179 km SSE of Vilyuchinsk, Russia",4.5,28.214
+2026-11-24,15:39,"14 km ESE of Güvercinlik, Turkey",4.7,10
+2026-11-24,13:22,"65 km W of Vallenar, Chile",4.8,46.889
+2026-11-24,11:55,"49 km NNW of Asan-Maina Village, Guam",4.9,154.858
+2026-11-24,11:51,"89 km WSW of Puerto Madero, Mexico",5.2,35
+2026-11-24,11:06,Mauritius - Reunion region,6.4,10
+2026-11-24,10:18,South Sandwich Islands region,4.7,10
+2026-11-24,07:40,"30 km NW of Kuqa, China",4.6,10
+2026-11-24,01:55,"9 km N of La Tronosa, Panama",4.5,14.206
+2026-11-24,01:32,"69 km WNW of Mangan, India",5.3,10
+2026-11-24,00:37,"113 km NNE of Lae, Papua New Guinea",4.5,166.39
+2026-11-24,00:34,Pacific-Antarctic Ridge,4.7,10
+2026-11-24,00:15,"66 km W of Tobelo, Indonesia",4.6,135.193
+2026-11-23,21:25,"122 km SSW of Merizo Village, Guam",4.6,35
+2026-11-23,15:10,South Sandwich Islands region,4.7,105.343
+2026-11-23,11:24,"206 km SSE of Tobi Village, Palau",4.8,10
+2026-11-23,10:39,"30 km SW of Finschhafen, Papua New Guinea",4.6,63.866
+2026-11-23,10:39,"49 km SW of Tyrma, Russia",4.7,9.949
+2026-11-23,09:35,Vanuatu region,4.5,652.232
+2026-11-23,08:10,"33 km NNW of Kuqa, China",4.7,10
+2026-11-23,08:01,west of Macquarie Island,5.5,10
+2026-11-23,07:36,"190 km NE of Lospalos, Timor Leste",5.4,135.935

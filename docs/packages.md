@@ -38,6 +38,22 @@ client fn main() {
 }
 ```
 
+## Named values
+
+Many Python functions have named values. They come after the others, like in Python:
+
+```naga
+import python json
+
+server fn main() {
+    print(json.dumps({"b": 1, "a": 2}, indent=4, sort_keys=true))
+}
+```
+
+Only functions from Python packages have these, called with a dot. For your own functions, give the values in order.
+
+pandas, numpy and matplotlib have [a page of their own](data.md).
+
 ## Sharing a project
 
 Share `naga.json`, not `naga_env`. Whoever gets it runs `naga install`, and has the same packages.

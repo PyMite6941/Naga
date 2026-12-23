@@ -1,0 +1,73 @@
+# pandas reads and counts, matplotlib draws a picture, and the page shows it. Get both with: naga install
+# The data is in the public domain: U.S. Geological Survey, https://earthquake.usgs.gov/earthquakes/feed/
+# It's a copy from 23 December 2026, with a month of earthquakes of size 4.5 or more
+import naga data
+import naga ui
+import python matplotlib.pyplot as plt
+import python pandas as pd
+
+server let quakes = pd.read_csv("data/earthquakes.csv", parse_dates=["day"])
+
+server fn strong(least: num) { return quakes[quakes["size"] >= least] }
+
+# "7 km SE of El Cacao, Panama" is in Panama. A table can be given back as it is
+server fn areas(least: num) {
+    let table = strong(least).dropna()
+    table = table.assign(area=table["place"].str.split(", ").str.get(-1))
+    let result = table.groupby("area").agg(["count", "max"])["size"]
+    return result.sort_values("count", ascending=false).head(8)
+}
+
+server fn days(least: num) { return strong(least).groupby("day")["size"].count() }
+
+server fn numbers(least: num) {
+    let table = strong(least)
+    return {"count": len(table), "middle": table["size"].median(), "deepest": table["depth"].max()}
+}
+
+server fn depths(least: num) {
+    let figure = plt.figure(figsize=[8, 3.2], layout="constrained")
+    let part = figure.add_subplot()
+    part.hist(strong(least)["depth"], bins=40, color="#257de0")
+    part.set_xlabel("depth in km")
+    part.set_ylabel("earthquakes")
+    part.spines[["top", "right"]].set_visible(false)
+    return data.picture(figure)
+}
+
+client class App extends ui.Window {
+    let least = ui.Choice("Size", ["4.5 or more", "5 or more", "6 or more"])
+    let count = ui.Number("Earthquakes")
+    let middle = ui.Number("Middle size")
+    let deepest = ui.Number("Deepest", 0, "km")
+    let days = ui.LineChart("Each day", [])
+    let areas = ui.Table()
+    let depths = ui.Picture(null, "How many earthquakes there were at each depth")
+
+    fn init() {
+        super.init("Earthquakes")
+        self.least.changed = self.update
+        self.add(self.least)
+        self.add(<ui.Row>{[self.count, self.middle, self.deepest]}</ui.Row>)
+        self.add(self.days)
+        self.add(<ui.Card title="How deep">{self.depths}</ui.Card>)
+        self.add(<ui.Card title="Where">{self.areas}</ui.Card>)
+        self.update()
+    }
+
+    fn update() {
+        let least = {"4.5 or more": 4.5, "5 or more": 5, "6 or more": 6}[self.least.value()]
+        let found = numbers(least)
+        self.count.value = found["count"]
+        self.middle.value = found["middle"]
+        self.deepest.value = found["deepest"]
+        self.days.rows = days(least)
+        self.areas.rows = areas(least)
+        self.depths.source = depths(least)
+    }
+}
+
+client fn main() {
+    let app = App()
+    app.open()
+}

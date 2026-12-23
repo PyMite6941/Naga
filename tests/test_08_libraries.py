@@ -58,7 +58,7 @@ def test_only_what_is_used_is_included(folder):
 @pytest.mark.parametrize(
     "source, words",
     [
-        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, files, internet, json, math, random, search, system, time, ui, window"]),
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, files, internet, json, math, random, search, system, time, ui, window"]),
         ("import naga shapes\nserver fn main() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
         ("import naga shapes\nserver fn main() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
         ("import naga shapes\nserver fn main() { print(shapes) }", ["line 2", "is a library"]),
@@ -79,7 +79,7 @@ def test_mistakes(folder, source, words):
     fails(source, *words, folder=folder)
 
 
-@pytest.mark.parametrize("name", ["accounts", "ai", "files", "internet", "json", "math", "random", "search", "system", "time", "window"])
+@pytest.mark.parametrize("name", ["accounts", "ai", "data", "files", "internet", "json", "math", "random", "search", "system", "time", "window"])
 def test_naga_libraries_have_no_mistakes(name):
     compile_source(f"import naga {name}{MAIN}")
 

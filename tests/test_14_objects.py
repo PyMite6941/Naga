@@ -340,7 +340,7 @@ def test_new_projects(naga, tmp_path):
     assert "no kind called 'game'" in run(naga, "new", "a", "game", folder=tmp_path)[1]
     for bad in ("../a", "a/b", "C:x", "-a", "a?", "a."):
         assert "can't be a folder's name" in run(naga, "new", bad, folder=tmp_path)[1], bad
-    for kind in ("app", "ai", "python", "terminal"):
+    for kind in ("app", "ai", "python", "data", "terminal"):
         out, problems = run(naga, "new", "my " + kind, kind, folder=tmp_path)
         assert not problems and 'cd "my ' + kind in out
         project = tmp_path / ("my " + kind)

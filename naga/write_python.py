@@ -8,7 +8,7 @@ from naga.runtime import PYTHON, PYTHON_SERVER
 
 HELPERS = {
     "//": "_floor", "in": "_has", "+=": "_grow", "+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "%": "_mod",
-    "==": "_eq", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
+    "==": "_eq", "!=": "_ne", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
 }  # fmt: skip
 
 
@@ -67,9 +67,15 @@ def calls_in(item, found):
     return found
 
 
+def is_terminal(functions):
+    return any(item[3] == "main" and item[2] == "server" for item in functions)
+
+
 def write_python(tree):
     _, _, imports, functions, shared, classes = tree
     lines = ["# Made by the Naga compiler. Change the .naga file, not this one.", PYTHON]
+    if not is_terminal(functions) and any(kind == "import_python" for kind, *_ in imports):
+        lines.append('__import__("os").environ.setdefault("MPLBACKEND", "Agg")  # pictures go to the page, not into a window')
     lines += [f"import {package} as {mangle(alias)}" for kind, _, package, alias in imports if kind == "import_python"]
     changeable = {item[3] for item in shared if item[2] != "client"}
     for item in functions:
@@ -183,7 +189,7 @@ def statement(item, depth):
     if kind == "every":
         return [space + "pass"]
     if kind == "type":
-        return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2]}")']
+        return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2].rstrip(".")}")']
     if kind == "expr":
         return [space + expr(item[2])]
     return [space + kind]
@@ -228,16 +234,18 @@ def expr(item):
         # Brackets because 5.real is not valid Python
         box = f"({expr(item[2])})" if item[2][0] == "num" else expr(item[2])
         return f"{box}.{item[3]}"
+    if kind == "named":
+        return f"{item[2]}={expr(item[3])}"
     if kind == "call":
         function = item[2]
         if function[0] == "attr" and function[2][0] == "name" and len(function[2]) == 4:
             above = ", ".join(["self_", *map(expr, item[3])])
             return f"{function[2][3]}.{function[3]}({above})"
+        if item[3] and item[3][-1][0] == "named":
+            return f"_named({expr(function[2])}).{function[3]}({', '.join(map(expr, item[3]))})"
         is_builtin = function[0] == "name" and function[2] in BUILTINS
         name = "_" + function[2] if is_builtin else expr(function)
         return f"{name}({', '.join(map(expr, item[3]))})"
     if item[2] in ("and", "or"):
         return f"({expr(item[3])} {item[2]} {expr(item[4])})"
-    if item[2] == "!=":
-        return f"(not _eq({expr(item[3])}, {expr(item[4])}))"
     return f"{HELPERS[item[2]]}({expr(item[3])}, {expr(item[4])})"

@@ -124,6 +124,15 @@ Only for server code.
 | `files.save(path, data)` | saves a list or dictionary |
 | `files.exists(path)`, `files.names(folder)`, `files.delete(path)` | what they say |
 
+## data
+
+Only for server code. It turns what Python's data packages make into values for Naga. [Data science](data.md) has examples.
+
+| | |
+|---|---|
+| `data.rows(table)` | a pandas or polars table as a list of dictionaries, or a column as a list |
+| `data.picture(figure)` | a matplotlib picture as text, for `ui.Picture` |
+
 ## internet
 
 Only for server code.

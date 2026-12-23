@@ -64,7 +64,7 @@ def call_server(text, calls):
     results = []
     for name, values in calls:
         try:
-            results.append(["ok", json.loads(json.dumps(space[name + "_"](*values)))])
+            results.append(["ok", json.loads(json.dumps(space[name + "_"](*values), default=space["_pack"]))])
         except Exception as problem:
             results.append(["error", str(problem)])
     return results

@@ -64,3 +64,18 @@ func holdFile(path string) bool {
 	_, err = syscall.CreateFile(name, syscall.GENERIC_WRITE, 0, nil, syscall.CREATE_ALWAYS, deleteAtEnd, 0)
 	return err != inUse && err != syscall.ERROR_ACCESS_DENIED
 }
+
+// Old Windows terminals need to be told about colours
+func showColours(out *os.File) bool {
+	const colours = 4
+	var mode uint32
+	handle := syscall.Handle(out.Fd())
+	if syscall.GetConsoleMode(handle, &mode) != nil {
+		return false
+	}
+	if mode&colours != 0 {
+		return true
+	}
+	done, _, _ := kernel.NewProc("SetConsoleMode").Call(uintptr(handle), uintptr(mode|colours))
+	return done != 0
+}

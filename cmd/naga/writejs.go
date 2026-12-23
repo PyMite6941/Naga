@@ -78,14 +78,14 @@ func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__"
 
 type jsWriter struct {
 	servers   map[string]*Item
-	classes   map[string]bool
+	classes   map[string]*Item
 	live      map[string]bool
 	temporary int
 	out       strings.Builder
 }
 
 func writeJS(tree *Tree, packages []string) string {
-	w := &jsWriter{classes: map[string]bool{}, servers: map[string]*Item{}, live: map[string]bool{}}
+	w := &jsWriter{classes: map[string]*Item{}, servers: map[string]*Item{}, live: map[string]bool{}}
 	for _, name := range liveNames(tree) {
 		w.live[name] = true
 	}
@@ -113,7 +113,7 @@ func writeJS(tree *Tree, packages []string) string {
 	lines = append(lines, own("runtime/helpers.js"), own("runtime/page.js"))
 	drawn, lets := false, []string{}
 	for _, item := range tree.classes {
-		w.classes[item.name] = true
+		w.classes[item.name] = item
 		drawn = drawn || item.side == "client"
 	}
 	for _, item := range inOrder(tree.classes) {
@@ -297,7 +297,7 @@ func (w *jsWriter) statement(n *Node, space string) {
 		w.block(n.other, deeper)
 		w.line(space, "}")
 	case nType:
-		w.line(space, "_need_type(", mangle(n.text), `, "`, n.typ, `", "`, n.text, `");`)
+		w.line(space, "_need_type(", mangle(n.text), `, "`, n.typ, `", "`, strings.TrimSuffix(n.text, "."), `");`)
 	case nExpr:
 		text := w.expr(n.a)
 		// A line starting with { would be read as a block
@@ -386,6 +386,10 @@ func (w *jsWriter) expr(n *Node) string {
 			parts[2] = w.expr(n.c)
 		}
 		return "_slice(" + strings.Join(parts, ", ") + ")"
+	case nTag:
+		return w.tag(n)
+	case nHandler:
+		return w.handler(n.a)
 	case nMine:
 		return "_mine(" + w.expr(n.a) + ")"
 	case nAttr:
@@ -403,7 +407,7 @@ func (w *jsWriter) expr(n *Node) string {
 			if _, found := builtins[n.a.text]; found {
 				return "_" + n.a.text + "(" + arguments + ")"
 			}
-			if w.classes[n.a.text] {
+			if w.classes[n.a.text] != nil {
 				return "(await _new(" + mangle(n.a.text) + ", [" + arguments + "]))"
 			}
 			if w.servers[n.a.text] != nil {

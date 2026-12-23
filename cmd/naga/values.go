@@ -289,6 +289,15 @@ func neg(th *Thread, a Value) Value {
 	return number(-a.n)
 }
 
+// A whole column compared with something is a column again
+func compareInPython(th *Thread, symbol string, a, b Value) Value {
+	name := helperNames[symbol]
+	if symbol == "!=" {
+		name = "_ne"
+	}
+	return th.python("help", name, a, b)
+}
+
 func compare(th *Thread, symbol string, a, b Value) bool {
 	order := 0
 	if a.p == nil && b.p == nil {
@@ -303,7 +312,7 @@ func compare(th *Thread, symbol string, a, b Value) bool {
 		return a.n >= b.n
 	}
 	if isPython(a) || isPython(b) {
-		return th.python("help", helperNames[symbol], a, b).n != 0
+		return isTrue(th, compareInPython(th, symbol, a, b))
 	}
 	x, left := a.p.(string)
 	y, right := b.p.(string)
@@ -343,7 +352,7 @@ func equal(th *Thread, a, b Value, depth int) bool {
 		}
 	}
 	if isPython(a) || isPython(b) {
-		return th.python("help", "_eq", a, b).n != 0
+		return th.python("help", "_equal", a, b).n != 0
 	}
 	switch x := a.p.(type) {
 	case nullKind:

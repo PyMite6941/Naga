@@ -2,10 +2,102 @@
 let _parent = null; // where a live block puts things, or null for the page itself
 function _element(tag, text, parent = _parent ?? document.body) {
     const element = document.createElement(tag);
-    element.textContent = text; // never innerHTML, so text can't run as code
+    if (text.includes("\x1b")) _paint(element, text);
+    else element.textContent = text; // never innerHTML, so text can't run as code
     parent.append(element);
     return element;
 }
+// Text can have colours in it, written like \[red] in Naga. It's never read as HTML, so it can't run as code
+const _colours = {
+    31: "light-dark(#c62828, #ff7b72)", 32: "light-dark(#1a7f37, #56d364)", 33: "light-dark(#8a6100, #e3b341)", 34: "light-dark(#0b5cd5, #79c0ff)",
+    35: "light-dark(#7b3fd1, #d2a8ff)", 36: "light-dark(#0b7285, #56d4dd)", 90: "light-dark(#666666, #9c9c9c)", 97: "#ffffff", 30: "#000000",
+    "38;5;208": "light-dark(#b34700, #ffa657)", "38;5;213": "light-dark(#bf2a7a, #ff9bce)",
+};
+function _paint(element, text) {
+    if (!text.includes("\x1b")) {
+        element.append(text);
+        return;
+    }
+    const style = {};
+    text.split(/\x1b\[([\d;]*)m/).forEach((part, i) => {
+        if (i % 2 === 0) {
+            if (part === "") return;
+            const piece = document.createElement("span");
+            piece.append(part);
+            Object.assign(piece.style, style);
+            element.append(piece);
+        } else if (part === "1" || part === "22") style.fontWeight = part === "1" ? "bold" : "";
+        else if (part === "3" || part === "23") style.fontStyle = part === "3" ? "italic" : "";
+        else if (part === "4" || part === "24") style.textDecoration = part === "4" ? "underline" : "";
+        else if (part === "0" || part === "") for (const word of Object.keys(style)) style[word] = "";
+        else if (part.startsWith("38;2;")) style.color = `rgb(${part.slice(5).replaceAll(";", " ")})`;
+        else style.color = _colours[part] ?? "";
+    });
+}
+
+// <tags> in the code
+const _svg = new Set(("svg g path circle rect line polyline polygon ellipse text tspan textPath defs linearGradient radialGradient stop "
+    + "clipPath mask pattern marker use symbol foreignObject").split(" "));
+function _tag(name, given, children) {
+    const element = _svg.has(name) ? document.createElementNS("http://www.w3.org/2000/svg", name) : document.createElement(name);
+    for (const word of Object.keys(given)) {
+        if (/^on/i.test(word)) _listen(element, word.slice(2).toLowerCase(), given[word]);
+        else _put_attribute(element, word, given[word]);
+    }
+    // What show makes keeps its \n. In tags a new line is <br/>, like in HTML
+    if (name === "p" && !element.style.whiteSpace) element.style.whiteSpace = "normal";
+    _put_children(element, children);
+    // These are about what's in it now, so they come after the <option>s
+    for (const word of ["value", "checked", "selected"]) if (Object.hasOwn(given, word) && word in element) element[word] = given[word] ?? "";
+    return element;
+}
+function _put_attribute(element, word, x) {
+    if (x === false || x === null) return;
+    const text = x === true ? "" : _str(x).replace(/\x1b\[[\d;]*m/g, ""); // no place for colours here
+    const plain = text.replace(/[\x00-\x20]/g, "").toLowerCase();
+    if (/^(href|xlink:href|src|action|formaction|data)$/i.test(word) && plain.startsWith("javascript:")) {
+        throw new Error(`${word} can't start with javascript: because that could run code from someone's text`);
+    }
+    element.setAttribute(word, text);
+}
+function _listen(element, event, run) {
+    if (typeof run !== "function") throw new Error(`on${event} needs a client fn`);
+    if (run._needs) throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, so write on${event}={...} with ( ) after its name`);
+    const once = event === "click" && element.tagName === "BUTTON";
+    element.addEventListener(event, async news => {
+        if (event === "submit") news.preventDefault(); // or the browser would load the page again
+        if (once) element.disabled = true; // so a double click can't do the work twice
+        try {
+            await run();
+        } catch (error) {
+            _report(error);
+        }
+        if (once) element.disabled = false;
+        _touch();
+    });
+}
+function _put_children(element, children) {
+    for (const x of children) {
+        if (x === null || typeof x === "boolean") continue;
+        if (Array.isArray(x)) _put_children(element, x);
+        else if (_foreign(x) && typeof x.nodeType === "number") element.append(x);
+        else if (_own(x) && typeof x.draw === "function") {
+            const before = _parent;
+            _parent = element;
+            _place_object(x);
+            _parent = before;
+        } else _paint(element, _str(x));
+    }
+}
+// A tag that makes an object of a class. names is what its init wants
+async function _tagged(made, names, given, children) {
+    let x;
+    if (names === null) await made._fill(x = new made(), given);
+    else x = await _new(made, names.map(name => given[name]));
+    for (const child of children.flat(Infinity)) if (child !== null && typeof child !== "boolean") await x.add(child);
+    return x;
+}
+
 function _show(x) {
     if (_foreign(x) && typeof x.nodeType === "number") {
         (_parent ?? document.body).append(x);

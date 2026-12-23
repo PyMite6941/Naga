@@ -1,17 +1,15 @@
 # Breaks real programs in random ways, and checks that both versions of Naga say the same about them
 # python -m tests.fuzz_native [seconds] [seed]
-import json
-import os
 import random
 import re
-import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from naga.compile import compile_source
 from naga.errors import NagaError
-from tests.test_11_native import ROOT, programs
+from tests.test_11_native import ROOT, batch, programs
 
 
 def main(seconds=25, seed=1):
@@ -45,13 +43,7 @@ def main(seconds=25, seed=1):
         texts.append(text)
         wanted.append(answer)
     with tempfile.TemporaryDirectory() as folder:
-        path = os.path.join(folder, "programs.json")
-        with open(path, "w", encoding="utf-8") as file:
-            json.dump(texts, file)
-        environment = {**os.environ, "NAGA_BATCH": path, "NAGA_FOLDER": str(ROOT / "examples")}
-        subprocess.run(["go", "test", "-count=1", "-run", "TestBatch", "./cmd/naga"], cwd=ROOT, env=environment, check=True)
-        with open(path + ".out", encoding="utf-8") as file:
-            found = json.load(file)
+        found = batch(texts, Path(folder))
     wrong = [(text, a, b) for text, a, b in zip(texts, wanted, found) if a != b]
     print(f"{len(texts)} programs, {sum(a[0] == 'ok' for a in wanted)} of them fine, {len(wrong)} with different answers")
     for text, a, b in wrong[:8]:

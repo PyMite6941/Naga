@@ -13,7 +13,7 @@ import (
 )
 
 // A page can't call these directly. Otherwise a visitor could pick any file or address
-var serverOnly = map[string]bool{"files": true, "internet": true, "search": true, "system": true, "time": true}
+var serverOnly = map[string]bool{"data": true, "files": true, "internet": true, "search": true, "system": true, "time": true}
 
 // What a private program can use from something on the page. Anything else could reach the whole browser
 const harmless = " append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower " +
@@ -235,6 +235,9 @@ func (l *Linker) keepPage(tree *Tree, names map[string]*Library) {
 		note(library.tree.classes)
 	}
 	look := func(n *Node) {
+		if n.kind == nTag {
+			keepTag(n)
+		}
 		if n.kind != nAttr || strings.Contains(harmless, " "+n.text+" ") || n.a.kind == nName && (names[n.a.text] != nil || n.a.text == "super") {
 			return
 		}
@@ -320,11 +323,73 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 		keep(library.tree.shared, &result.shared)
 		keep(library.tree.classes, &result.classes)
 	}
+	// A library's own variables can't get in the way of the program's names
+	taken := map[string]bool{}
+	for _, items := range tree.all() {
+		for _, item := range items {
+			taken[item.name] = true
+		}
+	}
+	for _, items := range result.all() {
+		for i, item := range items {
+			items[i] = item.stepAside(taken)
+		}
+	}
 	result.imports = append(result.imports, tree.imports...)
 	result.functions = append(result.functions, tree.functions...)
 	result.shared = append(result.shared, tree.shared...)
 	result.classes = append(result.classes, tree.classes...)
 	return result
+}
+
+// Adds a . to the end of every variable with a taken name. No program can write that, so it's always free
+func (item *Item) stepAside(taken map[string]bool) *Item {
+	free := func(name string) string {
+		if taken[name] {
+			return name + "."
+		}
+		return name
+	}
+	result := *item
+	result.parameters = nil
+	for _, name := range item.parameters {
+		result.parameters = append(result.parameters, free(name))
+	}
+	var visit func(n *Node) *Node
+	all := func(items []*Node) []*Node {
+		if items == nil {
+			return nil
+		}
+		moved := make([]*Node, len(items))
+		for i, n := range items {
+			moved[i] = visit(n)
+		}
+		return moved
+	}
+	visit = func(n *Node) *Node {
+		if n == nil {
+			return nil
+		}
+		moved := *n
+		switch n.kind {
+		case nName, nLet, nFor, nTry, nType:
+			moved.text = free(n.text)
+		}
+		moved.a, moved.b, moved.c = visit(n.a), visit(n.b), visit(n.c)
+		moved.items, moved.other = all(n.items), all(n.other)
+		return &moved
+	}
+	result.body, result.value, result.base = all(item.body), visit(item.value), visit(item.base)
+	result.fields, result.methods = nil, nil
+	for _, field := range item.fields {
+		moved := *field
+		moved.a = visit(field.a)
+		result.fields = append(result.fields, &moved)
+	}
+	for _, method := range item.methods {
+		result.methods = append(result.methods, method.stepAside(taken))
+	}
+	return &result
 }
 
 // Only Naga's own libraries can have native parts. Someone's own files.naga stays theirs

@@ -74,6 +74,8 @@ It's made of objects, like in Java: `self.table.rows = newest` changes the table
 ## What makes it nice
 
 - **Classes on both sides.** An object can go from the page to the server and back, and still has its functions. Windows, tables and charts are objects too.
+- **HTML in the code.** `show(<p>Hi {name}</p>)` works as it is, and `"\[red]Stop\[\red]"` gives text a colour, on a page and in the terminal.
+- **Data science.** A server fn can give back a pandas table or a matplotlib picture, and the page shows it. Start with `naga new mydata data`.
 - **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
 - **Private AI apps.** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours, and [`examples/ask.naga`](examples/ask.naga) answers questions about your own notes in about 40 lines.
 - **AI that fits the language.** Answers appear word by word with `for piece in ai.stream(question) { }`, and `ai.data(text, {"shop": "str", "total": "num"})` gives you values instead of text.

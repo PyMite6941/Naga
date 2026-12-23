@@ -384,7 +384,7 @@ class Parser:
         while self.continues("(", "[", "."):
             symbol = self.next()
             if symbol.text == "(":
-                value = node("call", symbol.line, value, self.values(")"))
+                value = node("call", symbol.line, value, self.values(")", True))
             elif symbol.text == "[":
                 self.inside += 1
                 start = None if self.is_at(":") else self.expr()
@@ -402,11 +402,22 @@ class Parser:
                 value = node("attr", symbol.line, value, self.next().text)
         return value
 
-    def values(self, closing):
+    def values(self, closing, in_call=False):
         self.inside += 1
         items = []
+        named = False
         while not self.is_at(closing):
-            items.append(self.expr())
+            after = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
+            if in_call and self.now.kind == "name" and after.kind == "symbol" and after.text == "=":
+                # Only Python packages have these. The checker makes sure
+                name = self.next()
+                self.next()
+                items.append(node("named", name.line, name.text, self.expr()))
+                named = True
+            elif named:
+                raise NagaError(self.now.line, "values without a name have to come before the ones with a name.")
+            else:
+                items.append(self.expr())
             if not self.take(","):
                 break
         self.need(closing, "at the end of the list")
@@ -428,6 +439,8 @@ class Parser:
             self.need(")", "to close the '('")
             self.inside -= 1
             return value
+        if token.kind == "tag":
+            return self.tag()
         if self.take("["):
             return node("list", token.line, self.values("]"))
         if self.take("{"):
@@ -435,6 +448,42 @@ class Parser:
         if self.is_at("//"):
             raise NagaError(token.line, "comments start with #. In Naga // divides and rounds down, like in Python.")
         raise NagaError(token.line, f"expected a value, but found {self.found()}.")
+
+    def tag(self):
+        """<name attribute="text" other={value}>text, {value} and other tags</name>. The lexer made sure that they're closed."""
+        token = self.next()
+        what = token.text
+        if is_class := "A" <= what[0] <= "Z" or "." in what:
+            box, _, name = what.rpartition(".")
+            what = node("attr", token.line, node("name", token.line, box), name) if box else node("name", token.line, name)
+        attributes, children = [], []
+        while self.now.kind == "attr":
+            word = self.next()
+            if self.now.kind == "str":
+                value = node("str", word.line, self.next().text)
+            else:
+                value = self.value_in_tag() if self.is_at("{") else node("bool", word.line, True)
+            if not is_class and word.text.lower().startswith("on"):
+                if value[0] in ("str", "bool"):
+                    raise NagaError(word.line, f"{word.text} needs a fn: {word.text}={{save}}, or {word.text}={{save(1)}}.")
+                value = node("handler", word.line, value)
+            attributes.append(node("named", word.line, word.text, value))
+        if self.next().text == ">":
+            while self.now.kind != "close":
+                if self.now.kind == "words":
+                    children.append(node("str", self.now.line, self.next().text))
+                else:
+                    children.append(self.tag() if self.now.kind == "tag" else self.value_in_tag())
+            self.next()
+        return node("tag", token.line, what, attributes, children)
+
+    def value_in_tag(self):
+        self.next()
+        self.inside += 1
+        value = self.expr()
+        self.need("}", "after the value")
+        self.inside -= 1
+        return value
 
     def dictionary(self, line):
         self.inside += 1

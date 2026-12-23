@@ -197,17 +197,21 @@ class Checker:
 
     def new(self, item, line, amount):
         """Checks how many values an object is made with."""
-        first = self.member(item, "init")
-        if first is not None:
-            names, least = first[4], len(first[4])
-        else:
-            fields = [field for one in [*self.chain(item)][::-1] for field in one[5]]
-            names = [field[2] for field in fields]
-            least = max([i + 1 for i, field in enumerate(fields) if field[3] is None], default=0)
+        names, needed = self.fields(item)
+        least = names.index(needed[-1]) + 1 if needed else 0
         if not least <= amount <= len(names):
             wanted = count(least, "argument") if least == len(names) else f"{least} to {len(names)} arguments"
             has = f" ({', '.join(names)})" if names else ""
             raise NagaError(line, f"'{item[3]}' needs {wanted}{has}, but got {amount}.")
+
+    def fields(self, item):
+        """The values that an object is made with, and which of them it can't do without."""
+        first = self.member(item, "init")
+        if first is not None:
+            names = [name.rstrip(".") for name in first[4]]  # see step_aside in link.py
+            return names, names
+        fields = [field for one in [*self.chain(item)][::-1] for field in one[5]]
+        return [field[2] for field in fields], [field[2] for field in fields if field[3] is None]
 
     def own_method(self, function, line, amount, thing="argument"):
         """Checks self.name(...) and super.name(...)."""
@@ -356,6 +360,8 @@ class Checker:
         elif kind == "bin":
             self.expr(item[3])
             self.expr(item[4])
+        elif kind == "named":
+            self.expr(item[3])
         elif kind in ("not", "neg", "attr", "mine"):
             box = item[2][2] if item[2][0] == "mine" else item[2]
             if kind == "attr" and self.is_self(("attr", line, box, item[3]), "self") and self.member(self.inside, item[3]) is None:
@@ -380,9 +386,72 @@ class Checker:
                 self.expr(value)
         elif kind == "call":
             self.call(item)
+        elif kind == "tag":
+            self.tag(item)
+
+    def tag(self, item):
+        _, line, what, attributes, children = item
+        if self.side != "client":
+            raise NagaError(line, "a tag makes a part of the page, so it only works in a client fn or a client class.")
+        seen = set()
+        for _, at, name, value in attributes:
+            if name in seen:
+                raise NagaError(at, f"{name} is in this tag twice.")
+            seen.add(name)
+            if type(what) is str and name.lower() == "srcdoc":
+                raise NagaError(at, "srcdoc could run code from someone's text. Put the tags in the page itself.")
+        if type(what) is not str:
+            self.object_tag(what, line, seen, children)
+        for _, at, name, value in attributes:
+            if value[0] == "handler":
+                self.handler(value[2], at, name)
+            else:
+                self.expr(value)
+        for child in children:
+            self.expr(child)
+
+    def object_tag(self, what, line, given, children):
+        """<Card title="Hi"> makes an object, and gives everything inside it to its add."""
+        name = f"{what[2][2]}.{what[3]}" if what[0] == "attr" else what[2]
+        item = self.top.get(name)
+        if item is None or item[0] != "class":
+            raise NagaError(line, f"'{name}' isn't a class. Tags that aren't objects start with a small letter.")
+        self.name(name, line, making=True)
+        names, needed = self.fields(item)
+        for word in given:
+            if word not in names:
+                raise NagaError(line, f"'{name}' doesn't have '{word}'. It has: {', '.join(names) or 'nothing'}.")
+        for word in needed:
+            if word not in given:
+                raise NagaError(line, f"'{name}' needs {word}, like this: <{name} {word}={{...}}>")
+        if children:
+            add = self.member(item, "add")
+            if add is None or add[0] != "fn" or len(add[4]) != 1:
+                raise NagaError(line, f"'{name}' can't have anything inside it, because it has no fn add(thing).")
+
+    def handler(self, item, line, name):
+        # This code runs later, when someone clicks. So it can do what draw and live can't
+        drawing, live, self.drawing, self.live = self.drawing, self.live, False, False
+        self.expr(item)
+        self.drawing, self.live = drawing, live
+        wanted = None
+        if item[0] == "name" and self.find(item[2]) is None and self.top[item[2]][0] == "fn":
+            wanted = item[2], self.top[item[2]][4]
+        elif self.is_self(self.bare(item), "self"):
+            found = self.member(self.inside, item[3])
+            wanted = ("self." + item[3], found[4]) if found[0] == "fn" else None
+        if wanted and wanted[1]:
+            raise NagaError(line, f"'{wanted[0]}' needs {count(len(wanted[1]), 'value')}, so write {name}={{{wanted[0]}({', '.join(wanted[1])})}}.")
 
     def call(self, item, in_for=False):
         _, line, function, arguments = item
+        named = [part for part in arguments if part[0] == "named"]
+        for i, (_, at, word, _) in enumerate(named):
+            box = self.bare(function)
+            if self.side != "server" or box[0] != "attr" or self.is_self(box, "self", "super"):
+                raise NagaError(at, f"'{word}=' only works for functions from Python packages. Give the values in order instead.")
+            if keyword.iskeyword(word) or word in [older[2] for older in named[:i]]:
+                raise NagaError(at, f"'{word}=' can't be used here, because it's " + ("a Python word." if keyword.iskeyword(word) else "there twice."))
         name = function[2] if function[0] == "name" and self.find(function[2]) is None else None
         if name in BUILTINS and name not in self.top:
             sides, least, most = BUILTINS[name]

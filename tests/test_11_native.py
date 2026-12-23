@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,7 @@ def programs():
         found.update(re.findall(r"```naga\n(.*?)```", path.read_text(encoding="utf-8"), re.S))
     for path in (ROOT / "tests").glob("test_*.py"):
         for text in re.findall(r'"((?:[^"\\\n]|\\.)+)"', path.read_text(encoding="utf-8")):
+            text = re.sub(r"\\([^'\"nrtxuU0-7])", lambda found: found[0] if found[1] == "\\" else "\\" + found[0], text)  # \[red]
             text = text.encode("latin-1", "backslashreplace").decode("unicode_escape", "replace")
             if any("\ud800" <= letter <= "\udfff" for letter in text) or "\r" in text:
                 continue
@@ -117,33 +119,46 @@ def programs():
         found.add(path.read_text(encoding="utf-8").replace("import python work", "import python math as work"))
     for text in re.findall(r'"""\n(.*?)"""', (ROOT / "tests/test_14_objects.py").read_text(encoding="utf-8"), re.S):
         found.update([text, text + "\nclient fn main() { }"])
+    from tests import test_15_markup as markup
+
+    found.update([markup.OBJECTS, markup.DATA + "\nserver fn main() { }"])
+    found.update(f"client fn main() {{ let name = 1\nshow({tag}) }}" for tag, _ in markup.TAGS + markup.BAD_TAGS)
+    found.update(f"server fn main() {{ print({text}) }}" for text, _ in markup.COLOURS)
     for path in (ROOT / "naga/library").glob("*.naga"):
         found.add(path.read_text(encoding="utf-8") + "\nclient fn main() { }")
     return sorted(found)
 
 
+def batch(texts, folder):
+    """What the native version makes of many programs, in one go: ["ok", JavaScript] or ["error", message]."""
+    path = folder / "programs.json"
+    path.write_text(json.dumps(texts), encoding="utf-8")
+    environment = {**os.environ, "NAGA_BATCH": str(path), "NAGA_FOLDER": str(ROOT / "examples")}
+    subprocess.run(["go", "test", "-count=1", "-run", "TestBatch", "./cmd/naga"], cwd=ROOT, env=environment, check=True)
+    return json.loads(Path(str(path) + ".out").read_text(encoding="utf-8"))
+
+
 def test_same_javascript_and_messages(naga, tmp_path):
-    shutil.copytree(ROOT / "examples", tmp_path, dirs_exist_ok=True)
     texts = programs()
     assert len(texts) > 500
-    for i, text in enumerate(texts):
-        (tmp_path / f"p{i}.naga").write_text(text, encoding="utf-8", newline="\n")
-    # Many at the same time, because starting this many one by one is slow
-    results = [None] * len(texts)
-
-    def work(start):
-        for i in range(start, len(texts), 8):
-            results[i] = run(naga, "js", f"p{i}.naga", folder=tmp_path)
-
-    threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
-    [thread.start() for thread in threads]
-    [thread.join() for thread in threads]
-    for text, (out, problems) in zip(texts, results):
+    wanted = []
+    for text in texts:
         try:
-            wanted = compile_source(text, tmp_path)[1], ""
+            wanted.append(["ok", compile_source(text, ROOT / "examples")[1]])
         except NagaError as problem:
-            wanted = "", f"{problem}\n"
-        assert (out, problems) == wanted, text
+            wanted.append(["error", str(problem)])
+    for text, a, b in zip(texts, wanted, batch(texts, tmp_path)):
+        assert a == b, text
+    # And a part of them with the real program, many at the same time, because starting it one by one is slow
+    shutil.copytree(ROOT / "examples", tmp_path, dirs_exist_ok=True)
+    some = list(range(0, len(texts), 10))
+    for i in some:
+        (tmp_path / f"p{i}.naga").write_text(texts[i], encoding="utf-8", newline="\n")
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda i: run(naga, "js", f"p{i}.naga", folder=tmp_path), some))
+    for i, result in zip(some, results):
+        kind, answer = wanted[i]
+        assert result == ((answer, "") if kind == "ok" else ("", answer + "\n")), texts[i]
 
 
 # Python packages

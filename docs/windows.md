@@ -50,7 +50,7 @@ You write both in Naga. When you need something that already exists, `import js`
 ## What's inside the file
 
 - Naga's engine, your source code and your npm packages. Your code can be read by whoever has the file, so don't put passwords in it.
-- **On Windows, also Python**, if you use a Python package: Python itself, the packages in `naga_env`, and the `.py` files next to your program that it imports. That adds about 12 MB, and more for big packages. The first start is slower, because it unpacks Python into the user's cache folder.
+- **On Windows, also Python**, if you use a Python package: Python itself, the packages in `naga_env`, and the `.py` files next to your program that it imports. That adds about 12 MB, and more for big packages: about 70 MB for pandas and matplotlib. The packages' own tests stay out. The first start is slower, because it unpacks Python into the user's cache folder.
 - On Mac and Linux, Python isn't inside. The other computer needs it, with the same packages.
 - Other files, like pictures that your `.py` files open, aren't inside. Put them next to the program.
 

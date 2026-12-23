@@ -104,6 +104,9 @@ s["start"](c,t,*json.loads(r()))`
 	command := exec.Command(python, append(words, "-c", code, strconv.Itoa(server.Addr().(*net.TCPAddr).Port))...)
 	hideTerminal(command)
 	command.Env = append(os.Environ(), "NAGA_BRIDGE="+p.bridge.token)
+	if p.page && os.Getenv("MPLBACKEND") == "" {
+		command.Env = append(command.Env, "MPLBACKEND=Agg") // pictures go to the page, not into a window
+	}
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := command.Start(); err != nil {
 		fail(needPython)

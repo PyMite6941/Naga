@@ -154,7 +154,8 @@ class Lowerer:
         return ("num", 0, str(int(value)) if whole else format(Decimal(repr(value)), "f"))
 
     def string(self, value, line):
-        if any(ord(c) < 32 and c not in "\n\t" for c in value) or any(0xD800 <= ord(c) < 0xE000 for c in value):
+        # Colours for the terminal are fine
+        if any(ord(c) < 32 and c not in "\n\t" for c in re.sub(r"\x1b\[[\d;]*m", "", value)) or any(0xD800 <= ord(c) < 0xE000 for c in value):
             raise Unsupported(line, "this text has a control character that Naga can't write.")
         return text(value)
 
