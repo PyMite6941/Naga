@@ -1,0 +1,31 @@
+# Makes the downloads when a version tag like v0.3.0 is pushed
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: |
+          test "$GITHUB_REF_NAME" = "v$(sed -n 's/^const version = "\(.*\)"$/\1/p' cmd/naga/main.go)"
+          mkdir out
+          for system in windows linux darwin; do
+            for kind in amd64 arm64; do
+              name="naga-${system/darwin/macos}-$kind"
+              if [ $system = windows ]; then name="$name.exe"; fi
+              CGO_ENABLED=0 GOOS=$system GOARCH=$kind go build -trimpath -ldflags="-s -w" -o "out/$name" ./cmd/naga
+            done
+          done
+          cd out
+          sha256sum * > checksums.txt
+          gh release create "$GITHUB_REF_NAME" * --title "Naga ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

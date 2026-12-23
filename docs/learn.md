@@ -209,6 +209,14 @@ It's for server code, because there's no page. `help` shows what it can do.
 | `range(n)`, `range(start, stop, step)` | both | a list of numbers |
 | `push(list, x)` | both | adds to the end of a list |
 
+## 11. Give it to someone
+
+```
+naga build hello.naga
+```
+
+This makes one file in the `build` folder, with everything in it. Whoever gets it doesn't need Naga. It works on the same kind of computer as yours: a Windows one makes programs for Windows. Your source code is inside, so don't put passwords in it.
+
 ## Next
 
 - [Libraries](libraries.md): AI, accounts, files and internet

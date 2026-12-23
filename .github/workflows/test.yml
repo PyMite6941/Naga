@@ -1,18 +1,24 @@
 name: test
 on:
   push:
+    branches: ["**"]
   pull_request:
 permissions:
   contents: read
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -20,4 +26,61 @@ jobs:
         with:
           node-version: 22
       - run: pip install . pytest
+      - run: go vet ./...
       - run: python -m pytest
+      # Finds two threads using the same thing at the same time
+      - if: matrix.os == 'ubuntu-latest'
+        run: |
+          go build -race -o naga-race ./cmd/naga
+          NAGA_NATIVE=./naga-race python -m pytest tests/test_11_native.py
+
+  # Installs the way a new user does
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - if: runner.os != 'Windows'
+        run: |
+          mkdir out
+          name="naga-$(uname -s | sed 's/Darwin/macos/;s/Linux/linux/')-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          go build -o "out/$name" ./cmd/naga
+          (cd out && (sha256sum "$name" 2>/dev/null || shasum -a 256 "$name") > checksums.txt)
+          NAGA_DOWNLOAD="file://$PWD/out" sh install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          naga --version
+          echo "a b a" > story.txt
+          naga examples/words.naga story.txt
+          naga build examples/words.naga
+          ./examples/build/words story.txt
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          mkdir out | Out-Null
+          go build -o out/naga-windows-amd64.exe ./cmd/naga
+          "$((Get-FileHash out/naga-windows-amd64.exe).Hash)  naga-windows-amd64.exe" | Set-Content out/checksums.txt
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'out' -PassThru
+          Start-Sleep 3
+          $env:NAGA_DOWNLOAD = 'http://127.0.0.1:8765'
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          Stop-Process $server.Id
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($path -notlike '*Programs\Naga*') { throw "PATH is $path" }
+          $env:Path += ";$path"
+          naga --version
+          "a b a" | Set-Content story.txt
+          naga examples/words.naga story.txt
+          if ($LASTEXITCODE) { throw 'words did not run' }
+          naga build examples/words.naga
+          ./examples/build/words.exe story.txt
+          if ($LASTEXITCODE) { throw 'the built program did not run' }

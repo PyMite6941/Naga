@@ -1,15 +1,22 @@
 # Getting things from other websites. Only server code can use it
-import python json
+import naga json
 import python urllib.request as request
 
-server fn _open(url, data, headers) {
+server fn _open(url, text, headers) {
     if not (url.startswith("https://") or url.startswith("http://")) {
         fail("a web address starts with https://")
     }
+    return _fetch(url, text, headers)
+}
+
+# text is what to send, or null to only read the page
+server fn _fetch(url, text, headers) {
+    let data = null
+    if text != null { data = text.encode("utf-8") }
     let reply = request.urlopen(request.Request(url, data, headers), null, 30)
-    let text = reply.read().decode("utf-8")
+    let answer = reply.read().decode("utf-8")
     reply.close()
-    return text
+    return answer
 }
 
 # The text of a page
@@ -19,10 +26,10 @@ server fn get(url: str) {
 
 # The lists and dictionaries that a web service answers with
 server fn get_json(url: str) {
-    return json.loads(get(url))
+    return json.read(get(url))
 }
 
 server fn post_json(url: str, data) {
     let headers = {"User-Agent": "naga", "Content-Type": "application/json"}
-    return json.loads(_open(url, json.dumps(data).encode("utf-8"), headers))
+    return json.read(_open(url, json.write(data), headers))
 }

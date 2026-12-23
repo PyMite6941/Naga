@@ -3,9 +3,10 @@
 .pytest_cache/
 .venv/
 __pycache__/
-accounts.db
+accounts.json
 build/
 dist/
 docs/DEVLOG.md
 notes.json
 todo.json
+accounts.db

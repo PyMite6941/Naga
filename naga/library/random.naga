@@ -1,0 +1,30 @@
+# Things that are different every time
+import python random as dice
+
+# A whole number. Both ends can come up: random.number(1, 6)
+server fn number(lowest: num, highest: num) {
+    if lowest % 1 != 0 or highest % 1 != 0 { fail("random.number needs whole numbers") }
+    if lowest > highest { fail("the lowest number goes first") }
+    return lowest + _below(highest - lowest + 1)
+}
+
+server fn pick(items: list) {
+    if not items { fail("can't pick from an empty list") }
+    return items[_below(len(items))]
+}
+
+# A new list with the same things in another order
+server fn mixed(items: list) {
+    let result = items[:]
+    for i in range(len(result) - 1, 0, -1) {
+        let j = _below(i + 1)
+        let spare = result[i]
+        result[i] = result[j]
+        result[j] = spare
+    }
+    return result
+}
+
+server fn _below(limit) {
+    return dice.randrange(limit)
+}

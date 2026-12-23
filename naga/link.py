@@ -12,7 +12,7 @@ from naga.parser import node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 # A page can't call these directly. Otherwise a visitor could pick any file or address
-SERVER_ONLY = {"files", "internet"}
+SERVER_ONLY = {"files", "internet", "system", "time"}
 
 
 def read(path):

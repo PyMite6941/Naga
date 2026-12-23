@@ -10,7 +10,7 @@ naga convert homework.py
 naga convert script.js
 ```
 
-This writes a `.naga` file next to the old one, which isn't changed.
+This writes a `.naga` file next to the old one, which isn't changed. Converting is the one command that needs [Python](https://python.org).
 
 - A Python script becomes a terminal program.
 - A JavaScript file becomes a page.

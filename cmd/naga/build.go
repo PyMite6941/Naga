@@ -1,0 +1,187 @@
+// Loading a program, and building it into one file that runs by itself
+//
+// A built program is this same naga program with the source at the end:
+//
+//	naga, then the program as JSON, then the length of that JSON in 8 bytes, then the mark
+package main
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+const mark = "NagaApp1"
+
+type App struct {
+	Name      string
+	Source    string
+	Libraries map[string]string
+	Packages  map[string][]byte // the npm packages, as files for the page
+	Versions  []string          // their names, with and without versions
+	folder    string            // where .env and naga_env are
+	built     bool
+}
+
+func webFolder(folder string) string { return filepath.Join(folder, "naga_env", "web") }
+
+func openApp(path string) (*App, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("can't find %s", path)
+	}
+	full, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	app := &App{Name: path, folder: filepath.Dir(full)}
+	if err := guard(func() { app.Source = decode(filepath.Base(path), data) }); err != nil {
+		return nil, err
+	}
+	// packages.txt lists the npm packages in the environment
+	if names, err := os.ReadFile(filepath.Join(webFolder(app.folder), "packages.txt")); err == nil {
+		app.Versions = strings.Fields(string(names))
+	}
+	return app, nil
+}
+
+func (app *App) compile() (linker *Linker, tree *Tree, err error) {
+	err = guard(func() {
+		linker = newLinker(app.folder)
+		linker.name = app.Name
+		if app.built {
+			linker.packed = app.Libraries
+			if linker.packed == nil {
+				linker.packed = map[string]string{}
+			}
+		}
+		own := linker.link(parse(app.Source), "")
+		check(linker.combine(own, false), true)
+		tree = linker.combine(own, true)
+	})
+	return
+}
+
+func (app *App) isPage(tree *Tree) bool {
+	for _, item := range tree.functions {
+		if item.name == "main" {
+			return item.side == "client"
+		}
+	}
+	return false
+}
+
+func (app *App) file(name string) []byte {
+	if app.built {
+		return app.Packages[name]
+	}
+	// Only names that are really in the folder, so ../ can't reach anything else
+	entries, _ := os.ReadDir(webFolder(app.folder))
+	for _, entry := range entries {
+		if entry.Name() == name && strings.HasSuffix(name, ".js") {
+			data, _ := os.ReadFile(filepath.Join(webFolder(app.folder), name))
+			return data
+		}
+	}
+	return nil
+}
+
+func (app *App) build(out string) (path string, usesPython bool, err error) {
+	linker, tree, err := app.compile()
+	if err != nil {
+		return "", false, err
+	}
+	for _, item := range tree.imports {
+		usesPython = usesPython || item.kind == iPython
+	}
+	app.Libraries = linker.sources
+	if len(app.Versions) > 0 {
+		app.Packages = map[string][]byte{}
+		entries, _ := os.ReadDir(webFolder(app.folder))
+		for _, entry := range entries {
+			if data := app.file(entry.Name()); data != nil {
+				app.Packages[entry.Name()] = data
+			}
+		}
+	}
+	name := strings.TrimSuffix(filepath.Base(app.Name), ".naga")
+	app.Name = name
+	if out == "" {
+		out = filepath.Join(app.folder, "build", name)
+		if runtime.GOOS == "windows" {
+			out += ".exe"
+		}
+	}
+	contents, err := json.Marshal(app)
+	if err != nil {
+		return "", false, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", false, err
+	}
+	engine, err := os.ReadFile(self)
+	if err != nil {
+		return "", false, err
+	}
+	if size := payloadSize(engine[max(len(engine)-16, 0):]); size > 0 {
+		engine = engine[:len(engine)-16-size]
+	}
+	engine = append(engine, contents...)
+	engine = append(binary.BigEndian.AppendUint64(engine, uint64(len(contents))), mark...)
+	if err := os.MkdirAll(filepath.Dir(out), 0o777); err != nil {
+		return "", false, err
+	}
+	// Written next to it first, so the old one still works if this goes wrong
+	if err := os.WriteFile(out+".new", engine, 0o755); err != nil {
+		return "", false, err
+	}
+	if err := os.Rename(out+".new", out); err != nil {
+		os.Remove(out + ".new")
+		return "", false, fmt.Errorf("can't replace %s. Is it still running?", out)
+	}
+	return out, usesPython, nil
+}
+
+func payloadSize(end []byte) int {
+	if len(end) != 16 || string(end[8:]) != mark {
+		return 0
+	}
+	return int(binary.BigEndian.Uint64(end))
+}
+
+// Gives back the program inside this file, or nil if this is just naga
+func builtApp() (*App, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, nil
+	}
+	file, err := os.Open(self)
+	if err != nil {
+		return nil, nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() < 16 {
+		return nil, nil
+	}
+	end := make([]byte, 16)
+	if _, err := file.ReadAt(end, info.Size()-16); err != nil {
+		return nil, nil
+	}
+	size := int64(payloadSize(end))
+	if size <= 0 {
+		return nil, nil
+	}
+	app := &App{}
+	if size > info.Size()-16 || json.NewDecoder(io.NewSectionReader(file, info.Size()-16-size, size)).Decode(app) != nil {
+		return nil, fmt.Errorf("this program is damaged. Download or build it again")
+	}
+	app.built, app.folder = true, filepath.Dir(self)
+	return app, nil
+}

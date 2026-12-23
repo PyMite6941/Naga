@@ -1,0 +1,690 @@
+// Stage 3: tree -> something that runs. Every piece of code becomes one small Go function
+package main
+
+import (
+	"os"
+	"sync"
+	"sync/atomic"
+)
+
+// Frame holds the variables of one function call
+type Frame struct {
+	v      []Value
+	th     *Thread
+	result Value
+}
+
+type flow uint8
+
+const (
+	goOn flow = iota
+	goBreak
+	goContinue
+	goReturn
+)
+
+type Expr func(f *Frame) Value
+type Test func(f *Frame) bool
+type Stmt func(f *Frame) flow
+
+type Func struct {
+	name       string
+	parameters int // -1 for any amount
+	slots      int
+	body       []Stmt
+	native     func(th *Thread, a []Value) Value
+	id         int // for python
+}
+
+type Global struct{ v Value }
+
+// Program is a program that's ready to run.
+//
+// Only one thread runs Naga code at a time, so two visitors can't break the same list. It lets go of
+// the lock while it waits for a file, the internet or Python, and now and then in long loops.
+type Program struct {
+	lock        sync.Mutex
+	shared      bool // is there more than one thread?
+	interrupted atomic.Bool
+	functions   map[string]*Func
+	globals     map[string]*Global
+	linker      *Linker
+	folder      string
+	words       []string
+	bridge      Bridge
+}
+
+func newProgram(linker *Linker, folder string, words []string) *Program {
+	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, globals: map[string]*Global{}}
+}
+
+// Thread is one visitor's request, or the main program
+type Thread struct {
+	program *Program
+	frames  []*Frame
+	depth   int
+	ticks   int
+	line    *Line // the connection to python, if it was used
+}
+
+const maxCalls = 10_000
+
+func (th *Thread) enter(slots int) *Frame {
+	if th.depth == maxCalls {
+		fail("a function keeps calling itself")
+	}
+	if th.depth == len(th.frames) {
+		th.frames = append(th.frames, &Frame{th: th})
+	}
+	f := th.frames[th.depth]
+	th.depth++
+	if cap(f.v) < slots {
+		f.v = make([]Value, slots)
+	}
+	f.v = f.v[:slots]
+	return f
+}
+
+func (th *Thread) leave(f *Frame) {
+	clear(f.v)
+	f.result = Value{}
+	th.depth--
+}
+
+func (th *Thread) tick() {
+	th.ticks++
+	if th.ticks&1023 == 0 {
+		th.rest()
+	}
+}
+
+func (th *Thread) rest() {
+	if th.program.interrupted.Load() {
+		panic(stopped{})
+	}
+	if th.program.shared {
+		th.program.lock.Unlock()
+		th.program.lock.Lock()
+	}
+}
+
+// Ctrl+C in the shell
+type stopped struct{}
+
+// Runs something slow while other visitors go on. It can't touch any Naga values
+func (th *Thread) wait(work func()) {
+	th.program.lock.Unlock()
+	defer th.program.lock.Lock()
+	work()
+}
+
+// Runs work, and gives back the error message if there was one
+func (th *Thread) attempt(work func()) (message string, failed bool) {
+	depth := th.depth
+	defer func() {
+		if problem := recover(); problem != nil {
+			found, ok := problem.(*Fail)
+			if !ok {
+				panic(problem)
+			}
+			th.depth = depth
+			message, failed = found.message, true
+		}
+	}()
+	work()
+	return "", false
+}
+
+func (fn *Func) run(f *Frame) Value {
+	f.th.tick()
+	result := null
+	for _, s := range fn.body {
+		if s(f) == goReturn {
+			result = f.result
+			break
+		}
+	}
+	f.th.leave(f)
+	return result
+}
+
+func (th *Thread) call(function Value, a []Value) Value {
+	switch fn := function.p.(type) {
+	case *Func:
+		if fn.parameters >= 0 && fn.parameters != len(a) {
+			fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+		}
+		if fn.native != nil {
+			return fn.native(th, a)
+		}
+		f := th.enter(fn.slots)
+		copy(f.v, a)
+		return fn.run(f)
+	case *PyObject:
+		return th.python("call", "", append([]Value{function}, a...)...)
+	}
+	fail("this isn't a function, so it can't be called")
+	return null
+}
+
+// Loading
+
+func (p *Program) load(th *Thread, tree *Tree) {
+	for _, item := range tree.functions {
+		if item.side == "server" {
+			p.functions[item.name] = &Func{name: item.name, parameters: len(item.parameters)}
+		}
+	}
+	for _, items := range [][]*Item{tree.imports, tree.shared} {
+		for _, item := range items {
+			if item.kind == iPython || item.kind == iShared && item.side == "server" {
+				p.globals[item.name] = &Global{}
+			}
+		}
+	}
+	for _, item := range tree.functions {
+		if item.side == "server" {
+			p.define(item)
+		}
+	}
+	for _, item := range tree.imports {
+		if item.kind == iPython {
+			p.globals[item.name].v = th.python("import", item.pkg)
+		}
+	}
+	for _, item := range tree.shared {
+		if item.side == "server" {
+			p.globals[item.name].v = p.evaluate(th, item.value)
+		}
+	}
+}
+
+func (p *Program) define(item *Item) {
+	c := &compiler{program: p, slots: map[string]int{}}
+	for _, name := range item.parameters {
+		c.slot(name)
+	}
+	fn := p.functions[item.name]
+	fn.parameters = len(item.parameters)
+	if native := natives[item.name]; native != nil && p.linker.hasNative(item.name) {
+		amount := len(item.parameters)
+		for _, n := range item.body {
+			if n.kind == nType {
+				fn.body = append(fn.body, c.statement(n))
+			}
+		}
+		fn.body = append(fn.body, func(f *Frame) flow {
+			f.result = native(f.th, f.v[:amount])
+			return goReturn
+		})
+	} else {
+		fn.body = c.block(item.body)
+	}
+	fn.slots = len(c.slots)
+}
+
+func (p *Program) evaluate(th *Thread, n *Node) Value {
+	c := &compiler{program: p, slots: map[string]int{}}
+	work := c.expr(n)
+	f := th.enter(len(c.slots))
+	result := work(f)
+	th.leave(f)
+	return result
+}
+
+// Compiling
+
+type compiler struct {
+	program *Program
+	slots   map[string]int // variable -> its place in the frame
+}
+
+func (c *compiler) slot(name string) int {
+	i, found := c.slots[name]
+	if !found {
+		i = len(c.slots)
+		c.slots[name] = i
+	}
+	return i
+}
+
+func (c *compiler) block(body []*Node) []Stmt {
+	result := make([]Stmt, len(body))
+	for i, n := range body {
+		result[i] = c.statement(n)
+	}
+	return result
+}
+
+func runAll(body []Stmt, f *Frame) flow {
+	for _, s := range body {
+		if next := s(f); next != goOn {
+			return next
+		}
+	}
+	return goOn
+}
+
+func (c *compiler) statement(n *Node) Stmt {
+	switch n.kind {
+	case nLet:
+		value, slot := c.expr(n.a), c.slot(n.text)
+		return func(f *Frame) flow { f.v[slot] = value(f); return goOn }
+	case nReturn:
+		if n.a == nil {
+			return func(f *Frame) flow { f.result = null; return goReturn }
+		}
+		value := c.expr(n.a)
+		return func(f *Frame) flow { f.result = value(f); return goReturn }
+	case nIf:
+		test, then, other := c.test(n.a), c.block(n.items), c.block(n.other)
+		return func(f *Frame) flow {
+			if test(f) {
+				return runAll(then, f)
+			}
+			return runAll(other, f)
+		}
+	case nWhile:
+		test, body := c.test(n.a), c.block(n.items)
+		return func(f *Frame) flow {
+			for test(f) {
+				f.th.tick()
+				if next := runAll(body, f); next == goBreak {
+					break
+				} else if next == goReturn {
+					return next
+				}
+			}
+			return goOn
+		}
+	case nFor:
+		return c.loop(n)
+	case nAssign:
+		return c.assign(n)
+	case nTry:
+		body := c.block(n.items)
+		slot := -1
+		if n.text != "" {
+			slot = c.slot(n.text)
+		}
+		caught := c.block(n.other)
+		return func(f *Frame) flow {
+			next := goOn
+			message, failed := f.th.attempt(func() { next = runAll(body, f) })
+			if !failed {
+				return next
+			}
+			if slot >= 0 {
+				f.v[slot] = text(message)
+			}
+			return runAll(caught, f)
+		}
+	case nType:
+		slot, kind, name := c.slot(n.text), n.typ, n.text
+		return func(f *Frame) flow { needType(f.th, f.v[slot], kind, name); return goOn }
+	case nBreak:
+		return func(f *Frame) flow { return goBreak }
+	case nContinue:
+		return func(f *Frame) flow { return goContinue }
+	}
+	value := c.expr(n.a)
+	return func(f *Frame) flow { value(f); return goOn }
+}
+
+func (c *compiler) loop(n *Node) Stmt {
+	if isRange(n.a) {
+		// Counting doesn't need the whole list in memory
+		limits := c.all(n.a.items)
+		slot, body := c.slot(n.text), c.block(n.items)
+		return func(f *Frame) flow {
+			var space [3]Value
+			for i, limit := range limits {
+				space[i] = limit(f)
+			}
+			start, stop, step := steps(f.th, space[:len(limits)])
+			for x := start; step > 0 && x < stop || step < 0 && x > stop; x += step {
+				f.th.tick()
+				f.v[slot] = number(x)
+				if next := runAll(body, f); next == goBreak {
+					break
+				} else if next == goReturn {
+					return next
+				}
+			}
+			return goOn
+		}
+	}
+	over := c.expr(n.a)
+	slot, body := c.slot(n.text), c.block(n.items)
+	return func(f *Frame) flow {
+		result := goOn
+		each(f.th, over(f), func(x Value) bool {
+			f.v[slot] = x
+			next := runAll(body, f)
+			if next == goReturn {
+				result = next
+			}
+			return next != goBreak && next != goReturn
+		})
+		return result
+	}
+}
+
+// Gives every item to work, until work gives back false
+func each(th *Thread, box Value, work func(x Value) bool) {
+	switch b := box.p.(type) {
+	case *List:
+		// The list can change while it's being used, like in Python
+		for i := 0; i < len(b.items); i++ {
+			th.tick()
+			if !work(b.items[i]) {
+				return
+			}
+		}
+	case string:
+		for _, c := range b {
+			th.tick()
+			if !work(text(string(c))) {
+				return
+			}
+		}
+	case *Dict:
+		for _, key := range append([]string{}, b.keys...) {
+			th.tick()
+			if !work(text(key)) {
+				return
+			}
+		}
+	case *PyObject:
+		steps := th.python("iter", "", box)
+		for {
+			th.tick()
+			// One item in a list, or an empty list at the end
+			next := th.python("next", "", steps).p.(*List)
+			if len(next.items) == 0 || !work(next.items[0]) {
+				return
+			}
+		}
+	default:
+		fail("for needs a list, a string or a dictionary")
+	}
+}
+
+func (c *compiler) assign(n *Node) Stmt {
+	value := c.expr(n.b)
+	switch n.a.kind {
+	case nName:
+		if slot, local := c.slots[n.a.text]; local {
+			return func(f *Frame) flow { f.v[slot] = value(f); return goOn }
+		}
+		global := c.program.globals[n.a.text]
+		return func(f *Frame) flow { global.v = value(f); return goOn }
+	case nAttr:
+		box, name := c.expr(n.a.a), n.a.text
+		return func(f *Frame) flow {
+			b, v := box(f), value(f)
+			switch b.p.(type) {
+			case *PyObject:
+				f.th.python("setattr", name, b, v)
+			case *Dict:
+				fail(`use ["` + name + `"] to change a dictionary`)
+			default:
+				fail("." + name + " can't be changed here")
+			}
+			return goOn
+		}
+	}
+	box, key := c.expr(n.a.a), c.expr(n.a.b)
+	return func(f *Frame) flow {
+		b, k := box(f), key(f)
+		set(f.th, b, k, value(f))
+		return goOn
+	}
+}
+
+func (c *compiler) all(items []*Node) []Expr {
+	result := make([]Expr, len(items))
+	for i, n := range items {
+		result[i] = c.expr(n)
+	}
+	return result
+}
+
+func (c *compiler) test(n *Node) Test {
+	switch n.kind {
+	case nNot:
+		inner := c.test(n.a)
+		return func(f *Frame) bool { return !inner(f) }
+	case nBin:
+		switch n.text {
+		case "and":
+			a, b := c.test(n.a), c.test(n.b)
+			return func(f *Frame) bool { return a(f) && b(f) }
+		case "or":
+			a, b := c.test(n.a), c.test(n.b)
+			return func(f *Frame) bool { return a(f) || b(f) }
+		case "in":
+			a, b := c.expr(n.a), c.expr(n.b)
+			return func(f *Frame) bool { x := a(f); return has(f.th, x, b(f)) }
+		case "==", "!=":
+			a, b, same := c.expr(n.a), c.expr(n.b), n.text == "=="
+			return func(f *Frame) bool {
+				x, y := a(f), b(f)
+				if x.p == nil && y.p == nil {
+					return (x.n == y.n) == same
+				}
+				return equal(f.th, x, y, 0) == same
+			}
+		case "<":
+			a, b := c.expr(n.a), c.expr(n.b)
+			return func(f *Frame) bool {
+				x, y := a(f), b(f)
+				if x.p == nil && y.p == nil {
+					return x.n < y.n
+				}
+				return compare(f.th, "<", x, y)
+			}
+		case ">", "<=", ">=":
+			a, b, symbol := c.expr(n.a), c.expr(n.b), n.text
+			return func(f *Frame) bool { x := a(f); return compare(f.th, symbol, x, b(f)) }
+		}
+	}
+	value := c.expr(n)
+	return func(f *Frame) bool {
+		v := value(f)
+		if _, is := v.p.(boolKind); is {
+			return v.n != 0
+		}
+		return isTrue(f.th, v)
+	}
+}
+
+func constant(v Value) Expr { return func(*Frame) Value { return v } }
+
+func (c *compiler) expr(n *Node) Expr {
+	switch n.kind {
+	case nNum:
+		return constant(numberOf(n.text))
+	case nStr:
+		return constant(text(n.text))
+	case nBool:
+		return constant(truth(n.yes))
+	case nNull:
+		return constant(null)
+	case nName:
+		if slot, local := c.slots[n.text]; local {
+			return func(f *Frame) Value { return f.v[slot] }
+		}
+		if fn := c.program.functions[n.text]; fn != nil {
+			return constant(Value{p: fn})
+		}
+		global := c.program.globals[n.text]
+		return func(*Frame) Value { return global.v }
+	case nList:
+		items := c.all(n.items)
+		return func(f *Frame) Value {
+			result := make([]Value, len(items))
+			for i, item := range items {
+				result[i] = item(f)
+			}
+			return list(result)
+		}
+	case nDict:
+		keys, items := n.keys, c.all(n.items)
+		return func(f *Frame) Value {
+			result := &Dict{keys: make([]string, 0, len(keys)), values: make([]Value, 0, len(keys))}
+			for i, item := range items {
+				result.set(keys[i], item(f))
+			}
+			return Value{p: result}
+		}
+	case nNot:
+		test := c.test(n.a)
+		return func(f *Frame) Value { return truth(!test(f)) }
+	case nNeg:
+		value := c.expr(n.a)
+		return func(f *Frame) Value { return neg(f.th, value(f)) }
+	case nIndex:
+		box, key := c.expr(n.a), c.expr(n.b)
+		return func(f *Frame) Value { b := box(f); return get(f.th, b, key(f)) }
+	case nSlice:
+		box, start, stop := c.expr(n.a), constant(null), constant(null)
+		if n.b != nil {
+			start = c.expr(n.b)
+		}
+		if n.c != nil {
+			stop = c.expr(n.c)
+		}
+		return func(f *Frame) Value { b, from := box(f), start(f); return slice(f.th, b, from, stop(f)) }
+	case nAttr:
+		box, name := c.expr(n.a), n.text
+		return func(f *Frame) Value { return attribute(f.th, box(f), name) }
+	case nCall:
+		return c.call(n)
+	}
+	return c.binary(n)
+}
+
+func (c *compiler) binary(n *Node) Expr {
+	switch n.text {
+	case "and":
+		a, b := c.expr(n.a), c.expr(n.b)
+		return func(f *Frame) Value {
+			if left := a(f); !isTrue(f.th, left) {
+				return left
+			}
+			return b(f)
+		}
+	case "or":
+		a, b := c.expr(n.a), c.expr(n.b)
+		return func(f *Frame) Value {
+			if left := a(f); isTrue(f.th, left) {
+				return left
+			}
+			return b(f)
+		}
+	case "in", "==", "!=", "<", ">", "<=", ">=":
+		test := c.test(n)
+		return func(f *Frame) Value { return truth(test(f)) }
+	}
+	a, b := c.expr(n.a), c.expr(n.b)
+	// The most common ones look for two numbers first
+	switch n.text {
+	case "+":
+		return func(f *Frame) Value {
+			x, y := a(f), b(f)
+			if x.p == nil && y.p == nil {
+				return Value{n: x.n + y.n}
+			}
+			return add(f.th, x, y)
+		}
+	case "+=":
+		return func(f *Frame) Value {
+			x, y := a(f), b(f)
+			if x.p == nil && y.p == nil {
+				return Value{n: x.n + y.n}
+			}
+			return grow(f.th, x, y)
+		}
+	case "-":
+		return func(f *Frame) Value {
+			x, y := a(f), b(f)
+			if x.p == nil && y.p == nil {
+				return Value{n: x.n - y.n}
+			}
+			return sub(f.th, x, y)
+		}
+	}
+	work := map[string]func(th *Thread, a, b Value) Value{"*": mul, "/": div, "%": mod, "//": floor}[n.text]
+	return func(f *Frame) Value { x := a(f); return work(f.th, x, b(f)) }
+}
+
+func (c *compiler) call(n *Node) Expr {
+	arguments := c.all(n.items)
+	if n.a.kind == nAttr {
+		return c.callMethod(n, arguments)
+	}
+	if n.a.kind == nName {
+		if _, found := builtins[n.a.text]; found {
+			return callBuiltin(n.a.text, arguments)
+		}
+		if fn := c.program.functions[n.a.text]; fn != nil {
+			return func(f *Frame) Value {
+				if fn.parameters != len(arguments) {
+					fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+				}
+				inner := f.th.enter(max(fn.slots, len(arguments)))
+				for i, argument := range arguments {
+					inner.v[i] = argument(f)
+				}
+				return fn.run(inner)
+			}
+		}
+	}
+	function := c.expr(n.a)
+	return func(f *Frame) Value {
+		fn := function(f)
+		return f.th.call(fn, collect(f, arguments))
+	}
+}
+
+func collect(f *Frame, arguments []Expr) []Value {
+	values := make([]Value, len(arguments))
+	for i, argument := range arguments {
+		values[i] = argument(f)
+	}
+	return values
+}
+
+func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
+	box, name := c.expr(n.a.a), n.a.text
+	return func(f *Frame) Value {
+		b := box(f)
+		if isPython(b) {
+			return f.th.python("method", name, append([]Value{b}, collect(f, arguments)...)...)
+		}
+		method := findMethod(b, name)
+		return method(f.th, b, collect(f, arguments))
+	}
+}
+
+func callBuiltin(name string, arguments []Expr) Expr {
+	first := arguments[0]
+	switch name {
+	case "len":
+		return func(f *Frame) Value { return length(f.th, first(f)) }
+	case "str":
+		return func(f *Frame) Value { return text(str(f.th, first(f))) }
+	case "push":
+		second := arguments[1]
+		return func(f *Frame) Value { b := first(f); return push(f.th, b, second(f)) }
+	case "fail":
+		return func(f *Frame) Value { fail(str(f.th, first(f))); return null }
+	case "print":
+		return func(f *Frame) Value {
+			os.Stdout.WriteString(str(f.th, first(f)) + "\n")
+			return null
+		}
+	}
+	return func(f *Frame) Value { return makeRange(f.th, collect(f, arguments)) }
+}

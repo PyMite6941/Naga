@@ -1,0 +1,337 @@
+// Stage 4: tree -> JavaScript, because that's the only language a browser runs
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+)
+
+func mangle(name string) string {
+	// A name from a library has a dot in it: ai.ask
+	if strings.Contains(name, ".") {
+		return "_" + strings.ReplaceAll(name, ".", "__") + "_"
+	}
+	return name + "_"
+}
+
+func quoteJS(text string) string {
+	out := append(make([]byte, 0, len(text)+2), '"')
+	for _, c := range text {
+		switch {
+		case c == '"' || c == '\\':
+			out = append(out, '\\', byte(c))
+		case c == '\n':
+			out = append(out, '\\', 'n')
+		case c == '\t':
+			out = append(out, '\\', 't')
+		case c == '\r':
+			out = append(out, '\\', 'r')
+		case c == '\b':
+			out = append(out, '\\', 'b')
+		case c == '\f':
+			out = append(out, '\\', 'f')
+		case c >= ' ' && c < 0x7f:
+			out = append(out, byte(c))
+		case c > 0xffff:
+			high, low := utf16.EncodeRune(c)
+			out = fmt.Appendf(out, "\\u%04x\\u%04x", high, low)
+		default:
+			out = fmt.Appendf(out, "\\u%04x", c)
+		}
+	}
+	return string(append(out, '"'))
+}
+
+func numberJS(text string) string {
+	if !strings.Contains(text, ".") {
+		// 007 means something else in JavaScript
+		if text = strings.TrimLeft(text, "0"); text == "" {
+			return "0"
+		}
+		return text
+	}
+	value, _ := strconv.ParseFloat(text, 64)
+	if value != 0 && (value < 1e-4 || value >= 1e16) {
+		return strconv.FormatFloat(value, 'e', -1, 64)
+	}
+	text = strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(text, ".") {
+		text += ".0"
+	}
+	return text
+}
+
+// "@scope/name@1.2/part" -> "@scope/name/part"
+func packageName(pkg string) string {
+	head, rest, at := strings.Cut(pkg[1:], "@")
+	name := pkg[:1] + head
+	if slash := strings.IndexByte(rest, '/'); at && slash >= 0 {
+		name += rest[slash:]
+	}
+	return name
+}
+
+func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__") + ".js" }
+
+type jsWriter struct {
+	servers   map[string]bool
+	temporary int
+	out       strings.Builder
+}
+
+func writeJS(tree *Tree, packages []string) string {
+	w := &jsWriter{servers: map[string]bool{}}
+	for _, item := range tree.functions {
+		if item.side == "server" {
+			w.servers[item.name] = true
+		}
+	}
+	lines := []string{"// Made by the Naga compiler. Change the .naga file, not this one."}
+	add := func(format string, values ...any) { lines = append(lines, fmt.Sprintf(format, values...)) }
+	for _, item := range tree.imports {
+		name := mangle(item.name)
+		if item.kind == iJS && item.pkg == jsGlobals {
+			add("const %s = globalThis;", name)
+		} else if item.kind == iJS {
+			address := "https://esm.sh/" + item.pkg
+			if slices.Contains(packages, item.pkg) {
+				address = "/packages/" + packageFile(packageName(item.pkg))
+			}
+			add("import * as _module%s from %s;", name, quoteJS(address))
+			// Some packages are one thing, and some are a box of things
+			add("const %s = _module%s.default ?? _module%s;", name, name, name)
+		}
+	}
+	lines = append(lines, own("runtime/helpers.js"), own("runtime/page.js"))
+	temporaries := 0
+	for _, item := range tree.shared {
+		if item.side == "client" {
+			w.temporary = 0
+			text := "let " + mangle(item.name) + " = " + w.expr(item.value) + ";"
+			for ; temporaries < w.temporary; temporaries++ {
+				add("let _t%d;", temporaries+1)
+			}
+			lines = append(lines, text)
+		}
+	}
+	for _, item := range tree.functions {
+		if item.side != "client" {
+			continue
+		}
+		var names []string
+		for _, name := range item.parameters {
+			names = append(names, mangle(name))
+		}
+		w.temporary = 0
+		w.out.Reset()
+		w.block(item.body, "    ")
+		lines = append(lines, "", "async function "+mangle(item.name)+"("+strings.Join(names, ", ")+") {")
+		if w.temporary > 0 {
+			var made []string
+			for i := range w.temporary {
+				made = append(made, "_t"+strconv.Itoa(i+1))
+			}
+			add("    let %s;", strings.Join(made, ", "))
+		}
+		if w.out.Len() > 0 {
+			lines = append(lines, strings.TrimSuffix(w.out.String(), "\n"))
+		}
+		lines = append(lines, "    return null;", "}")
+	}
+	return strings.Join(append(lines, "", "main_().catch(_report);", ""), "\n")
+}
+
+func (w *jsWriter) line(parts ...string) {
+	for _, part := range parts {
+		w.out.WriteString(part)
+	}
+	w.out.WriteByte('\n')
+}
+
+func (w *jsWriter) block(body []*Node, space string) {
+	for _, n := range body {
+		w.statement(n, space)
+	}
+}
+
+func (w *jsWriter) statement(n *Node, space string) {
+	deeper := space + "    "
+	switch n.kind {
+	case nLet:
+		w.line(space, "let ", mangle(n.text), " = ", w.expr(n.a), ";")
+	case nReturn:
+		value := "null"
+		if n.a != nil {
+			value = w.expr(n.a)
+		}
+		w.line(space, "return ", value, ";")
+	case nIf:
+		word := "if"
+		for {
+			w.line(space, word, " (", w.condition(n.a), ") {")
+			w.block(n.items, deeper)
+			if len(n.other) == 1 && n.other[0].kind == nIf {
+				n, word = n.other[0], "} else if"
+				continue
+			}
+			if len(n.other) > 0 {
+				w.line(space, "} else {")
+				w.block(n.other, deeper)
+			}
+			w.line(space, "}")
+			return
+		}
+	case nWhile:
+		w.line(space, "while (", w.condition(n.a), ") {")
+		w.block(n.items, deeper)
+		w.line(space, "}")
+	case nFor:
+		over := ""
+		if isRange(n.a) {
+			over = "_steps(" + w.all(n.a.items) + ")"
+		} else {
+			over = "_iter(" + w.expr(n.a) + ")"
+		}
+		w.line(space, "for (let ", mangle(n.text), " of ", over, ") {")
+		w.block(n.items, deeper)
+		w.line(space, "}")
+	case nAssign:
+		switch n.a.kind {
+		case nName:
+			w.line(space, mangle(n.a.text), " = ", w.expr(n.b), ";")
+		case nAttr:
+			box := w.expr(n.a.a)
+			w.line(space, "_set_attr(", box, ", ", quoteJS(n.a.text), ", ", w.expr(n.b), ");")
+		default:
+			box, key := w.expr(n.a.a), w.expr(n.a.b)
+			w.line(space, "_set(", box, ", ", key, ", ", w.expr(n.b), ");")
+		}
+	case nTry:
+		w.line(space, "try {")
+		w.block(n.items, deeper)
+		w.line(space, "} catch (_error) {")
+		if n.text != "" {
+			w.line(space, "    let ", mangle(n.text), " = _message(_error);")
+		}
+		w.block(n.other, deeper)
+		w.line(space, "}")
+	case nType:
+		w.line(space, "_need_type(", mangle(n.text), `, "`, n.typ, `", "`, n.text, `");`)
+	case nExpr:
+		text := w.expr(n.a)
+		// A line starting with { would be read as a block
+		if strings.HasPrefix(text, "{") {
+			text = "(" + text + ")"
+		}
+		w.line(space, text, ";")
+	case nBreak:
+		w.line(space, "break;")
+	case nContinue:
+		w.line(space, "continue;")
+	}
+}
+
+func isRange(n *Node) bool { return n.kind == nCall && n.a.kind == nName && n.a.text == "range" }
+
+// JavaScript has its own idea of what counts as true, so _true follows Python's
+func (w *jsWriter) condition(n *Node) string {
+	if n.kind == nBin && (n.text == "and" || n.text == "or") {
+		symbol := " && "
+		if n.text == "or" {
+			symbol = " || "
+		}
+		left := w.condition(n.a)
+		return "(" + left + symbol + w.condition(n.b) + ")"
+	}
+	if n.kind == nNot || n.kind == nBool || n.kind == nBin && level(n.text) == 4 {
+		return w.expr(n)
+	}
+	return "_true(" + w.expr(n) + ")"
+}
+
+func (w *jsWriter) all(items []*Node) string {
+	texts := make([]string, len(items))
+	for i, item := range items {
+		texts[i] = w.expr(item)
+	}
+	return strings.Join(texts, ", ")
+}
+
+var helperNames = map[string]string{
+	"//": "_floor", "in": "_has", "+=": "_grow", "+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "%": "_mod",
+	"==": "_eq", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
+}
+
+func (w *jsWriter) expr(n *Node) string {
+	switch n.kind {
+	case nNum:
+		return numberJS(n.text)
+	case nStr:
+		return quoteJS(n.text)
+	case nName:
+		return mangle(n.text)
+	case nBool:
+		return strconv.FormatBool(n.yes)
+	case nNull:
+		return "null"
+	case nList:
+		return "[" + w.all(n.items) + "]"
+	case nDict:
+		// [key] keeps "__proto__" an ordinary key
+		pairs := make([]string, len(n.items))
+		for i, value := range n.items {
+			pairs[i] = "[" + quoteJS(n.keys[i]) + "]: " + w.expr(value)
+		}
+		return "{" + strings.Join(pairs, ", ") + "}"
+	case nNot:
+		return "(!" + w.condition(n.a) + ")"
+	case nNeg:
+		return "_neg(" + w.expr(n.a) + ")"
+	case nIndex:
+		return "_get(" + w.all([]*Node{n.a, n.b}) + ")"
+	case nSlice:
+		parts := []string{w.expr(n.a), "null", "null"}
+		if n.b != nil {
+			parts[1] = w.expr(n.b)
+		}
+		if n.c != nil {
+			parts[2] = w.expr(n.c)
+		}
+		return "_slice(" + strings.Join(parts, ", ") + ")"
+	case nAttr:
+		return "_attr(" + w.expr(n.a) + ", " + quoteJS(n.text) + ")"
+	case nCall:
+		arguments := w.all(n.items)
+		if n.a.kind == nAttr {
+			// Called directly on its box, so 'this' is right
+			return "(await (" + w.expr(n.a.a) + ")." + n.a.text + "(" + arguments + "))"
+		}
+		if n.a.kind == nName {
+			if _, found := builtins[n.a.text]; found {
+				return "_" + n.a.text + "(" + arguments + ")"
+			}
+			if w.servers[n.a.text] {
+				return "(await _call_server(" + quoteJS(n.a.text) + ", [" + arguments + "]))"
+			}
+		}
+		return "(await " + w.expr(n.a) + "(" + arguments + "))"
+	}
+	if n.text == "and" || n.text == "or" {
+		// The left side is kept in a temporary, so it only runs once
+		w.temporary++
+		name := "_t" + strconv.Itoa(w.temporary)
+		test := "_true(" + name + " = " + w.expr(n.a) + ")"
+		right := w.expr(n.b)
+		if n.text == "and" {
+			return "(" + test + " ? " + right + " : " + name + ")"
+		}
+		return "(" + test + " ? " + name + " : " + right + ")"
+	}
+	if n.text == "!=" {
+		return "(!_eq(" + w.all([]*Node{n.a, n.b}) + "))"
+	}
+	return helperNames[n.text] + "(" + w.all([]*Node{n.a, n.b}) + ")"
+}
