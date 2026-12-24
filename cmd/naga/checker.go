@@ -53,7 +53,8 @@ func count(number int, thing string) string {
 }
 
 type Checker struct {
-	top    map[string]*Item // name -> import, function or shared variable
+	views  [2]map[string]*Item // what the frontend and the backend see
+	top    map[string]*Item    // the one for the code that's being checked: name -> import, function or shared variable
 	scopes []map[string]int
 	side   string
 	loops  int
@@ -94,7 +95,38 @@ const alreadySaid = "?"
 var quiet = &NagaError{message: "already said"}
 
 func newChecker() *Checker {
-	return &Checker{top: map[string]*Item{}, missing: map[string]bool{alreadySaid: true}}
+	c := &Checker{views: [2]map[string]*Item{{}, {}}, missing: map[string]bool{alreadySaid: true}}
+	c.top = c.views[0]
+	return c
+}
+
+// Everything that's checked after this is code of this side
+func (c *Checker) enter(side string) {
+	c.side, c.top = side, c.views[0]
+	if side == "server" {
+		c.top = c.views[1]
+	}
+}
+
+// The only side that something at the top belongs to, or nothing
+func (item *Item) home() string {
+	switch {
+	case item.kind == iPython:
+		return "server"
+	case item.kind == iJS:
+		return "client"
+	case (item.kind == iFn || item.kind == iShared) && (item.side == "client" || item.side == "server"):
+		return item.side
+	}
+	return ""
+}
+
+func (item *Item) isBackendFunc() bool { return item.kind == iFn && item.side == "server" }
+
+// Can't code on this side use this at all? Then its name is free there. The frontend sees the backend's funcs
+func (item *Item) hidden(side string) bool {
+	home := item.home()
+	return home != "" && home != side && !(item.isBackendFunc() && side != "server")
 }
 
 func check(tree *Tree, needsStart bool) *Checker {
@@ -133,9 +165,9 @@ func check(tree *Tree, needsStart bool) *Checker {
 
 // Checked in order, so each one can only use the ones above it
 func (c *Checker) shared(item *Item) {
-	c.side = "server"
+	c.enter("server")
 	if item.side == "client" {
-		c.side = "client"
+		c.enter("client")
 	}
 	c.scopes = []map[string]int{{}}
 	c.atTop = true
@@ -186,14 +218,22 @@ func (c *Checker) addTop(item *Item) {
 	if _, found := builtins[item.name]; found {
 		mistake(item.line, "'%s' is a built-in function. Pick another name.", item.name)
 	}
-	if older := c.top[item.name]; older != nil {
-		problem(item.line, "'%s' was already created on line %d. Pick another name.", item.name, lineOf(older.line)).note(older.line, "the first one").stop()
+	home := item.home()
+	for _, view := range c.views {
+		// The two parts can use the same name, when neither of them sees the other one
+		if older := view[item.name]; older != nil && (home == "" || older.home() == "" || home == older.home() || item.isBackendFunc() || older.isBackendFunc()) {
+			problem(item.line, "'%s' was already created on line %d. Pick another name.", item.name, lineOf(older.line)).note(older.line, "the first one").stop()
+		}
 	}
-	c.top[item.name] = item
+	for i, view := range c.views {
+		if view[item.name] == nil || home == [2]string{"client", "server"}[i] {
+			view[item.name] = item
+		}
+	}
 }
 
 func (c *Checker) function(item *Item) {
-	c.side = item.side
+	c.enter(item.side)
 	c.scopes = []map[string]int{{}}
 	for i, name := range item.parameters {
 		c.recover(func() { c.create(name, item.parameterAt(i)) })
@@ -228,12 +268,18 @@ func (c *Checker) create(name string, line int) {
 		mistake(line, "'%s' means something else in a class. Pick another name.", name)
 	}
 	older := c.find(name)
-	if item := c.top[name]; item != nil {
+	item := c.top[name]
+	if item != nil && !item.hidden(c.side) {
 		older = item.line
+	} else {
+		item = nil
 	}
 	if older != 0 {
+		if len(c.scopes) > 0 {
+			c.put(name, line) // so the lines after this one don't get mistakes because of it
+		}
 		found := problem(line, "'%s' was already created on line %d. Pick another name, or drop the 'let'.", name, lineOf(older))
-		if item := c.top[name]; item == nil || item.file == "" {
+		if item == nil || item.file == "" {
 			found.note(older, "the first one")
 		}
 		found.stop()
@@ -535,12 +581,8 @@ func (c *Checker) name(name string, line int) {
 			fix = "Return it from a func in the backend instead."
 		}
 		problem(line, "'%s' belongs to %s, so %s can't use it. %s", name, places[item.side], places[c.side], fix).noteIn(item, "made here").stop()
-	case item.kind == iFn && item.side != c.side:
-		fix := "Return a value to the frontend instead."
-		if c.side == "client" {
-			fix = "Wrap it in a func in the frontend first."
-		}
-		mistake(line, "'%s' is in %s, so %s can't pass it around. %s", name, places[item.side], places[c.side], fix)
+	case item.kind == iFn && item.side == "client" && c.side == "server":
+		mistake(line, "'%s' is in the frontend, so the backend can't pass it around. Return a value to the frontend instead.", name)
 	case item.kind == iPython && c.side == "client":
 		mistake(line, "'%s' is a python import, so the frontend can't use it.\nPut that code in a func in the backend, and call it from here.", name)
 	case item.kind == iJS && c.side == "server":

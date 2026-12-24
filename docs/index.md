@@ -25,7 +25,7 @@ func frontend() {
 }
 ```
 
-`guess` runs in the browser. `mood` runs on the server, where your AI key stays. Naga writes the request between them.
+`guess` runs in the browser. `mood` runs on the server, where your AI key stays. The page just calls it, like any other func. There's no API to write: [the same app takes 62 lines with Flask and JavaScript, and 10 with Naga](why.md).
 
 ## Start
 

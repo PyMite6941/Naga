@@ -179,6 +179,8 @@ Every node is a tuple: its kind, its line, then its parts.
 - A `let` directly in a part that one of its funcs uses becomes a shared variable of that side. It's `null` until its line runs. Any other `let` stays inside the part.
 - `func`, `class`, `every`, `live let` and `saved let` go directly in a part, not deeper. In the tree they have the side `server` or `client`.
 - Outside the parts, `server func`, `client func`, `server let`, `client let`, `server every` and so on mean the same. Naga's own libraries are written that way. In a part, those words are a mistake.
+- **A func of the backend is also a value in the frontend.** `button("Go", save)`, `onclick={save}` and `xs.map(save)` call it over the network. In the output that's `_backend("save", 1)`, which is the same function each time. A func with `yield` can't be one.
+- **Each part has its own names.** The checker has a view for each side. A name is only taken if this side could see it: its own things, what both sides share, live variables, and for the frontend the backend's funcs.
 - A class outside both parts works on both sides.
 - `main` is an ordinary name. A program that only has a `main` gets a hint, because in other languages it would start there.
 - An import goes at the top of the file or directly in a part. In a part, `import python` only works in the backend, and `import js` only in the frontend.
@@ -283,7 +285,7 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 
 Text, lists and dictionaries have Python's functions on both sides: `.upper()`, `.split(",")`, `.append(x)`, `.sort()`, `.items()`.
 On the page, `_run` in `helpers.js` looks there first. A name that Python doesn't have, or a call that's given a JavaScript function or
-pattern, goes to JavaScript's own, so `xs.map(double)` works there.
+pattern, goes to JavaScript's own, so `xs.map(double)` works there. The list functions that take a func (`_lists` in `helpers.js`) wait for each answer, because Naga's funcs on the page can wait for the backend.
 
 `round` goes to the even number when it's exactly in the middle, like in Python: `round(2.5)` is 2. `int` and `float` don't take
 `true`, and `sum` only adds numbers.
@@ -385,7 +387,7 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 
 # Security
 
-- The server looks names up in a fixed table, which only has the funcs of the backend that the frontend calls.
+- The server looks names up in a fixed table, which only has the funcs of the backend that the frontend uses by name.
 - It only accepts `application/json`, requests up to 1 MB, and its own address as the host.
 - It only listens on `127.0.0.1`, unless `--online` gives it a web address. Then it also limits each visitor to 120 requests a minute.
 - Anything unclear in a request is refused, like two `Host` lines or a missing length. Each request has 30 seconds.

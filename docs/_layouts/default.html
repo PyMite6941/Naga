@@ -46,7 +46,7 @@ main img { max-width: 100%; height: auto; border: 1px solid var(--line); border-
 <body>
 <header><nav>
 <a class="home" href="{{ '/' | relative_url }}"><img src="{{ '/logo.svg' | relative_url }}" alt="" width="34" height="34">Naga</a>
-{% assign links = "Learn:/learn.html,Build an app:/ui.html,Errors:/errors.html,Tags:/tags.html,Objects:/objects.html,Data:/data.html,Private AI:/ai.html,Libraries:/libraries.html,Packages:/packages.html,Windows:/windows.html,Convert:/convert.html,Go online:/online.html" | split: "," %}
+{% assign links = "Why:/why.html,Learn:/learn.html,Build an app:/ui.html,Errors:/errors.html,Tags:/tags.html,Objects:/objects.html,Data:/data.html,Private AI:/ai.html,Libraries:/libraries.html,Packages:/packages.html,Windows:/windows.html,Convert:/convert.html,Go online:/online.html" | split: "," %}
 {% for link in links %}{% assign parts = link | split: ":" %}<a href="{{ parts[1] | relative_url }}"{% if page.url == parts[1] %} aria-current="page"{% endif %}>{{ parts[0] }}</a>
 {% endfor %}<a href="https://github.com/PyMite6941/Naga">GitHub</a>
 </nav></header>

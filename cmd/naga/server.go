@@ -71,11 +71,20 @@ func calledFunctions(tree *Tree) map[string]bool {
 		for _, item := range items {
 			if item.side == "client" {
 				walk(item.code(), func(n *Node) {
-					if n.kind == nCall && n.a.kind == nName {
-						found[n.a.text] = true
+					if n.kind == nName {
+						found[n.text] = true
 					}
 				})
 			}
+		}
+	}
+	for _, item := range tree.shared {
+		if item.side == "client" {
+			walk([]*Node{item.value}, func(n *Node) {
+				if n.kind == nName {
+					found[n.text] = true
+				}
+			})
 		}
 	}
 	return found

@@ -21,9 +21,7 @@ func frontend() {
     window.title("Live vote")
     show("Which one do you like?")
     live {
-        for name in votes { button(name + ": " + str(votes[name]), pick, name) }
+        for name in votes { button(name + ": " + str(votes[name]), vote, name) }
         show(f"Average: {round(average, 1)}. Open for {seconds} seconds.")
     }
-
-    func pick(name) { vote(name) }
 }

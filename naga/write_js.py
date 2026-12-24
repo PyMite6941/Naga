@@ -12,8 +12,9 @@ def write_js(tree, packages=()):
     # packages is the npm packages that the environment has a local copy of
     _, _, imports, functions, shared, classes = tree
     servers = {item[3]: yields(item[5]) for item in functions if item[2] == "server"}
+    needs = {item[3]: len(item[4]) for item in functions if item[2] == "server"}
     live = live_names(tree)
-    writer = Writer(servers, live, {item[3]: item for item in classes})
+    writer = Writer(servers, live, {item[3]: item for item in classes}, needs)
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
     for kind, _, package, alias in imports:
         if kind == "import_js" and package == JS_GLOBALS:
@@ -61,7 +62,8 @@ def file_name(name):
 
 
 class Writer:
-    def __init__(self, servers, live, classes):
+    def __init__(self, servers, live, classes, needs):
+        self.needs = needs
         self.servers = servers
         self.classes = classes
         self.live = live
@@ -168,6 +170,8 @@ class Writer:
             return number(item[2])
         if kind == "str":
             return json.dumps(item[2])
+        if kind == "name" and item[2] in self.servers:
+            return f"_backend({json.dumps(item[2])}, {self.needs[item[2]]})"
         if kind == "name":
             return f"_live_get({json.dumps(item[2])})" if item[2] in self.live else mangle(item[2])
         if kind == "bool":
