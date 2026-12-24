@@ -22,10 +22,10 @@ live let unused = "secret"
 live let ticks = 0
 server let times = [0]
 server every 0.1 { times[0] += 1 ticks = times[0] // 1000 }
-server fn vote(name) { votes[name] += 1 }
-server fn count() { return times[0] }
-server fn spoil() { votes["f"] = vote }
-client fn main() {
+server func vote(name) { votes[name] += 1 }
+server func count() { return times[0] }
+server func spoil() { votes["f"] = vote }
+func backend() { } func frontend() {
     show("start")
     live { for name in votes { show(name + str(votes[name])) } show(ticks) }
     show("end")
@@ -34,25 +34,25 @@ client fn main() {
     try { change(votes) } catch e { show(e) }
     if false { spoil() }
 }
-client fn change(all) { all["a"] = 9 }
+client func change(all) { all["a"] = 9 }
 """
 
 
 @pytest.mark.parametrize(
     "code, line, hint",
     [
-        ("live let a = 1\nclient fn main() { a = 2 }", 2, "only a server fn"),
-        ("live let a = [1]\nclient fn main() { a[0] = 2 }", 2, "only a server fn"),
-        ("live let a = 1\nclient let b = a\nclient fn main() { }", 2, "Use it in main"),
-        ("server fn main() { live { } }", 1, "client fn"),
-        ("client fn main() { live { live { } } }", 1, "inside another"),
-        ("client fn main() {\nlive { return }\n}", 2, "return"),
-        ("client fn main() { for i in [1] { live { break } } }", 1, "loop"),
-        ("server fn f() { }\nclient fn main() { live { f() } }", 2, "live let instead"),
-        ("server every { }\nclient fn main() { }", 1, "how many seconds"),
-        ("server every 0 { }\nclient fn main() { }", 1, "least is 0.1"),
-        ("live let len = 1\nclient fn main() { }", 1, "built-in"),
-        ("live let a\nclient fn main() { }", 2, "after 'live let a'"),
+        ("live let a = 1\nfunc backend() { } func frontend() { a = 2 }", 2, "only the backend can change it"),
+        ("live let a = [1]\nfunc backend() { } func frontend() { a[0] = 2 }", 2, "only the backend can change it"),
+        ("live let a = 1\nclient let b = a\nfunc backend() { } func frontend() { }", 2, "Use it in func frontend()"),
+        ("func backend() { live { } }", 1, "in the frontend"),
+        ("func frontend() { live { live { } } }", 1, "inside another"),
+        ("func frontend() {\nlive { return }\n}", 2, "return"),
+        ("func frontend() { for i in [1] { live { break } } }", 1, "loop"),
+        ("server func f() { }\nfunc backend() { } func frontend() { live { f() } }", 2, "live let instead"),
+        ("server every { }\nfunc backend() { } func frontend() { }", 1, "how many seconds"),
+        ("server every 0 { }\nfunc backend() { } func frontend() { }", 1, "least is 0.1"),
+        ("live let len = 1\nfunc backend() { } func frontend() { }", 1, "built-in"),
+        ("live let a\nfunc backend() { } func frontend() { }", 2, "after 'live let a'"),
     ],
 )
 def test_mistakes(code, line, hint):
@@ -62,13 +62,13 @@ def test_mistakes(code, line, hint):
 
 
 def test_the_new_words_still_work_as_names():
-    compile_source("client fn main() { let live = 1 let every = live + 1 live = 2 show(live) show(every) }")
+    compile_source("func frontend() { let live = 1 let every = live + 1 live = 2 show(live) show(every) }")
 
 
 def test_a_library_cannot_use_every(tmp_path):
-    (tmp_path / "lib.naga").write_text("server every 1 { }\nserver fn f() { }", encoding="utf-8")
+    (tmp_path / "lib.naga").write_text("server every 1 { }\nserver func f() { }", encoding="utf-8")
     with pytest.raises(NagaError, match="library can't use 'every'"):
-        compile_source("import naga lib\nclient fn main() { }", tmp_path)
+        compile_source("import naga lib\nfunc frontend() { }", tmp_path)
 
 
 @pytest.fixture(scope="module", params=["python", pytest.param("native", marks=needs_go)])
@@ -141,14 +141,14 @@ def test_the_page_redraws_its_live_part():
         const started = _start_live();
         send({ version: 3, values: { votes: { a: 0 }, ticks: 0 } });
         await started;
-        await main_();
+        await frontend_();
         const seen = [_lines()];
         await _use_live({ version: 4, values: { votes: { old: 1 }, ticks: 0 } });
         seen.push(_lines());
         await _use_live({ version: 6, values: { votes: { a: 2, b: 1 }, ticks: 3 } });
         seen.push(_lines());
         console.log(JSON.stringify(seen));""")  # fmt: skip
-    message = "only a server fn can change a live let"
+    message = "only the backend can change a live let"
     after_vote = ["start", "a1", "0", "end", message]
     assert node(page) == [after_vote, after_vote, ["start", "a2", "b1", "3", "end", message]]
 
@@ -167,7 +167,7 @@ def fake_browser(folder, code):
 
 @needs_go
 def test_a_window(naga, tmp_path):
-    (tmp_path / "my app.naga").write_text('client fn main() { show("hi") }', encoding="utf-8")
+    (tmp_path / "my app.naga").write_text('func frontend() { show("hi") }', encoding="utf-8")
     settings = fake_browser(tmp_path, "open('seen.txt', 'w').write(url + '\\n' + urllib.request.urlopen(url).read().decode())")
     build = run(naga, "build", "my app.naga", folder=tmp_path)
     assert build[0].startswith("made ") and not build[1]
@@ -183,9 +183,9 @@ def test_a_window(naga, tmp_path):
 
 @needs_go
 def test_window_mistakes(naga, tmp_path):
-    (tmp_path / "a.naga").write_text("server fn main() { }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("func backend() { }", encoding="utf-8")
     assert "needs a page" in run(naga, "a.naga", "--window", folder=tmp_path)[1]
-    (tmp_path / "a.naga").write_text("client fn main() { }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("func frontend() { }", encoding="utf-8")
     assert "the window stopped" in run(naga, "a.naga", "--window", folder=tmp_path, **fake_browser(tmp_path, "sys.exit(3)"))[1]
 
 
@@ -195,10 +195,10 @@ def test_a_built_program_brings_python(naga, tmp_path):
     (tmp_path / "helper.py").write_text("import other, sys\ndef where(): return [other.word, sys.executable]", encoding="utf-8")
     (tmp_path / "other.py").write_text("word = 'from other'", encoding="utf-8")
     (tmp_path / "unused.py").write_text("password = 1", encoding="utf-8")
-    source = "import python helper\nimport python sqlite3\nimport python ssl\nserver fn main() { print(helper.where()) }"
+    source = "import python helper\nimport python sqlite3\nimport python ssl\nfunc backend() { print(helper.where()) }"
     (tmp_path / "a.naga").write_text(source, encoding="utf-8")
     out, problems = run(naga, "build", "a.naga", folder=tmp_path)
-    assert "made " in out and "note" not in out and not problems
+    assert "made " in out and "note" not in out and "error" not in problems and problems.count("warning:") == 2 and "--> a.naga:2:1" in problems
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
     shutil.move(tmp_path / "build" / "a.exe", elsewhere)
@@ -216,6 +216,6 @@ def test_a_built_program_brings_python(naga, tmp_path):
 @needs_go
 @pytest.mark.skipif(not WINDOWS, reason="only Windows programs can bring Python along")
 def test_a_missing_package_stops_the_build(naga, tmp_path):
-    (tmp_path / "a.naga").write_text("import python not_there\nserver fn main() { }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("import python not_there\nfunc backend() { }", encoding="utf-8")
     assert "naga add python not_there" in run(naga, "build", "a.naga", folder=tmp_path)[1]
     assert "needs Python" in run(naga, "build", "a.naga", "--no-python", folder=tmp_path)[0]

@@ -2,16 +2,18 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 const help = `Naga: one language for the whole web app
 
@@ -20,6 +22,9 @@ naga new myapp              make a folder with everything to start an app.
 naga run                    run the program in this folder
 naga run --window           the same, with the page in a window of its own
 naga app.naga               run any program
+naga check                  find mistakes without running anything
+naga fix                    fix the mistakes that have one sure answer
+naga explain N201           learn about a mistake, with an example
 naga build                  make one file that runs by itself, in the build folder.
                             If it has a page, it opens as a window
 naga                        open the shell, to try things out, one line at a time
@@ -37,6 +42,7 @@ Options for running
 Options for build and convert
   --no-python               (build) leave Python out, which makes a smaller file
   --out name                choose the name of the new file
+  --json                    (check) write the mistakes for an editor
   --force                   (convert) replace the new file if it exists
 Options for setup
   --folder path             install somewhere else
@@ -60,7 +66,9 @@ func main() {
 		if hidden {
 			showProblem(err.Error())
 		}
-		fmt.Fprintln(os.Stderr, err)
+		if err != errSaid {
+			fmt.Fprintln(os.Stderr, shown(err))
+		}
 		os.Exit(1)
 	}
 }
@@ -103,16 +111,21 @@ func command(words []string) error {
 		return newProject(rest)
 	case "setup":
 		return setup(rest)
+	case "explain":
+		return explain(rest)
 	}
 	if strings.HasSuffix(first, ".naga") {
 		first, rest = "run", words
 	}
 	switch first {
-	case "run", "build", "convert", "js":
+	case "run", "build", "convert", "js", "check", "fix":
 	default:
 		return fmt.Errorf("there is no command called '%s'. Try: naga help", first)
 	}
-	if (first == "run" || first == "build") && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
+	if (first == "run" || first == "build" || first == "check" || first == "fix") && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
+		if i := slices.IndexFunc(rest, func(word string) bool { return strings.HasSuffix(word, ".naga") }); i > 0 && first == "check" {
+			return command(append([]string{first, rest[i]}, slices.Delete(slices.Clone(rest), i, i+1)...))
+		}
 		path, err := onlyProgram()
 		if err != nil {
 			return err
@@ -137,10 +150,19 @@ func command(words []string) error {
 	if err != nil {
 		return err
 	}
-	if first == "build" {
+	switch first {
+	case "check":
+		return app.check(options["--json"] != "")
+	case "fix":
+		return app.fix()
+	case "build":
+		report := app.warnings()
 		out, needsPython, err := app.build(options["--out"], options["--no-python"] == "")
 		if err != nil {
 			return err
+		}
+		if report != nil {
+			fmt.Fprintln(os.Stderr, painted(os.Stderr, report.show()))
 		}
 		fmt.Println("made", out)
 		if needsPython {
@@ -159,6 +181,17 @@ func command(words []string) error {
 	return app.run(linker, tree, options, rest)
 }
 
+// The page's JavaScript. While someone is working on it, a mistake on the page says which line it was
+func (app *App) client(tree *Tree, developing bool) string {
+	text, places := writeJSLines(tree, app.Versions)
+	if app.built || !developing || len(places) == 0 {
+		return text
+	}
+	table, _ := json.Marshal(places)
+	end := strings.LastIndexByte(strings.TrimSuffix(text, "\n"), '\n') + 1
+	return text[:end] + "_places = " + string(table) + "; " + text[end:]
+}
+
 // Separates our options from everything else, which is given to the program
 func splitWords(words []string, forProgram bool) (options map[string]string, rest []string, err error) {
 	options = map[string]string{}
@@ -170,7 +203,7 @@ func splitWords(words []string, forProgram bool) (options map[string]string, res
 			}
 			i++
 			options[word] = words[i]
-		case word == "--force" || word == "--no-path" || word == "--no-python" || word == "--window":
+		case word == "--force" || word == "--no-path" || word == "--no-python" || word == "--window" || word == "--json":
 			options[word] = "yes"
 		case word == "--" && forProgram:
 			return options, append(rest, words[i+1:]...), nil
@@ -206,7 +239,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	browser := ""
 	if options["--window"] != "" {
 		if !isPage {
-			return errors.New("--window needs a page, so write: client fn main() { ... }")
+			return errors.New("--window needs a page, so write: func frontend() { ... }")
 		}
 		if browser = findBrowser(); browser == "" {
 			return errNoBrowser
@@ -217,6 +250,8 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	}
 	program := newProgram(linker, app.folder, words)
 	program.page = isPage
+	program.name, program.source = app.Name, app.Source
+	program.values = options["--online"] == "" // a log on a server shouldn't have what visitors wrote
 	if app.PythonSize > 0 {
 		program.unpack = app.unpackPython
 	}
@@ -241,20 +276,20 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 		program.load(th, tree)
 		program.saved.ready = true
 		program.startTimers(tree)
-		if !isPage {
-			th.call(Value{p: program.functions["main"]}, nil)
+		if start := program.functions["backend"]; start != nil {
+			th.call(Value{p: start}, nil)
 		}
 	})
 	if problem, broken := th.attempt(func() { program.keep(th, 0) }); broken && !failed {
 		message, failed = problem, true
 	}
 	if failed {
-		return errors.New(painted(os.Stderr, "error: "+message))
+		return program.explain(th, "error", message)
 	}
 	if !isPage {
 		return nil
 	}
-	server := &Server{program: program, calls: map[string]*Func{}, client: writeJS(tree, app.Versions), packages: app.file,
+	server := &Server{program: program, calls: map[string]*Func{}, client: app.client(tree, options["--online"] == ""), packages: app.file,
 		hosts: []string{"127.0.0.1", "localhost"},
 		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree), private: program.private}
 	for name := range calledFunctions(tree) {

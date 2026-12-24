@@ -11,14 +11,14 @@ app.naga
   link.py           adds the libraries it imports
   checker.py        finds mistakes in the tree
     |
-    +-- write_python.py + runtime/helpers.py, server.py -> build/app/server.py   (every server fn)
-    +-- write_js.py     + runtime/helpers.js, page.js   -> build/app/client.js   (every client fn)
+    +-- write_python.py + runtime/helpers.py, server.py -> build/app/server.py   (func backend)
+    +-- write_js.py     + runtime/helpers.js, page.js   -> build/app/client.js   (func frontend)
 
 app.py -> Python's ast  -> convert/from_python.py --+
 app.js -> js_parser.py  -> convert/from_js.py    ---+--> tree -> format.py -> app.naga
 ```
 
-The compiler only uses Python's standard library. It stops at the first mistake and gives its line.
+The Python version stops at the first mistake and gives its line. The native one finds as many as it can: see [Mistakes](#mistakes).
 
 # The language
 
@@ -30,7 +30,7 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 | `str` | `"text"` or `'text'`, with `\"` `\'` `\\` `\n` `\t` allowed inside |
 | `open`, `str`, `shut` | text with values: `f"a {x}"`, `f'a {x}'` or `` `a ${x}` ``. Between the open and the shut are its pieces, and `{` value `}` |
 | `name` | a letter or `_`, then letters, digits or `_` |
-| `keyword` | `import python js as server client fn let return yield if elif else while for in break continue try catch and or not true false null` |
+| `keyword` | `import python js as server client func fn let return yield if elif else while for in break continue try catch and or not true false null` |
 | `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
 | `tag`, `attr`, `tagend`, `words`, `close` | the parts of `<p class="a">text</p>`: `p`, `class`, `>` or `/>`, `text`, `p` |
 | comment | `#` to the end of the line (thrown away, but the converters keep them) |
@@ -44,8 +44,8 @@ there on it's normal text that can be joined, sent and saved. Closing goes back 
 same text. `markup.py` and `markup.go` have the names. `print` leaves the codes out when nobody is looking at a terminal,
 and the page turns them into `<span>`s with a style from its own fixed list.
 
-**Tags.** A `<` with a letter right after it starts a tag, unless there's a value in front of it, because then it compares:
-`a <b`. From there until the tag is closed, the lexer reads text, and only `{ }` has Naga code in it.
+**Tags.** A `<` with a letter right after it starts a tag, unless there's a value in front of it on the same line, because then it compares:
+`a <b`. Inside `( )` and `[ ]`, the line doesn't matter. From there until the tag is closed, the lexer reads text, and only `{ }` has Naga code in it.
 
 - Every tag has to be closed. The lexer checks that, so the parser doesn't have to.
 - New lines and the spaces around them become one space, or nothing at the start and end, like in JSX.
@@ -56,16 +56,18 @@ and the page turns them into `<span>`s with a style from its own fixed list.
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = ("private" | import | shared | every | function | class | statement)*
+program    = ("private" | import | shared | every | function | class | part | statement)*
+part       = "func" ("frontend" | "backend") "(" ")" "{" (import | inside | statement)* "}"
+inside     = ("live" | "saved") "let" name "=" expr | "every" num block | method | class
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
 shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
 every      = ("server" | "client")? "every" num block
-function   = ("server" | "client")? "fn" name "(" parameters? ")" block
+function   = ("server" | "client")? "func" name "(" parameters? ")" block
 class      = ("server" | "client")? "class" name ("extends" name ("." name)?)? "{" (field | method)* "}"
 field      = "let" name ("=" expr)?
-method     = "fn" name "(" parameters? ")" block
+method     = "func" name "(" parameters? ")" block
 parameters = name (":" type)? ("," name (":" type)?)*
 type       = "num" | "str" | "bool" | "list" | "dict"
 block      = "{" statement* "}"
@@ -109,13 +111,14 @@ what came before it, unless it's inside `( )`, `[ ]` or a dictionary. So `let a 
 is two statements. The value after `return` starts on the same line. `n += 1 if n > 5 { break }` is two statements as well,
 because `if` only belongs to the value when `else` comes after the condition.
 
-**Code outside functions** becomes `main`, in the order it's written. If the program has a `main`, it's a mistake (only `main()` is
-fine). A `let` out there that a function uses becomes a shared variable, and gets its value when that line runs. Any other one
-belongs to `main`.
+`fn` is another way to write `func`. A tag that's a statement on its own is shown: `<p>hi</p>` means `show(<p>hi</p>)`.
 
-**A `fn` or `every` without a side** runs where `main` runs. Without a `main` that says so, the program has a page if something in it is
+**Code outside functions** becomes `frontend` or `backend`, in the order it's written. If the program has one of those, it's a mistake,
+because then it goes inside.
+
+**A `func` or `every` without a side** runs where the only part runs. With two parts it's a mistake. With none, the program has a page if something in it is
 a `client`, or if this code uses `show`, `button`, `value`, `clear`, a tag, a live block, a js import or the `ui` or `window` library.
-Otherwise it's a terminal program. A library has to write the side.
+Otherwise it's a terminal program. A library has to say the side.
 
 **More than one name.** `let a, b = pair` becomes a hidden `let parts.1 = .parts(pair, 2)`, and one `let` for each name. A loop and
 `a, b = b, a` work the same way. The values are all worked out before anything changes. A wrong amount is an error.
@@ -129,7 +132,7 @@ Every node is a tuple: its kind, its line, then its parts.
 | `program` | imports, functions, shared variables, classes |
 | `import_python`, `import_js`, `import_naga` | package, name |
 | `shared` | side, name, value |
-| `fn` | side, name, parameters, body |
+| `fn` | side, name, parameters, body. The parts are called `frontend` and `backend` |
 | `class` | side (`both` without a word), name, what it extends or None, fields, methods |
 | `field` | name, value or None |
 | `let` | name, value |
@@ -167,38 +170,49 @@ Every node is a tuple: its kind, its line, then its parts.
 - `import js "js:globals" as web` gives the browser's own functions, like `import python builtins` does for Python's.
 - npm packages come from esm.sh. Fix a version with `"pkg@1.2.3"`, so an update can't break the program.
 
-## Server and client
+## The frontend and the backend
 
-| Code in | Python import | JS import | server fn | client fn |
+`func frontend() { }` is everything on the page, and `func backend() { }` everything on the server.
+
+- **A program with a page and a server part has to have both.** With only one of them it's a page, or a terminal program. Code outside functions is only for programs with one side.
+- Statements in `backend` run once, before the page can be opened. Statements in `frontend` run each time the page is opened. Nothing can call them, and they have no parameters.
+- A `let` directly in a part that one of its funcs uses becomes a shared variable of that side. It's `null` until its line runs. Any other `let` stays inside the part.
+- `func`, `class`, `every`, `live let` and `saved let` go directly in a part, not deeper. In the tree they have the side `server` or `client`.
+- Outside the parts, `server func`, `client func`, `server let`, `client let`, `server every` and so on mean the same. Naga's own libraries are written that way. In a part, those words are a mistake.
+- A class outside both parts works on both sides.
+- `main` is an ordinary name. A program that only has a `main` gets a hint, because in other languages it would start there.
+- An import goes at the top of the file or directly in a part. In a part, `import python` only works in the backend, and `import js` only in the frontend.
+- A library can have the parts too, but only with funcs, classes, imports and variables in them.
+
+| Code in | Python import | JS import | funcs in the backend | funcs in the frontend |
 |---|---|---|---|---|
-| `server fn` | yes | **error** | yes | **error** |
-| `client fn` | **error** | yes | yes, over the network | yes |
+| the backend | yes | **error** | yes | **error** |
+| the frontend | **error** | yes | yes, over the network | yes |
 
-- Every program has a `main` with no parameters, written or made from the code outside functions. A `client fn main()` makes a page, and a `server fn main()` makes a terminal program.
-- A `let` outside a function belongs to its side. It can only use the ones above it, and a `client let` can't call the server.
-- Types are checked each time the function is called, so a server fn also checks what visitors send.
+- A shared variable belongs to its side. A `client let` can't call the backend.
+- Types are checked each time the function is called, so the backend also checks what visitors send.
 - Only numbers, strings, `true`/`false`, `null`, lists, dictionaries and objects of a class for both sides can cross the network. They are copied.
 - Functions can be passed around inside their own side.
 
 ## Classes
 
 - `class`, `extends`, `self` and `super` are only special in these places. They still work as names elsewhere.
-- `server class` and `client class` stay on their side. Without a word, a class works on both, so it can only use its own values, the built-in functions that work on both sides, and other classes for both sides.
+- A class in a part stays on that side. Outside them, a class works on both, so it can only use its own values, the built-in functions that work on both sides, and other classes for both sides.
 - `Dog(...)` makes an object. Without `init`, the values fill the fields in order, with the fields of the class above first. With `init`, each field gets its first value or `null`, and then `init` runs. First values are worked out again for each object.
 - Every field is written at the top of the class. `self.typo` is a mistake while compiling, and `dog.typo` an error while running.
 - `super.name(...)` calls the class above the one that it's written in. A method that replaces another one needs the same number of values, except `init`.
 - `dog.say` without `( )` is a function that remembers its object, so it can be given to `button`.
 - Objects are always true. Two objects are only equal if they're the same one. `str(dog)` is `Dog {"name": "Rex"}`, and objects inside it are only a name, because objects often know each other.
 - A class can't be used as a value, and `yield` doesn't work in one.
-- On the network and in a saved file, an object is `{"naga class": "Dog", "name": "Rex"}`. When it comes in, its fields are filled without `init`, extra ones are dropped and missing ones get their first value. An unknown class stays a dictionary. A visitor can send any values, so a server fn has to check them.
+- On the network and in a saved file, an object is `{"naga class": "Dog", "name": "Rex"}`. When it comes in, its fields are filled without `init`, extra ones are dropped and missing ones get their first value. An unknown class stays a dictionary. A visitor can send any values, so the backend has to check them.
 - Python packages can't get Naga's objects.
 
 ## Objects on the page
 
 - An object with a `draw` method can be given to `show`. It gets one `<div>`, which has the names of its classes as its CSS classes.
-- Every change to a field, and to a list or dictionary with `push`, `[ ] =` or `+=`, asks for one redraw, a moment later. So do the end of a button's fn, an `every`, and new live values.
-- Then each object on the page is compared with how it looked the last time: its fields, everything inside those, the live variables and every `client let`. It's only drawn if something is different.
-- `draw` can't change its own object, call a server fn, or have a live block.
+- Every change to a field, and to a list or dictionary with `push`, `[ ] =` or `+=`, asks for one redraw, a moment later. So do the end of a button's func, an `every`, and new live values.
+- Then each object on the page is compared with how it looked the last time: its fields, everything inside those, the live variables and every shared variable of the page. It's only drawn if something is different.
+- `draw` can't change its own object, call the backend, or have a live block.
 - What's typed, the focus and the cursor's place are moved to the new elements.
 - `.append()`, `.sort()` and the other functions that change a list or dictionary are noticed too.
 - `naga/library/ui.naga` is written in Naga with these rules.
@@ -208,38 +222,38 @@ Every node is a tuple: its kind, its line, then its parts.
 - `<p>...</p>` is a value: a new element of the page. So it only works in client code. It has nothing to do with `show`, which puts it somewhere.
 - Text and numbers in `{ }` become text, elements are moved there, objects with `draw` are drawn there, and lists are taken apart. `null`, `true` and `false` are nothing.
 - An attribute that's `false` or `null` is left out, and `true` is empty. `value`, `checked` and `selected` are also set as properties.
-- `onclick={f(x)}` runs `f(x)` at each click, and `onclick={f}` runs `f()`. A button is off while its fn runs. A form never loads the page again.
+- `onclick={f(x)}` runs `f(x)` at each click, and `onclick={f}` runs `f()`. A button is off while its func runs. A form never loads the page again.
 - A name with a capital letter or a dot is a class. The attributes fill its fields, or go to `init` by name. What's inside goes to `add`, one at a time.
 
 ## Live
 
-- A `live let` belongs to the server. A client fn can read it, but a client fn that changes it is a mistake.
-- `live block` is a statement in a client fn. It runs again each time a live variable changes, so it can't have `return` or another live block in it, or call a server fn.
+- A `live let` belongs to the server. The frontend can read it, but changing it there is a mistake.
+- `live block` is a statement in the frontend. It runs again each time a live variable changes, so it can't have `return` or another live block in it, or call the backend.
 - `every` becomes a function called `every.1`, `every.2` and so on. The dot means that no program can call it. It waits first, runs, and then waits again, so it never runs twice at the same time.
 - `live` and `every` are only special in these places. They still work as names.
-- Only live variables that a client fn uses are sent. After some code has run, the server compares their JSON, and sends it over `/live` (server-sent events) if it changed, at most 10 times a second. While no code runs, it does nothing. Only values that Python keeps are checked 10 times a second, because Python can change them by itself. The answer of a call has the newest values too, so a visitor always sees their own change.
+- Only live variables that the frontend uses are sent. After some code has run, the server compares their JSON, and sends it over `/live` (server-sent events) if it changed, at most 10 times a second. While no code runs, it does nothing. Only values that Python keeps are checked 10 times a second, because Python can change them by itself. The answer of a call has the newest values too, so a visitor always sees their own change.
 - Each message has a version that only goes up, so an older message can't undo a newer one.
 - In the page they're frozen, so changing a list inside one is a mistake and not a change that nobody else sees.
 
 ## Saved
 
 - A `saved let` is a live let that's also kept in `app.saved.json`, next to the program. What's in the file wins over the first value in the code.
-- It's written after each server fn, each `every`, and at the end, if something changed. An `every` that runs more often than each 5 seconds waits for those 5 seconds. The file is written next to the old one first, so a crash can't leave half a file.
+- It's written after each call to the backend, each `every`, and at the end, if something changed. An `every` that runs more often than each 5 seconds waits for those 5 seconds. The file is written next to the old one first, so a crash can't leave half a file.
 - A file that can't be read stops the program, and is never replaced. Variables that this program doesn't know stay in the file.
 - Only one copy of a program with saved variables can be open. Two would overwrite each other.
 
 ## Yield
 
-- A server fn with `yield` can only be called as the list of a `for`, on both sides. So it's never a value, and nobody can forget to use it up.
+- A func in the backend with `yield` can only be called as the list of a `for`, on both sides. So it's never a value, and nobody can forget to use it up.
 - In the native version, the loop's body is a Go function that `yield` calls. In Python it's a normal generator. A mistake in the loop's body isn't a mistake in the function, so a `try` in the function can't catch it.
-- `return` ends it, and can't have a value. `main` and `every` can't use `yield`.
+- `return` ends it, and can't have a value. `frontend`, `backend` and `every` can't use `yield`.
 - Over the network, each value is a line of JSON: `{"value": 1}`. The last line has no value, and has `error` or the newest `live` values if there are any. A missing last line is an error. When the visitor leaves, the next `yield` ends the function, and an answer from an AI is stopped right away.
 
 ## Private
 
 `private` means that the program can't send anything to another computer. It's checked in three places:
 
-1. **Before it runs.** No `import python`, no `import js`, and no `internet` library, also in your own libraries. In a client fn, only names from a fixed list, and names in the program's own classes, can come after a dot, because `box.ownerDocument` would lead to the whole browser.
+1. **Before it runs.** No `import python`, no `import js`, and no `internet` library, also in your own libraries. In the frontend, only names from a fixed list, and names in the program's own classes, can come after a dot, because `box.ownerDocument` would lead to the whole browser.
 2. **On the server.** Requests only go to this computer. They don't use a proxy, and don't follow a redirect. Paths like `\\computer\folder` are refused. `ai` ignores keys, only uses Ollama, and skips Ollama's models that run at a company. `--online` is refused.
 3. **On the page.** The browser gets a `Content-Security-Policy` that only allows this program's own address.
 
@@ -292,10 +306,10 @@ checked while running, because only then it's known what the box is.
 
 - `link.py` puts the library's name in front of everything in it, so `ask` becomes `ai.ask`. A dot can't be typed in a name, so nothing clashes. In the output it's `_ai__ask_`.
 - Every library is checked on its own first, so a mistake in it is reported there.
-- Only the parts that a program uses are added. This also keeps the other server fns off the network.
+- Only the parts that a program uses are added. This also keeps the other funcs of the backend off the network.
 - A library's variable with the same name as something in the program gets a dot at its end (`numbers.`), so they never clash.
 - Names that start with `_` are private.
-- `data`, `files`, `internet`, `search`, `system` and `time` can't be called from a client fn, because a visitor could change what they're given.
+- `data`, `files`, `internet`, `search`, `system` and `time` can't be called from the frontend, because a visitor could change what they're given.
 - `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
 
 # Running the Python version
@@ -307,7 +321,7 @@ possible, because most of the time to start a small program is imports. `runtime
 `naga_env` has a normal `venv` and normal `node_modules`. The npm packages are packed by esbuild into `naga_env/web`, and a
 page loads them from `/packages/`. A package that isn't there comes from esm.sh.
 
-The shell (`shell.py`) uses the same steps on one statement at a time, with every `let` as a `server let`.
+The shell (`shell.py`) uses the same steps on one statement at a time, with every `let` as one in the backend.
 
 # The native version
 
@@ -355,9 +369,23 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 
 `naga setup` copies itself to `%LOCALAPPDATA%\Programs\Naga` or `~/.local/bin`, and adds that folder to the user's own PATH. It never needs an administrator. `install.ps1` and `install.sh` download the newest release, check it against `checksums.txt`, and run it.
 
+# Mistakes
+
+`problems.go`, `explain.go` and `trace.go` in `cmd/naga` do what isn't in the Python version. Both versions still agree on the first mistake, and `tests/fuzz_native.py` checks that.
+
+- **Places.** Every token knows where it starts and how long it is. That's packed into the same number as the line (`spot`), so nodes didn't get bigger. `near` and `span` never move a mistake to another line.
+- **More than one.** The lexer corrects habits from other languages (`===`, `&&`, `;`) and goes on. The parser skips to the next statement, and still reads the block if only its first line was wrong. The checker goes on after every statement, and says each unknown name once. A program with mistakes never runs, and the checker only starts if the parser found none.
+- **Every message** says what's wrong in its first sentence, and how to fix it in the rest. The drawing takes it apart there.
+- **Codes.** `explain.go` has a table from words in a message to a code. A test makes sure that every message in the source has a code, that every wrong example gives its own code, and that every right example is fine.
+- **Fixes.** `naga fix` only makes the ones that are certain. A misspelled name is only a guess, so it's shown and not changed.
+- **Warnings** (never used, never runs) are only in `naga check` and `naga build`.
+- **While running**, each statement and each step that can fail notes its place in its frame. `attempt` copies those when something fails, so it costs nothing until then. The terminal shows the line, the variables on it and the calls. Values whose names sound like passwords or keys are hidden, and with `--online` no values are shown at all. Visitors and `catch` only get the message.
+- **On the page**, `naga app.naga` also sends which line of the JavaScript is from which line of the program, so a mistake there says `(line 12)`. Built and online programs don't.
+- `NAGA_ERRORS=short` gives `error on line 4: ...` for the first one. `naga check --json` is for editors.
+
 # Security
 
-- The server looks names up in a fixed table, which only has the server fns that a client fn calls.
+- The server looks names up in a fixed table, which only has the funcs of the backend that the frontend calls.
 - It only accepts `application/json`, requests up to 1 MB, and its own address as the host.
 - It only listens on `127.0.0.1`, unless `--online` gives it a web address. Then it also limits each visitor to 120 requests a minute.
 - Anything unclear in a request is refused, like two `Host` lines or a missing length. Each request has 30 seconds.
@@ -408,4 +436,5 @@ Rules for the converter:
 - [x] 13. Classes, objects that draw themselves, the `ui` library and `naga new`
 - [x] 14. Tags, colours in text, named values for packages, and data science
 - [x] 15. Everyday things: code outside functions, `f"{name}"`, `1 if x else 2`, lists with `for`, more than one name, 14 more built-ins, and Python's functions on the page
-- [ ] 16. Classes in the converters, types for return values, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 16. `func frontend()` and `func backend()`, and mistakes with their exact spot, suggestions, codes, `naga check`, `naga fix` and `naga explain`
+- [ ] 17. Classes in the converters, types for return values, an editor plugin, `naga watch`, a place to share libraries, turning programs into machine code

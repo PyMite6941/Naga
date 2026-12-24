@@ -3,25 +3,27 @@
 import python statistics
 import naga window
 
-live let votes = {"Python": 0, "JavaScript": 0, "Naga": 0}
-live let average = 0
-live let seconds = 0
+func backend() {
+    live let votes = {"Python": 0, "JavaScript": 0, "Naga": 0}
+    live let average = 0
+    live let seconds = 0
 
-server every 1 { seconds += 1 }
+    every 1 { seconds += 1 }
 
-server fn vote(name: str) {
-    if name not in votes { fail("pick one from the list") }
-    votes[name] += 1
-    average = statistics.fmean(votes.values())
+    func vote(name: str) {
+        if name not in votes { fail("pick one from the list") }
+        votes[name] += 1
+        average = statistics.fmean(votes.values())
+    }
 }
 
-client fn main() {
+func frontend() {
     window.title("Live vote")
     show("Which one do you like?")
     live {
         for name in votes { button(name + ": " + str(votes[name]), pick, name) }
         show(f"Average: {round(average, 1)}. Open for {seconds} seconds.")
     }
-}
 
-client fn pick(name) { vote(name) }
+    func pick(name) { vote(name) }
+}

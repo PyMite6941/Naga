@@ -18,7 +18,7 @@ HELP = """Type Naga and press Enter. A line that isn't finished yet, like one en
 
   2 + 3                         shows the answer
   let name = "Ana"              variables stay until you leave
-  fn double(x) { return x * 2 }
+  func double(x) { return x * 2 }
   class Dog { let name }        then: Dog("Rex")
   import python math            any Python package
   import naga files             Naga's own: ai, files, internet, accounts
@@ -47,10 +47,8 @@ class Shell:
             while parser.now.kind != "end":
                 if parser.is_at("import"):
                     parts.append((parser.import_(), False))
-                elif parser.is_at("fn"):
-                    # fn on its own means server fn here
-                    side = type(parser.now)("keyword", "server", parser.now.line)
-                    parts.append((parser.function(side), False))
+                elif parser.is_at("func", "fn"):
+                    parts.append((parser.function(parser.now.line, "server"), False))
                 elif parser.is_class():
                     parts.append((parser.class_("both", parser.now.line), False))
                 elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
@@ -65,7 +63,7 @@ class Shell:
                     elif parser.is_class():
                         parts.append((parser.class_(side.text, side.line), False))
                     else:
-                        parts.append((parser.function(side), False))
+                        parts.append((parser.function(side.line, side.text), False))
                 else:
                     parts += [(item, True) for item in parser.statement()]
         except NagaError:

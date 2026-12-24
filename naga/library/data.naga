@@ -1,11 +1,11 @@
 # Tables and pictures from Python's data packages, as values that Naga and the page can use. Only server code can use it
 #
-# A server fn can also give back a table or a picture directly. These are for using them on the server first
+# A func in the backend can also give back a table or a picture directly. These are for using them on the server first
 import python builtins
 
 # A pandas or polars table as a list of dictionaries. A column or a numpy array becomes a list of values.
 # What's missing is null, and dates are text
-server fn rows(table) { return builtins.globals()["_plain"](table) }
+server func rows(table) { return builtins.globals()["_plain"](table) }
 
 # A matplotlib picture as text that ui.Picture and <img src={...}/> can show
-server fn picture(figure) { return builtins.globals()["_plain"](figure) }
+server func picture(figure) { return builtins.globals()["_plain"](figure) }

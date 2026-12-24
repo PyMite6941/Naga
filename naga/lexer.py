@@ -17,7 +17,7 @@ class Token:
 
 
 KEYWORDS = set(
-    "import python js as server client fn let return yield if elif else while for in break continue "
+    "import python js as server client func fn let return yield if elif else while for in break continue "
     "try catch and or not true false null".split()
 )
 
@@ -43,7 +43,7 @@ JS_HABITS = {
     "&&": "use 'and' instead of '&&'.",
     "||": "use 'or' instead of '||'.",
     "++": "use '+= 1' instead of '++'.",
-    "=>": "Naga has no arrow functions. Make a fn, or a list like this: [x * 2 for x in numbers].",
+    "=>": "Naga has no arrow functions. Make a func, or a list like this: [x * 2 for x in numbers].",
     "/*": "comments start with #.",
 }
 ESCAPES = {"\\'": "'", '\\"': '"', "\\\\": "\\", "\\n": "\n", "\\t": "\t", "\\`": "`", "\\$": "$"}
@@ -92,7 +92,7 @@ def code(source, position, line, tokens, depth):
                 raise NagaError(line, "this number is too long")
         elif kind == "habit":
             raise NagaError(line, JS_HABITS[text])
-        elif text == "<" and source[position : position + 1] in LETTERS and starts_value(tokens):
+        elif text == "<" and source[position : position + 1] in LETTERS and starts_value(tokens, line):
             from naga.markup import markup
 
             position, line = markup(
@@ -172,12 +172,26 @@ COLOUR_HELP = "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a norma
 LETTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
-def starts_value(tokens):
-    # After a value, < compares. Anywhere else, it can only be a tag
+def starts_value(tokens, line):
+    # After a value, < compares. Anywhere else, it can only be a tag. The same goes for the start of a line that isn't in ( ) or [ ]
     if not tokens:
         return True
     last = tokens[-1]
+    if last.line < line and not in_brackets(tokens):
+        return True
     return last.kind in ("keyword", "symbol") and last.text not in (")", "]", "}", "true", "false", "null")
+
+
+def in_brackets(tokens):
+    closed = 0
+    for token in reversed(tokens):
+        if token.kind == "symbol" and token.text in ")]}":
+            closed += 1
+        elif token.kind == "symbol" and token.text in "([{":
+            if not closed:
+                return token.text != "{"
+            closed -= 1
+    return False
 
 
 def swap(text, line):

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -56,7 +57,7 @@ func openApp(path string) (*App, error) {
 }
 
 func (app *App) compile() (linker *Linker, tree *Tree, err error) {
-	err = guard(func() {
+	problem := guard(func() {
 		linker = newLinker(app.folder)
 		linker.name = app.Name
 		if app.built {
@@ -66,19 +67,26 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 			}
 		}
 		own := linker.link(parse(app.Source, false), "")
-		check(linker.combine(own, false), true)
+		found := guard(func() { check(linker.combine(own, false), true) })
+		if problems := linker.problems; len(problems) > 0 {
+			if more, wrong := found.(*NagaError); wrong {
+				problems = append(problems, more.and(nil))
+				problems = append(problems, more.more...)
+			}
+			panic(problems[0].and(problems[1:]))
+		} else if found != nil {
+			panic(found)
+		}
 		tree = linker.combine(own, true)
 	})
+	if found, wrong := problem.(*NagaError); wrong {
+		err = app.report(found, linker)
+	}
 	return
 }
 
 func (app *App) isPage(tree *Tree) bool {
-	for _, item := range tree.functions {
-		if item.name == "main" {
-			return item.side == "client"
-		}
-	}
-	return false
+	return slices.ContainsFunc(tree.functions, func(item *Item) bool { return item.name == "frontend" })
 }
 
 func (app *App) file(name string) []byte {

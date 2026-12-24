@@ -9,17 +9,19 @@ JavaScript's braces, Python's logic. The page, the server and the AI can all liv
 ```naga
 import naga ai
 
-server fn mood(text: str) {
-    return ai.pick(text, ["happy", "sad", "angry"])
+func backend() {
+    func mood(text: str) {
+        return ai.pick(text, ["happy", "sad", "angry"])
+    }
 }
 
-client fn main() {
+func frontend() {
     let box = input("How was your day?")
     button("Guess my mood", guess, box)
-}
 
-client fn guess(box) {
-    show("You sound " + mood(value(box)))
+    func guess(box) {
+        show("You sound " + mood(value(box)))
+    }
 }
 ```
 
@@ -74,8 +76,8 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
 - **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
 - **One answer everywhere.** Python and JavaScript disagree about `[]`, `-1 % 5` and more. Naga gives the same answer on the page and on the server.
-- **Short when it can be.** `print(f"Hi {name}")` is a whole program. `main` and the two kinds of function only come in when you need them.
-- **Errors that help.** Type `&&`, `const` or `None`, and Naga tells you its word for it.
+- **Short when it can be.** `print(f"Hi {name}")` is a whole program. `func frontend()` and `func backend()` come in when it gets a page and a server.
+- **[Errors that help](errors.md).** Naga points at the exact spot, says "did you mean 'name'?", shows every mistake at once, and `naga fix` repairs the clear ones.
 - **Your old code.** Naga [converts Python and JavaScript](convert.md) files.
 - **A shell.** Type `naga` on its own and try things one line at a time.
 

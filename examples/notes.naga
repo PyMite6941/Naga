@@ -2,30 +2,32 @@
 import naga accounts
 import naga files
 
-server fn load(token: str) {
-    return files.load("notes.json", {}).get(accounts.who(token), [])
+func backend() {
+    func load(token: str) {
+        return files.load("notes.json", {}).get(accounts.who(token), [])
+    }
+
+    func add(token: str, note: str) {
+        let name = accounts.who(token)
+        let everyone = files.load("notes.json", {})
+        everyone[name] = everyone.get(name, []) + [note]
+        files.save("notes.json", everyone)
+    }
 }
 
-server fn add(token: str, note: str) {
-    let name = accounts.who(token)
-    let everyone = files.load("notes.json", {})
-    everyone[name] = everyone.get(name, []) + [note]
-    files.save("notes.json", everyone)
-}
-
-client fn main() {
+func frontend() {
     accounts.start(home)
-}
 
-client fn home(token) {
-    clear()
-    for note in load(token) { show("- " + note) }
-    let box = input("New note")
-    button("Add", save, token, box)
-    button("Log out", accounts.leave)
-}
+    func home(token) {
+        clear()
+        for note in load(token) { show("- " + note) }
+        let box = input("New note")
+        button("Add", save, token, box)
+        button("Log out", accounts.leave)
+    }
 
-client fn save(token, box) {
-    if value(box) { add(token, value(box)) }
-    home(token)
+    func save(token, box) {
+        if value(box) { add(token, value(box)) }
+        home(token)
+    }
 }

@@ -1,6 +1,10 @@
 # The built-in functions: where each one works, and how many arguments it takes
 BOTH = ("server", "client")
 
+# Where a program starts. Everything inside func frontend() runs on the page, and everything inside func backend() on the server
+START = {"frontend": "client", "backend": "server"}
+PLACES = {"client": "the frontend", "server": "the backend"}
+
 BUILTINS = {
     "len": (BOTH, 1, 1),
     "str": (BOTH, 1, 1),

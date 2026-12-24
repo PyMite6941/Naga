@@ -5,7 +5,7 @@ description: pandas, numpy and matplotlib in Naga, with the tables and pictures 
 
 # Data science
 
-Python's data packages work in a `server fn`, and the page shows what they found. It all fits in one file.
+Python's data packages work in `func backend()`, and the page shows what they found. It all fits in one file.
 
 ```
 naga new mydata data
@@ -24,18 +24,20 @@ That's the app you get: a month of real earthquakes. `naga install` gets pandas 
 import naga ui
 import python pandas as pd
 
-server let quakes = pd.read_csv("data/earthquakes.csv")
+func backend() {
+    let quakes = pd.read_csv("data/earthquakes.csv")
 
-server fn strong(least: num) {
-    return quakes[quakes["size"] >= least].sort_values("size", ascending=false)
+    func strong(least: num) {
+        return quakes[quakes["size"] >= least].sort_values("size", ascending=false)
+    }
 }
 
-client fn main() {
+func frontend() {
     show(ui.Table(strong(6)))
 }
 ```
 
-- `server let` reads the file once, when the program starts.
+- `let quakes` in the backend reads the file once, when the program starts.
 - `quakes["size"] >= least` compares a whole column, like in Python.
 - `ascending=false` is a named value. Python packages use these a lot, so Naga has them for Python packages.
 - A table can be given back as it is. The page gets a list of dictionaries, one for each row, and `ui.Table` or a chart can show it.
@@ -60,13 +62,15 @@ The row numbers of a pandas table stay behind. If the rows have names, like afte
 import naga ui
 import python matplotlib.pyplot as plt
 
-server fn drawing() {
-    let figure = plt.figure(figsize=[6, 3])
-    figure.add_subplot().hist([1, 2, 2, 3, 3, 3, 4, 4, 5], bins=5)
-    return figure
+func backend() {
+    func drawing() {
+        let figure = plt.figure(figsize=[6, 3])
+        figure.add_subplot().hist([1, 2, 2, 3, 3, 3, 4, 4, 5], bins=5)
+        return figure
+    }
 }
 
-client fn main() {
+func frontend() {
     show(ui.Picture(drawing(), "Most of the numbers are close to 3"))
 }
 ```
@@ -83,7 +87,7 @@ The second value says what's on the picture, for people who can't see it.
 import naga data
 import python pandas as pd
 
-server fn main() {
+func backend() {
     let table = pd.DataFrame({"name": ["Ann", "Bo"], "age": [30, null]})
     for row in data.rows(table) {
         if row["age"] == null { print("\[red]" + row["name"] + " has no age\[\red]") } else { print(row["name"]) }

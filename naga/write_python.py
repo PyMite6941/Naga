@@ -68,7 +68,7 @@ def calls_in(item, found):
 
 
 def is_terminal(functions):
-    return any(item[3] == "main" and item[2] == "server" for item in functions)
+    return "frontend" not in [item[3] for item in functions]
 
 
 def write_python(tree):
@@ -88,22 +88,22 @@ def write_python(tree):
     if saved := [item[3] for item in shared if item[2] == "saved"]:
         lines += ["", "_saved = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in saved), "}"]
 
-    # Only functions that a client fn calls can be reached over the network
+    # Only functions that the frontend calls can be reached over the network
     called = calls_in([item[5:] for item in [*functions, *classes] if item[2] == "client"], set())
     table = [
         f"    {json.dumps(item[3])}: ({mangle(item[3])}, {len(item[4])}),"
         for item in functions
         if item[2] == "server" and item[3] in called
     ]
-    main = next((item for item in functions if item[3] == "main"), None)
     if any(item[0] == "private" for item in imports):
         lines += ["", "", 'if __name__ == "__main__":', '    _sys.exit("a private program needs the native naga, because only that one can keep it private")']
-    if main and main[2] == "server":
+    if is_terminal(functions):
         start = [f"    _every({seconds}, {name})" for seconds, name in timers(tree, "server")]
-        lines += ["", "", 'if __name__ == "__main__":', *start, "    _run_main(main_)", ""]
+        lines += ["", "", 'if __name__ == "__main__":', *start, "    _run_main(backend_)", ""]
     else:
         lines += ["", "", "_functions = {", *table, "}"]
         lines += ["_live = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in live_names(tree)), "}"]
+        lines.append("_begin = " + ("backend_" if any(item[3] == "backend" for item in functions) else "None"))
         lines += [f"_timers = [{', '.join(f'({seconds}, {name})' for seconds, name in timers(tree, 'server'))}]", PYTHON_SERVER]
     return "\n".join(lines)
 

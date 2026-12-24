@@ -28,15 +28,47 @@ Then import them. Nothing needs to be activated:
 import python requests
 import js "canvas-confetti" as confetti
 
-server fn status(url: str) {
-    return requests.get(url).status_code
+func backend() {
+    func status(url: str) {
+        return requests.get(url).status_code
+    }
 }
 
-client fn main() {
+func frontend() {
     show(status("https://example.com"))
     confetti()
 }
 ```
+
+## Every kind of import
+
+| Write | Gives you | Works in |
+|---|---|---|
+| `import python math` | a Python module or package | the backend |
+| `import python os.path as paths` | a module inside a package. It needs a short name | the backend |
+| `import python helper` | your own `helper.py`, next to the program | the backend |
+| `import js "canvas-confetti" as confetti` | an npm package. It always needs a name | the frontend |
+| `import js "js:globals" as web` | the browser's own functions, like `web.Math` | the frontend |
+| `import naga files` | a [library that comes with Naga](libraries.md) | depends on the library |
+| `import naga greet as g` | your own `greet.naga`, next to the program or in `naga_env/libraries` | both |
+
+An import goes at the top of the file, or directly in the part that uses it:
+
+```naga
+func backend() {
+    import python math
+
+    func root(x: num) { return math.sqrt(x) }
+}
+
+func frontend() {
+    import js "js:globals" as web
+
+    <p>{root(web.Math.max(9, 4))}</p>
+}
+```
+
+If a Python package isn't there, Naga says how to get it: `Add it with: naga add python pillow`.
 
 ## Named values
 
@@ -45,7 +77,7 @@ Many Python functions have named values. They come after the others, like in Pyt
 ```naga
 import python json
 
-server fn main() {
+func backend() {
     print(json.dumps({"b": 1, "a": 2}, indent=4, sort_keys=true))
 }
 ```

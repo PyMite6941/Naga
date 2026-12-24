@@ -1,11 +1,13 @@
 import python statistics
 import js "canvas-confetti" as confetti
 
-server fn analyze(scores) {
-    return {"average": statistics.mean(scores)}
+func backend() {
+    func analyze(scores) {
+        return {"average": statistics.mean(scores)}
+    }
 }
 
-client fn main() {
+func frontend() {
     let result = analyze([82, 91, 67, 78])
     show("Average: " + str(result["average"]))
     if result["average"] >= 70 and not false {

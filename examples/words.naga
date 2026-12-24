@@ -2,13 +2,13 @@
 import naga files
 import naga system
 
-server fn count(text) {
-    let counts = {}
-    for word in text.lower().split() { counts[word] = counts.get(word, 0) + 1 }
-    return counts
-}
+func backend() {
+    func count(text) {
+        let counts = {}
+        for word in text.lower().split() { counts[word] = counts.get(word, 0) + 1 }
+        return counts
+    }
 
-server fn main() {
     let words = system.words()
     if not words { fail("which file? Like this: naga words.naga story.txt") }
     let counts = count(files.read(words[0]))

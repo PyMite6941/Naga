@@ -7,7 +7,7 @@ from naga.parser import parse
 
 
 def body(source):
-    return parse(lex("client fn main() {\n" + source + "\n}"))[3][0][5]
+    return parse(lex("func frontend() {\n" + source + "\n}"))[3][0][5]
 
 
 def plain(item):
@@ -55,8 +55,8 @@ def test_new_line_rule():
 
 
 def test_missing_bracket_points_at_the_opening():
-    assert error("client fn main() {\n  if a {\n  let b = 1\n}").line == 1
-    assert "never closed" in error("client fn main() {").message
+    assert error("func frontend() {\n  if a {\n  let b = 1\n}").line == 1
+    assert "never closed" in error("func frontend() {").message
 
 
 def test_elif_and_else_if_are_the_same():
@@ -71,14 +71,14 @@ def test_trailing_commas():
 @pytest.mark.parametrize(
     "source, hint",
     [
-        ("def add(a) { }", "'fn' instead of 'def'"),
-        ("function add(a) { }", "'fn' instead of 'function'"),
-        ("client fn main() { const x = 1 }", "let"),
-        ("client fn main() { if a: }", "{ }"),
-        ("client fn main() { // hello\n}", "comments start with #"),
-        ("client fn main() { a < b < c }", "and"),
-        ("client fn main() { f() += 1 }", "variable"),
-        ("client fn main() { a[f()] += 1 }", "variable first"),
+        ("def add(a) { }", "'func' instead of 'def'"),
+        ("function add(a) { }", "'func' instead of 'function'"),
+        ("func frontend() { const x = 1 }", "let"),
+        ("func frontend() { if a: }", "{ }"),
+        ("func frontend() { // hello\n}", "comments start with #"),
+        ("func frontend() { a < b < c }", "and"),
+        ("func frontend() { f() += 1 }", "variable"),
+        ("func frontend() { a[f()] += 1 }", "variable first"),
         ("import python a.b", "as b"),
     ],
 )
@@ -88,13 +88,15 @@ def test_helpful_errors(source, hint):
 
 @pytest.mark.parametrize("source", ["(" * 5000, "[" * 5000, "- " * 5000 + "1", "1" + " + 1" * 5000, "if a { " * 5000], ids="([-+{")
 def test_deep_nesting_is_an_error_not_a_crash(source):
-    assert error("client fn main() { " + source).line == 1
+    assert error("func frontend() { " + source).line == 1
 
 
 def test_formatting_keeps_the_meaning():
     source = """import python a.b as c
 import js "x" as y
-server fn f(a, b) {
+func backend() {
+let z = 1
+func f(a, b) {
     let x = (1 + 2) * -3 - (4 - 5) / 6 // 7
     x += 1
     a[0] = {"k": [1, "q\\"\\\\\\n"], "z": null}
@@ -102,6 +104,8 @@ server fn f(a, b) {
     while not (not a) { a.b(1)[2:] [:3] [:] }
     for i in range(3) { (a or b).c }
     return -(-x)
+}
+print(z)
 }"""
     tree = parse(lex(source))
     text = write_naga(tree)

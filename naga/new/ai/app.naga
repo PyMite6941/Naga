@@ -5,43 +5,45 @@ import naga ai
 import naga search
 import naga ui
 
-server fn answer(question: str) {
-    let found = search.find("notes", question)
-    if not found {
-        yield "Your notes don't say anything about that."
-        return
+func backend() {
+    func answer(question: str) {
+        let found = search.find("notes", question)
+        if not found {
+            yield "Your notes don't say anything about that."
+            return
+        }
+        for piece in ai.stream_from(found, question) { yield piece }
     }
-    for piece in ai.stream_from(found, question) { yield piece }
 }
 
-client class App extends ui.Window {
-    let question = ui.Input("Question")
-    let answers = ui.Column()
+func frontend() {
+    class App extends ui.Window {
+        let question = ui.Input("Question")
+        let answers = ui.Column()
 
-    fn init() {
-        super.init("Ask my notes")
-        let line = self.add(ui.Row())
-        line.add(self.question)
-        line.add(ui.Button("Ask", self.ask))
-        self.add(self.answers)
-    }
+        func init() {
+            super.init("Ask my notes")
+            let line = self.add(ui.Row())
+            line.add(self.question)
+            line.add(ui.Button("Ask", self.ask))
+            self.add(self.answers)
+        }
 
-    fn ask() {
-        let question = self.question.value()
-        if not question { return }
-        let card = ui.Card(question)
-        let text = card.add(ui.Text("..."))
-        self.answers.things = [card] + self.answers.things
-        self.question.put("")
-        let all = ""
-        for piece in answer(question) {
-            all += piece
-            text.text = all
+        func ask() {
+            let question = self.question.value()
+            if not question { return }
+            let card = ui.Card(question)
+            let text = card.add(ui.Text("..."))
+            self.answers.things = [card] + self.answers.things
+            self.question.put("")
+            let all = ""
+            for piece in answer(question) {
+                all += piece
+                text.text = all
+            }
         }
     }
-}
 
-client fn main() {
     let app = App()
     app.open()
     ai.warm_up() # loads the model while you're still typing

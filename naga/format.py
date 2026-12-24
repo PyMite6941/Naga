@@ -1,4 +1,5 @@
 # tree -> tidy Naga source, the reverse of the parser
+from naga.builtins import START
 from naga.markup import COLOURS, STYLES
 
 LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "%": 6}
@@ -16,16 +17,22 @@ def write_naga(tree):
             lines.append(f"import js {quote(package)} as {alias}")
         else:
             lines.append(f"import python {package}" + (f" as {alias}" if alias != package else ""))
-    if shared and lines:
-        lines.append("")
-    for _, _, side, name, value in shared:
-        lines += [f"# {text}".rstrip() for text in comments.get(name, [])]
-        lines.append(f"{side} let {name} = {expr(value)}")
-    for item in functions:
-        if lines:
-            lines.append("")
-        lines += [f"# {text}".rstrip() for text in comments.get(item[3], [])]
-        lines += [f"{item[2]} fn {item[3]}({', '.join(item[4])}) {{", *block(item[5], 1), "}"]
+    for start, side in reversed(START.items()):
+        mine, body = [item for item in shared if item[2] == side], []
+        for _, _, _, name, value in mine:
+            body += [f"# {text}".rstrip() for text in comments.get(name, [])]
+            body.append(f"let {name} = {expr(value)}")
+        own = [item for item in functions if item[2] == side]
+        for item in own:
+            if item[3] != start:
+                body += [""] * bool(body) + [f"# {text}".rstrip() for text in comments.get(item[3], [])]
+                body += [f"func {item[3]}({', '.join(item[4])}) {{", *block(item[5], 1), "}"]
+        for item in own:
+            if item[3] == start:
+                body += [""] * bool(body and item[5]) + block(item[5], 0)
+        if mine or own:
+            lines += [""] * bool(lines) + [f"# {text}".rstrip() for text in comments.get(start, [])]
+            lines += [f"func {start}() {{", *(f"    {line}".rstrip() for line in body), "}"]
     if comments.get(None):
         lines += ["", *(f"# {text}".rstrip() for text in comments[None])]
     return "\n".join(lines) + "\n"

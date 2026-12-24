@@ -10,11 +10,11 @@ from naga.compile import compile_source
 from tests.tools import client_script, needs_node, node
 
 SOURCE = """import python statistics
-server fn average(scores) { return statistics.mean(scores) }
-server fn broken() { return 1 / 0 }
-server fn hidden() { return "secret" }
-server fn odd() { return statistics }
-client fn main() {
+server func average(scores) { return statistics.mean(scores) }
+server func broken() { return 1 / 0 }
+server func hidden() { return "secret" }
+server func odd() { return statistics }
+func backend() { } func frontend() {
     show("Average: " + str(average([1, 2, 6])))
     let list = [1]
     show(list)
@@ -23,7 +23,7 @@ client fn main() {
     show(value(box))
     broken()
 }
-client fn go(message) { show(message) odd() }
+client func go(message) { show(message) odd() }
 """
 
 
@@ -94,7 +94,7 @@ def test_the_whole_program(port):
     after = f"""
     const _fetch = fetch;
     globalThis.fetch = (path, options) => _fetch("http://127.0.0.1:{port}" + path, options);
-    await main_().catch(_report);
+    await frontend_().catch(_report);
     const before = _lines();
     await document.body.all().find(x => x.tag === "button").events.click();
     console.log(JSON.stringify([before, _lines().slice(before.length)]));"""

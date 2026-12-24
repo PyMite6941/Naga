@@ -1,9 +1,9 @@
 # The window or browser tab that the page is in
 import js "js:globals" as web
 
-client fn title(name) { web.document.title = str(name) }
+client func title(name) { web.document.title = str(name) }
 
 # In a browser tab this does nothing, because a page can't resize the whole browser
-client fn size(width: num, height: num) { web.window.resizeTo(width, height) }
+client func size(width: num, height: num) { web.window.resizeTo(width, height) }
 
-client fn close() { web.window.close() }
+client func close() { web.window.close() }

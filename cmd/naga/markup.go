@@ -127,6 +127,25 @@ func nameSize(text, also string) int {
 	return i
 }
 
+func (x *lexer) inBrackets() bool {
+	closed := 0
+	for i := len(x.tokens) - 1; i >= 0; i-- {
+		if x.tokens[i].kind != tSymbol {
+			continue
+		}
+		switch x.tokens[i].text {
+		case ")", "]", "}":
+			closed++
+		case "(", "[", "{":
+			if closed == 0 {
+				return x.tokens[i].text != "{"
+			}
+			closed--
+		}
+	}
+	return false
+}
+
 // Line breaks and the spaces around them only make the code easier to read, like in HTML
 func squeeze(text string) string {
 	lines := strings.Split(text, "\n")
@@ -148,12 +167,15 @@ func squeeze(text string) string {
 	return strings.Join(kept, " ")
 }
 
-// After a value, < compares. Anywhere else, it can only be a tag
-func (x *lexer) startsValue() bool {
+// After a value, < compares. Anywhere else, it can only be a tag. The same goes for the start of a line that isn't in ( ) or [ ]
+func (x *lexer) startsValue(line int) bool {
 	if len(x.tokens) == 0 {
 		return true
 	}
 	last := x.tokens[len(x.tokens)-1]
+	if last.line < line && !x.inBrackets() {
+		return true
+	}
 	if last.kind != tKeyword && last.kind != tSymbol {
 		return false
 	}
@@ -182,7 +204,7 @@ func (x *lexer) markup(depth int) {
 		case strings.HasPrefix(rest, "<!--"):
 			end := strings.Index(rest[4:], "-->")
 			if end < 0 {
-				mistake(x.line, "this comment is never closed. Add --> at the end.")
+				mistake(spot(x.line, x.i, 1), "this comment is never closed. Add --> at the end.")
 			}
 			x.skipLines(x.i + 4 + end)
 			x.i += 3
@@ -190,18 +212,19 @@ func (x *lexer) markup(depth int) {
 			if found := closeTag.FindStringSubmatch(rest); found != nil {
 				last := opened[len(opened)-1]
 				if found[1] != last.name {
-					mistake(x.line, "</%s> doesn't fit here, because <%s> on line %d is still open.", found[1], last.name, last.line)
+					mistake(spot(x.line, x.i, len(found[0])), "</%s> doesn't fit here, because <%s> on line %d is still open.", found[1], last.name, lineOf(last.line))
 				}
 				opened = opened[:len(opened)-1]
 				x.add(tClose, found[1])
 				x.skipLines(x.i + len(found[0]))
 			} else if len(rest) > 1 && isLetter(rest[1]) {
 				name := rest[1 : 1+nameSize(rest[1:], ".-")]
+				line, from := x.line, x.i
 				if x.tag(name, depth+len(opened)) {
-					opened = append(opened, open{name, x.line})
+					opened = append(opened, open{name, spot(line, from, 1+len(name))})
 				}
 			} else {
-				mistake(x.line, "write &lt; to show a < on the page.")
+				mistake(spot(x.line, x.i, 1), "write &lt; to show a < on the page.")
 			}
 			if len(opened) == 0 {
 				return
@@ -213,7 +236,7 @@ func (x *lexer) markup(depth int) {
 				mistake(last.line, "<%s> is never closed. Add </%s>, or write <%s/>.", last.name, last.name, last.name)
 			}
 			if words := squeeze(rest[:end]); words != "" {
-				x.add(tWords, colour(words, x.line, entities))
+				x.add(tWords, colour(words, spot(x.line, x.i, 1), entities))
 			}
 			x.skipLines(x.i + end)
 			if rest[end] == '{' {
@@ -227,12 +250,12 @@ func (x *lexer) markup(depth int) {
 
 // Reads <name ...>. Gives back whether something can come inside it
 func (x *lexer) tag(name string, depth int) bool {
-	start := x.line
+	start := spot(x.line, x.i, 1+len(name))
 	if isClassTag(name) && !classTag.MatchString(name) {
 		mistake(start, "'%s' can't be the name of a tag.", name)
 	}
 	if strings.ToLower(name) == "script" {
-		mistake(start, "there's no <script> in Naga. Write a client fn, or use: import js")
+		mistake(start, "there's no <script> in Naga. Write a func in the frontend, or use: import js")
 	}
 	if depth >= maxTags {
 		mistake(start, "this is nested too deeply. Split it up into functions.")
@@ -269,7 +292,7 @@ func (x *lexer) tag(name string, depth int) bool {
 		}
 		if !isLetter(rest[0]) && rest[0] != '_' {
 			character, _ := utf8.DecodeRuneInString(rest)
-			mistake(x.line, "'%c' doesn't fit inside <%s>.", character, name)
+			mistake(spot(x.line, x.i, 1), "'%c' doesn't fit inside <%s>.", character, name)
 		}
 		word := rest[:nameSize(rest, ":.-")]
 		x.add(tAttr, word)
@@ -289,12 +312,12 @@ func (x *lexer) tag(name string, depth int) bool {
 		case '"', '\'':
 			end := strings.IndexByte(rest[2:], quote)
 			if end < 0 || strings.Contains(rest[2:2+end], "\n") {
-				mistake(x.line, "this text is never closed. Add a %c at the end.", quote)
+				mistake(spot(x.line, x.i, 1), "this text is never closed. Add a %c at the end.", quote)
 			}
-			x.add(tStr, colour(rest[2:2+end], x.line, entities))
+			x.add(tStr, colour(rest[2:2+end], spot(x.line, x.i, 1), entities))
 			x.i += end + 3
 		default:
-			mistake(x.line, `write %s="text" or %s={value}.`, word, word)
+			mistake(spot(x.line, x.i, 1), `write %s="text" or %s={value}.`, word, word)
 		}
 	}
 }
@@ -305,36 +328,36 @@ func (x *lexer) tag(name string, depth int) bool {
 // The tag's name is in text, or a is the class. other has the attributes, and items what's inside it
 func (p *Parser) tag() *Node {
 	token := p.next()
-	n := &Node{kind: nTag, line: token.line}
+	n := &Node{kind: nTag, line: token.at}
 	class := isClassTag(token.text)
 	if !class {
 		n.text = token.text
 	} else if box, name, found := strings.Cut(token.text, "."); found {
-		n.a = sized(&Node{kind: nAttr, line: token.line, a: &Node{kind: nName, line: token.line, depth: 1, text: box}, text: name})
+		n.a = sized(&Node{kind: nAttr, line: token.at, a: &Node{kind: nName, line: token.at, depth: 1, text: box}, text: name})
 	} else {
-		n.a = &Node{kind: nName, line: token.line, depth: 1, text: token.text}
+		n.a = &Node{kind: nName, line: token.at, depth: 1, text: token.text}
 	}
 	for p.now.kind == tAttr {
 		word := p.next()
-		value := &Node{kind: nBool, line: word.line, depth: 1, yes: true}
+		value := &Node{kind: nBool, line: word.at, depth: 1, yes: true}
 		if p.now.kind == tStr {
-			value = &Node{kind: nStr, line: word.line, depth: 1, text: p.next().text}
+			value = &Node{kind: nStr, line: word.at, depth: 1, text: p.next().text}
 		} else if p.isAt("{") {
 			value = p.valueInTag()
 		}
 		if !class && strings.HasPrefix(strings.ToLower(word.text), "on") {
 			if value.kind == nStr || value.kind == nBool {
-				mistake(word.line, "%s needs a fn: %s={save}, or %s={save(1)}.", word.text, word.text, word.text)
+				mistake(word.at, "%s needs a func: %s={save}, or %s={save(1)}.", word.text, word.text, word.text)
 			}
-			value = sized(&Node{kind: nHandler, line: word.line, a: value})
+			value = sized(&Node{kind: nHandler, line: word.at, a: value})
 		}
-		n.other = append(n.other, sized(&Node{kind: nNamed, line: word.line, text: word.text, a: value}))
+		n.other = append(n.other, sized(&Node{kind: nNamed, line: word.at, text: word.text, a: value}))
 	}
 	if p.next().text == ">" {
 		for p.now.kind != tClose {
 			switch p.now.kind {
 			case tWords:
-				n.items = append(n.items, &Node{kind: nStr, line: p.now.line, depth: 1, text: p.now.text})
+				n.items = append(n.items, &Node{kind: nStr, line: p.now.at, depth: 1, text: p.now.text})
 				p.next()
 			case tTag:
 				n.items = append(n.items, p.tag())
@@ -360,7 +383,7 @@ func (p *Parser) valueInTag() *Node {
 
 func (c *Checker) tag(n *Node) {
 	if c.side != "client" {
-		mistake(n.line, "a tag makes a part of the page, so it only works in a client fn or a client class.")
+		mistake(n.line, "a tag makes a part of the page, so it only works in the frontend.")
 	}
 	seen := map[string]bool{}
 	for _, given := range n.other {
@@ -417,7 +440,7 @@ func (c *Checker) objectTag(n *Node, given map[string]bool) {
 	}
 	if len(n.items) > 0 {
 		if _, add := c.member(item, "add"); add == nil || len(add.parameters) != 1 {
-			mistake(n.line, "'%s' can't have anything inside it, because it has no fn add(thing).", name)
+			mistake(n.line, "'%s' can't have anything inside it, because it has no func add(thing).", name)
 		}
 	}
 }

@@ -4,16 +4,16 @@ import python os
 import python sys
 
 # What was typed after the program's name: naga words.naga story.txt
-server fn words() {
+server func words() {
     return sys.argv[1:]
 }
 
 # Asks a question in the terminal, and waits for the answer
-server fn ask(question: str) {
+server func ask(question: str) {
     return builtins.input(question)
 }
 
 # An environment variable, or a line from the .env file. Empty text if it isn't there
-server fn setting(name: str) {
+server func setting(name: str) {
     return os.environ.get(name, "")
 }

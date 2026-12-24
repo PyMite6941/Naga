@@ -58,6 +58,7 @@ type Linker struct {
 	packed    map[string]string // the libraries inside a built program
 	libraries []*Library
 	loading   []string
+	problems  []*NagaError      // the ones that didn't stop it
 	private   bool              // can't the program send anything out?
 	sources   map[string]string // name -> text, for every library that isn't Naga's own
 }
@@ -81,7 +82,9 @@ func (l *Linker) find(name string, line int) (path, text string, builtIn bool) {
 	}
 	known := ownLibraries()
 	if !slices.Contains(known, name) {
-		mistake(line, "there is no library called '%s'. Naga has %s. Your own needs a file called %s.naga.", name, strings.Join(known, ", "), name)
+		found := problem(line, "there is no library called '%s'. Naga has %s. Your own needs a file called %s.naga.", name, strings.Join(known, ", "), name)
+		found.guess = closest(name, known)
+		found.stop()
 	}
 	return "own:" + name, own("library/" + name + ".naga"), true
 }
@@ -107,7 +110,12 @@ func (l *Linker) library(name string, line int) *Library {
 		tree = l.link(parsed, name)
 		check(l.combine(tree, false), false)
 	}); err != nil {
-		mistake(line, "in %s.naga, %s", name, err)
+		found := problem(line, "in %s.naga, %s", name, err)
+		found.inner, found.library = err.(*NagaError), name
+		if !builtIn {
+			l.sources[name] = text
+		}
+		found.stop()
 	}
 	l.loading = l.loading[:len(l.loading)-1]
 	if !builtIn {
@@ -142,7 +150,7 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 			break
 		}
 	}
-	rename := &Renamer{prefix: prefix, own: map[string]bool{}, names: map[string]*Library{}}
+	rename := &Renamer{prefix: prefix, own: map[string]bool{}, names: map[string]*Library{}, linker: l}
 	var kept []*Item
 	for _, item := range tree.imports {
 		if item.kind == iNaga {
@@ -177,11 +185,11 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 		inputs = append(inputs, item.methods...)
 	}
 	for _, item := range inputs {
-		for _, parameter := range item.parameters {
-			rename.checkNew(parameter, item.line, true)
+		for i, parameter := range item.parameters {
+			rename.checkNew(parameter, item.parameterAt(i), true)
 		}
 	}
-	result := &Tree{}
+	result := &Tree{made: tree.made}
 	for _, item := range kept {
 		result.imports = append(result.imports, rename.item(item))
 	}
@@ -309,7 +317,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 			visitItem(item)
 		}
 	}
-	result := &Tree{}
+	result := &Tree{made: tree.made}
 	keep := func(items []*Item, to *[]*Item) {
 		for _, item := range items {
 			if wanted[item.name] {
@@ -416,6 +424,7 @@ type Renamer struct {
 	prefix string
 	own    map[string]bool
 	names  map[string]*Library // what a library is called here -> the library
+	linker *Linker
 	side   string
 }
 
@@ -435,7 +444,7 @@ func (r *Renamer) full(name string) string {
 func (r *Renamer) item(item *Item) *Item {
 	r.side = item.side
 	result := *item
-	result.name = r.full(item.name)
+	result.name, result.file = r.full(item.name), r.prefix
 	result.body = r.all(item.body)
 	result.value = r.visit(item.value)
 	result.base = r.visit(item.base)
@@ -447,7 +456,7 @@ func (r *Renamer) item(item *Item) *Item {
 	}
 	for _, method := range item.methods {
 		renamed := *method
-		renamed.body = r.all(method.body)
+		renamed.body, renamed.file = r.all(method.body), r.prefix
 		result.methods = append(result.methods, &renamed)
 	}
 	return &result
@@ -518,11 +527,16 @@ func (r *Renamer) member(n *Node) *Node {
 	}
 	if !found || strings.HasPrefix(n.text, "_") {
 		sort.Strings(has)
-		mistake(n.line, "'%s' doesn't have '%s'. It has %s.", library.name, n.text, strings.Join(has, ", "))
+		found := problem(n.line, "'%s' doesn't have '%s'. It has %s.", library.name, n.text, strings.Join(has, ", "))
+		if r.prefix != "" {
+			found.stop()
+		}
+		r.linker.problems = append(r.linker.problems, found)
+		return &Node{kind: nName, line: n.line, depth: 1, text: alreadySaid}
 	}
 	if library.builtIn && serverOnly[library.name] && r.side == "client" {
 		mistake(n.line, "%s.%s can't be used from the page, because a visitor could change what it's given.\n"+
-			"Put it in a server fn of your own, and call that.", n.a.text, n.text)
+			"Put it in a func in the backend, and call that.", n.a.text, n.text)
 	}
 	return &Node{kind: nName, line: n.line, depth: 1, text: full}
 }

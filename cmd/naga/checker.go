@@ -4,6 +4,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -62,42 +63,71 @@ type Checker struct {
 
 	inside  *Item // the class that this code is in
 	drawing bool  // in the draw of a client class?
+
+	problems []*NagaError
+	made     []*Item         // the variables of frontend and backend, to suggest one that's misspelled
+	missing  map[string]bool // the names that don't exist, so each one is only said once
 }
 
-func newChecker() *Checker { return &Checker{top: map[string]*Item{}} }
+// Runs work. A mistake in it is kept, and the checker goes on
+func (c *Checker) recover(work func()) {
+	scopes, loops, live, drawing := len(c.scopes), c.loops, c.live, c.drawing
+	if err := guard(work); err != nil {
+		if found := err.(*NagaError); found != quiet {
+			c.problems = append(c.problems, found)
+		}
+		c.scopes, c.loops, c.live, c.drawing = c.scopes[:min(scopes, len(c.scopes))], loops, live, drawing
+	}
+}
 
-func check(tree *Tree, needsMain bool) *Checker {
+// Stops if there were mistakes, and gives all of them
+func (c *Checker) stop() {
+	if len(c.problems) > 0 {
+		panic(c.problems[0].and(c.problems[1:]))
+	}
+}
+
+// The name of something that was already said
+const alreadySaid = "?"
+
+// For something that was already said
+var quiet = &NagaError{message: "already said"}
+
+func newChecker() *Checker {
+	return &Checker{top: map[string]*Item{}, missing: map[string]bool{alreadySaid: true}}
+}
+
+func check(tree *Tree, needsStart bool) *Checker {
 	c := newChecker()
+	c.made = tree.made
 	for _, item := range tree.imports {
-		c.importItem(item)
+		c.recover(func() { c.importItem(item) })
 	}
 	for _, item := range tree.functions {
-		c.addTop(item)
+		c.recover(func() { c.addTop(item) })
 	}
 	for _, item := range tree.classes {
-		c.addTop(item)
+		c.recover(func() { c.addTop(item) })
 	}
 	for _, item := range tree.classes {
-		c.shape(item)
+		c.recover(func() { c.shape(item) })
 	}
+	c.stop() // the rest needs to know what every name is
 	for _, item := range tree.shared {
-		c.shared(item)
+		c.recover(func() { c.shared(item) })
 	}
 	for _, item := range tree.functions {
-		c.function(item)
+		c.recover(func() { c.function(item) })
 	}
 	for _, item := range tree.classes {
-		c.class(item)
+		c.recover(func() { c.class(item) })
 	}
-	if needsMain {
-		main := c.top["main"]
-		if main == nil || main.kind != iFn {
-			mistake(1, "this program never starts anything. Write some code outside the functions, like print(\"hi\"), or add a 'fn main()'.")
-		}
-		if len(main.parameters) > 0 {
-			mistake(main.line, "main can't have parameters, because nothing calls it with values.")
-		}
+	if needsStart && !slices.ContainsFunc(tree.functions, func(item *Item) bool { return starts[item.name] != "" }) {
+		c.recover(func() {
+			mistake(1, "this program never starts anything. Write func frontend() { } for a page, or func backend() { } for the terminal.")
+		})
 	}
+	c.stop()
 	return c
 }
 
@@ -112,7 +142,7 @@ func (c *Checker) shared(item *Item) {
 	c.expr(item.value)
 	c.atTop = false
 	if c.side == "client" && c.callsServer(item.value) {
-		mistake(item.line, "a client let can't call a server fn. Set it to null, and load it in main.")
+		mistake(item.line, "a client let can't call the backend. Set it to null, and load it in func frontend().")
 	}
 	c.addTop(item)
 }
@@ -135,7 +165,7 @@ func (c *Checker) callsServer(n *Node) bool {
 func (c *Checker) importItem(item *Item) {
 	if item.kind == iPrivate {
 		if older := c.top[item.name]; older != nil {
-			mistake(item.line, "'private' is already on line %d. Once is enough.", older.line)
+			mistake(item.line, "'private' is already on line %d. Once is enough.", lineOf(older.line))
 		}
 		c.top[item.name] = item
 		return
@@ -157,7 +187,7 @@ func (c *Checker) addTop(item *Item) {
 		mistake(item.line, "'%s' is a built-in function. Pick another name.", item.name)
 	}
 	if older := c.top[item.name]; older != nil {
-		mistake(item.line, "'%s' was already created on line %d. Pick another name.", item.name, older.line)
+		problem(item.line, "'%s' was already created on line %d. Pick another name.", item.name, lineOf(older.line)).note(older.line, "the first one").stop()
 	}
 	c.top[item.name] = item
 }
@@ -165,11 +195,11 @@ func (c *Checker) addTop(item *Item) {
 func (c *Checker) function(item *Item) {
 	c.side = item.side
 	c.scopes = []map[string]int{{}}
-	for _, name := range item.parameters {
-		c.create(name, item.line)
+	for i, name := range item.parameters {
+		c.recover(func() { c.create(name, item.parameterAt(i)) })
 	}
 	c.yields = isStream(item)
-	if c.yields && c.side == "server" && (item.name == "main" || strings.HasPrefix(item.name, "every.")) {
+	if c.yields && c.side == "server" && (starts[item.name] != "" || strings.HasPrefix(item.name, "every.")) {
 		mistake(item.line, "nothing is waiting for the values here, so it can't use yield.")
 	}
 	c.block(item.body, "", 0)
@@ -189,6 +219,9 @@ func oneAtATime(name string, line int) {
 
 func (c *Checker) create(name string, line int) {
 	if _, found := builtins[name]; found {
+		if len(c.scopes) > 0 { // it's still a variable in the lines after this one
+			c.put(name, line)
+		}
 		mistake(line, "'%s' is a built-in function. Pick another name.", name)
 	}
 	if c.inside != nil && (name == "self" || name == "super") {
@@ -199,8 +232,16 @@ func (c *Checker) create(name string, line int) {
 		older = item.line
 	}
 	if older != 0 {
-		mistake(line, "'%s' was already created on line %d. Pick another name, or drop the 'let'.", name, older)
+		found := problem(line, "'%s' was already created on line %d. Pick another name, or drop the 'let'.", name, lineOf(older))
+		if item := c.top[name]; item == nil || item.file == "" {
+			found.note(older, "the first one")
+		}
+		found.stop()
 	}
+	c.put(name, line)
+}
+
+func (c *Checker) put(name string, line int) {
 	scope := &c.scopes[len(c.scopes)-1]
 	if *scope == nil {
 		*scope = map[string]int{}
@@ -224,7 +265,7 @@ func (c *Checker) block(body []*Node, name string, line int) {
 		c.create(name, line)
 	}
 	for _, statement := range body {
-		c.statement(statement)
+		c.recover(func() { c.statement(statement) })
 	}
 	c.scopes = c.scopes[:len(c.scopes)-1]
 }
@@ -232,11 +273,11 @@ func (c *Checker) block(body []*Node, name string, line int) {
 func (c *Checker) statement(n *Node) {
 	switch n.kind {
 	case nLet:
-		c.expr(n.a)
+		c.recover(func() { c.expr(n.a) })
 		c.create(n.text, n.line)
 	case nLive:
 		if c.side != "client" {
-			mistake(n.line, "a live block only works in a client fn.")
+			mistake(n.line, "a live block only works in the frontend.")
 		}
 		if c.live {
 			mistake(n.line, "a live block can't be inside another one.")
@@ -260,22 +301,24 @@ func (c *Checker) statement(n *Node) {
 		}
 	case nYield:
 		if c.inside != nil {
-			mistake(n.line, "yield doesn't work in a class. Use a server fn.")
+			mistake(n.line, "yield doesn't work in a class. Use a func in the backend.")
 		}
 		if c.side != "server" {
-			mistake(n.line, "yield only works in a server fn. Use show(x) here.")
+			mistake(n.line, "yield only works in the backend. Use show(x) here.")
 		}
 		c.expr(n.a)
 	case nIf:
-		c.expr(n.a)
+		c.recover(func() { c.expr(n.a) })
 		c.block(n.items, "", 0)
 		c.block(n.other, "", 0)
 	case nWhile, nFor:
-		if n.kind == nFor && n.a.kind == nCall {
-			c.call(n.a, true)
-		} else {
-			c.expr(n.a)
-		}
+		c.recover(func() {
+			if n.kind == nFor && n.a.kind == nCall {
+				c.call(n.a, true)
+			} else {
+				c.expr(n.a)
+			}
+		})
 		c.loops++
 		c.block(n.items, n.text, n.line)
 		c.loops--
@@ -288,21 +331,21 @@ func (c *Checker) statement(n *Node) {
 			box = box.a
 		}
 		if item := c.top[box.text]; box.kind == nName && c.side == "client" && c.find(box.text) == 0 && item != nil && item.isLive() {
-			mistake(n.line, "'%s' is a %s let, so only a server fn can change it.", box.text, item.side)
+			mistake(n.line, "'%s' is a %s let, so only the backend can change it.", box.text, item.side)
 		}
 		name := n.a.text
 		if n.a.kind == nName && c.find(name) == 0 && (c.top[name] == nil || c.top[name].kind != iShared) {
 			if _, found := builtins[name]; found || c.top[name] != nil {
 				mistake(n.line, "'%s' is a function or an import, so it can't be changed.", name)
 			}
-			mistake(n.line, "'%s' doesn't exist here. Create it first: let %s = ...", name, name)
+			c.noName(name, n.line, "'%s' doesn't exist here. Create it first: let %s = ...", name, name)
 		}
 		if c.ofSelf(n.a) == "self" {
 			if c.drawing {
-				mistake(n.line, "draw can't change the object, because every change draws it again. Do it in another fn.")
+				mistake(n.line, "draw can't change the object, because every change draws it again. Do it in another func.")
 			}
 			if _, method := c.member(c.inside, name); method != nil {
-				mistake(n.line, "'%s' is a fn, so it can't be changed.", name)
+				mistake(n.line, "'%s' is a func, so it can't be changed.", name)
 			}
 		}
 		c.expr(n.a)
@@ -353,7 +396,7 @@ func (c *Checker) expr(n *Node) {
 	default:
 		for _, part := range [3]*Node{n.a, n.b, n.c} {
 			if part != nil {
-				c.expr(part)
+				c.recover(func() { c.expr(part) })
 			}
 		}
 		for i, part := range n.items {
@@ -364,7 +407,7 @@ func (c *Checker) expr(n *Node) {
 					}
 				}
 			}
-			c.expr(part)
+			c.recover(func() { c.expr(part) })
 		}
 	}
 }
@@ -380,19 +423,19 @@ func (c *Checker) call(n *Node, inFor bool) {
 	target := c.top[name]
 	if isBuiltin {
 		if rule.sides != "both" && c.side == "both" {
-			mistake(n.line, "'%s' doesn't work in a class for both sides. Write '%s class' to use it.", name, rule.sides)
+			mistake(n.line, "'%s' doesn't work in a class for both sides. Move the class into %s to use it.", name, places[rule.sides])
 		}
 		if rule.sides != "both" && rule.sides != c.side {
-			fix := "Only a " + rule.sides + " fn can use it."
+			fix := "Only " + places[rule.sides] + " can use it."
 			if name == "show" {
 				fix = "Use print(x) here."
 			} else if name == "print" {
 				fix = "Use show(x) here."
 			}
-			mistake(n.line, "'%s' doesn't work in a %s fn. %s", name, c.side, fix)
+			mistake(n.line, "'%s' doesn't work in %s. %s", name, places[c.side], fix)
 		}
-		if main := c.top["main"]; name == "input" && c.side != "client" && main != nil && main.side == "client" {
-			mistake(n.line, "'input' makes a box on the page, so only a client fn can use it in a program with a page.")
+		if name == "input" && c.side != "client" && c.top["frontend"] != nil {
+			mistake(n.line, "'input' makes a box on the page, so only the frontend can use it in a program with a page.")
 		}
 		if len(n.items) < rule.least || len(n.items) > rule.most {
 			amount := count(rule.least, "argument")
@@ -404,21 +447,24 @@ func (c *Checker) call(n *Node, inFor bool) {
 			mistake(n.line, "'%s' needs %s, but got %d.", strings.TrimPrefix(name, "."), amount, len(n.items))
 		}
 	} else if target != nil && target.kind == iFn {
+		if starts[name] != "" {
+			mistake(n.line, "%s runs by itself when the program starts, so nothing can call it.", name)
+		}
 		if c.side == "both" {
 			c.cannotShare(name, n.line)
 		}
 		if c.drawing && target.side == "server" {
-			mistake(n.line, "draw can't call a server fn, because it runs again and again. "+
-				"Call it in another fn, and keep the answer in a variable of the class.")
+			mistake(n.line, "draw can't call the backend, because it runs again and again. "+
+				"Call it in another func, and keep the answer in a variable of the class.")
 		}
 		if c.side == "server" && target.side == "client" {
-			mistake(n.line, "'%s' is a client fn, so a server fn can't call it. Return a value to the client instead.", name)
+			mistake(n.line, "'%s' is in the frontend, so the backend can't call it. Return a value to the frontend instead.", name)
 		}
 		if c.live && target.side == "server" {
-			mistake(n.line, "a live block can't call a server fn, because it runs again and again. Use a live let instead.")
+			mistake(n.line, "a live block can't call the backend, because it runs again and again. Use a live let instead.")
 		}
 		if len(n.items) != len(target.parameters) {
-			mistake(n.line, "'%s' needs %s, but got %d.", name, count(len(target.parameters), "argument"), len(n.items))
+			problem(n.line, "'%s' needs %s, but got %d.", name, count(len(target.parameters), "argument"), len(n.items)).noteIn(target, "made here").stop()
 		}
 		if !inFor && isStream(target) {
 			oneAtATime(name, n.line)
@@ -435,14 +481,14 @@ func (c *Checker) call(n *Node, inFor bool) {
 		c.expr(n.a)
 	}
 	for _, value := range n.items {
-		c.expr(value)
+		c.recover(func() { c.expr(value) })
 	}
 	if name == "button" && n.items[1].kind == nName && c.find(n.items[1].text) == 0 {
 		// The values after the function are given to it when the button is clicked
 		target, given := c.top[n.items[1].text], len(n.items)-2
-		if target.kind == iFn && given != len(target.parameters) {
-			mistake(n.line, "'%s' needs %s, but this button gives it %d. Add them after the function: button(\"Go\", %s)", target.name,
-				count(len(target.parameters), "value"), given, strings.Join(append([]string{target.name}, target.parameters...), ", "))
+		if target != nil && target.kind == iFn && given != len(target.parameters) {
+			problem(n.line, "'%s' needs %s, but this button gives it %d. Write it like this: button(\"Go\", %s)", target.name,
+				count(len(target.parameters), "value"), given, strings.Join(append([]string{target.name}, target.parameters...), ", ")).noteIn(target, "made here").stop()
 		}
 	} else if name == "button" && c.ofSelf(n.items[1]) == "self" {
 		c.ownMethod(n.items[1], n.line, len(n.items)-2, "value")
@@ -467,7 +513,10 @@ func (c *Checker) name(name string, line int) {
 		if fix := checkerHabits[name]; fix != "" {
 			mistake(line, "'%s' doesn't exist in Naga. Use %s.", name, fix)
 		}
-		mistake(line, "'%s' doesn't exist here. Check the spelling, or create it with let.", name)
+		c.noName(name, line, "'%s' doesn't exist here. Check the spelling, or create it with let.", name)
+	}
+	if starts[name] != "" {
+		mistake(line, "%s runs by itself when the program starts, so nothing can call it.", name)
 	}
 	if item.kind == iClass {
 		mistake(line, "'%s' is a class, so make an object with it: %s(...)", name, name)
@@ -478,20 +527,24 @@ func (c *Checker) name(name string, line int) {
 	switch {
 	case item.isLive():
 		if c.atTop && c.side == "client" {
-			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in main.", name)
+			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in func frontend().", name)
 		}
 	case item.kind == iShared && item.side != c.side:
-		mistake(line, "'%s' is a %s let, so a %s fn can't use it. Pass the value in instead.", name, item.side, c.side)
-	case item.kind == iFn && item.side != c.side:
-		fix := "Return a value to the client instead."
+		fix := "Pass the value in instead."
 		if c.side == "client" {
-			fix = "Wrap it in a client fn first."
+			fix = "Return it from a func in the backend instead."
 		}
-		mistake(line, "'%s' is a %s fn, so a %s fn can't pass it around. %s", name, item.side, c.side, fix)
+		problem(line, "'%s' belongs to %s, so %s can't use it. %s", name, places[item.side], places[c.side], fix).noteIn(item, "made here").stop()
+	case item.kind == iFn && item.side != c.side:
+		fix := "Return a value to the frontend instead."
+		if c.side == "client" {
+			fix = "Wrap it in a func in the frontend first."
+		}
+		mistake(line, "'%s' is in %s, so %s can't pass it around. %s", name, places[item.side], places[c.side], fix)
 	case item.kind == iPython && c.side == "client":
-		mistake(line, "'%s' is a python import, so a client fn can't use it.\nPut that code in a server fn and call it from here.", name)
+		mistake(line, "'%s' is a python import, so the frontend can't use it.\nPut that code in a func in the backend, and call it from here.", name)
 	case item.kind == iJS && c.side == "server":
-		mistake(line, "'%s' is a js import, so a server fn can't use it.\nPut that code in a client fn, and give it the values it needs.", name)
+		mistake(line, "'%s' is a js import, so the backend can't use it.\nPut that code in a func in the frontend, and give it the values it needs.", name)
 	case isStream(item):
 		oneAtATime(name, line)
 	}

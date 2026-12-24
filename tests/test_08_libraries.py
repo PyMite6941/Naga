@@ -6,7 +6,7 @@ from naga.compile import compile_source
 from naga.errors import NagaError
 from tests.tools import call_client, call_server, client_script, load_server, needs_node, node, shown
 
-MAIN = "\nserver fn main() { }"
+MAIN = "\nfunc backend() { }"
 
 
 def fails(source, *words, folder="."):
@@ -23,33 +23,33 @@ def folder(tmp_path):
 import python math
 server let count = 0
 client let _seen = []
-server fn area(r: num) { count += 1 return _square(r) * math.floor(s.pi()) }
-server fn _square(x) { return x * x }
-server fn unused() { return "secret" }
-server fn how_many() { return count }
-client fn draw(r) { push(_seen, r) show(len(_seen)) }
+server func area(r: num) { count += 1 return _square(r) * math.floor(s.pi()) }
+server func _square(x) { return x * x }
+server func unused() { return "secret" }
+server func how_many() { return count }
+client func draw(r) { push(_seen, r) show(len(_seen)) }
 """,
         encoding="utf-8",
     )
-    (tmp_path / "sizes.naga").write_text("server fn pi() { return 3.14 }", encoding="utf-8")
+    (tmp_path / "sizes.naga").write_text("server func pi() { return 3.14 }", encoding="utf-8")
     return tmp_path
 
 
 def test_your_own_library(folder):
-    source = "import naga shapes\nserver fn f() { shapes.area(1) return [shapes.area(2), shapes.how_many()] }" + MAIN
+    source = "import naga shapes\nserver func f() { shapes.area(1) return [shapes.area(2), shapes.how_many()] }" + MAIN
     assert call_server(compile_source(source, folder)[0], [("f", [])]) == [["ok", [12, 2]]]
 
 
 @needs_node
 def test_a_library_with_a_page(folder):
-    source = "import naga shapes as x\nclient fn main() { x.draw(1) x.draw(1) }"
+    source = "import naga shapes as x\nfunc frontend() { x.draw(1) x.draw(1) }"
     text = compile_source(source, folder)[1]
     assert "secret" not in text
-    assert call_client(text, [("main", [])]) == [["ok", None]]
+    assert call_client(text, [("frontend", [])]) == [["ok", None]]
 
 
 def test_only_what_is_used_is_included(folder):
-    source = "import naga shapes\nclient fn main() { show(shapes.area(2)) }"
+    source = "import naga shapes\nfunc frontend() { show(shapes.area(2)) }"
     server = compile_source(source, folder)[0]
     assert "secret" not in server
     assert '"shapes.area"' in server and '"shapes._square"' not in server
@@ -59,23 +59,23 @@ def test_only_what_is_used_is_included(folder):
     "source, words",
     [
         ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, files, internet, json, math, random, search, system, time, ui, window"]),
-        ("import naga shapes\nserver fn main() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
-        ("import naga shapes\nserver fn main() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
-        ("import naga shapes\nserver fn main() { print(shapes) }", ["line 2", "is a library"]),
-        ("import naga shapes\nserver fn main() { shapes.area() }", ["line 2", "needs 1 argument"]),
-        ("import naga shapes\nserver fn main() { shapes.draw(1) }", ["line 2", "client fn"]),
-        ("import naga shapes\nserver fn main() { let shapes = 1 }", ["line 2", "already"]),
-        ("import naga shapes\nserver fn f(shapes) { }" + MAIN, ["line 2", "already"]),
-        ("import naga files\nclient fn main() { files.read('a') }", ["line 2", "visitor"]),
+        ("import naga shapes\nfunc backend() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
+        ("import naga shapes\nfunc backend() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
+        ("import naga shapes\nfunc backend() { print(shapes) }", ["line 2", "is a library"]),
+        ("import naga shapes\nfunc backend() { shapes.area() }", ["line 2", "needs 1 argument"]),
+        ("import naga shapes\nfunc backend() { shapes.draw(1) }", ["line 2", "in the frontend"]),
+        ("import naga shapes\nfunc backend() { let shapes = 1 }", ["line 2", "already"]),
+        ("import naga shapes\nserver func f(shapes) { }" + MAIN, ["line 2", "already"]),
+        ("import naga files\nfunc frontend() { files.read('a') }", ["line 2", "visitor"]),
         ("import naga broken" + MAIN, ["line 1", "broken.naga", "line 2"]),
         ("import naga hides" + MAIN, ["hides.naga", "line 2", "already"]),
         ("import naga loop" + MAIN, ["importing itself"]),
     ],
 )
 def test_mistakes(folder, source, words):
-    (folder / "broken.naga").write_text("server fn a() { }\nserver fn b() { x }", encoding="utf-8")
-    (folder / "hides.naga").write_text("server fn a() { }\nserver fn b() { let a = 1 return a }", encoding="utf-8")
-    (folder / "loop.naga").write_text("import naga loop\nserver fn a() { }", encoding="utf-8")
+    (folder / "broken.naga").write_text("server func a() { }\nserver func b() { x }", encoding="utf-8")
+    (folder / "hides.naga").write_text("server func a() { }\nserver func b() { let a = 1 return a }", encoding="utf-8")
+    (folder / "loop.naga").write_text("import naga loop\nserver func a() { }", encoding="utf-8")
     fails(source, *words, folder=folder)
 
 
@@ -87,7 +87,7 @@ def test_naga_libraries_have_no_mistakes(name):
 def test_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     source = """import naga files
-server fn f() {
+server func f() {
     files.write("a.txt", "é\\n")
     files.append("a.txt", "b")
     files.save("b.json", {"x": [1]})
@@ -101,7 +101,7 @@ server fn f() {
 
 
 def test_internet_only_opens_web_addresses():
-    source = "import naga internet\nserver fn f() { return internet.get('file:///etc/passwd') }"
+    source = "import naga internet\nserver func f() { return internet.get('file:///etc/passwd') }"
     assert "https://" in call_server(compile_source(source + MAIN)[0], [("f", [])])[0][1]
 
 
@@ -114,11 +114,11 @@ def ai(monkeypatch, answer, lines=(), **settings):
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
     source = """import naga ai
-server fn ask(q) { return ai.ask_as("Be nice", q) }
-server fn pick(q) { return ai.pick(q, ["Happy", "sad"]) }
-server fn facts(q, shape) { return ai.data(q, shape) }
-server fn warm() { ai.warm_up() }
-server fn stream(q) { let all = [] for x in ai.stream(q) { push(all, x) } return all }
+server func ask(q) { return ai.ask_as("Be nice", q) }
+server func pick(q) { return ai.pick(q, ["Happy", "sad"]) }
+server func facts(q, shape) { return ai.data(q, shape) }
+server func warm() { ai.warm_up() }
+server func stream(q) { let all = [] for x in ai.stream(q) { push(all, x) } return all }
 """
     space = load_server(compile_source(source + MAIN)[0])
     sent = []
@@ -243,7 +243,7 @@ def test_ollama(monkeypatch):
 
 
 def test_a_wrong_key_is_not_shown_to_visitors(monkeypatch):
-    space = load_server(compile_source("import naga ai\nserver fn f() { return ai.ask('') }" + MAIN)[0])
+    space = load_server(compile_source("import naga ai\nserver func f() { return ai.ask('') }" + MAIN)[0])
     space["_ai___fetch_"] = lambda *values: [401, "the key abc is wrong"]
     with pytest.raises(RuntimeError) as caught:
         space["_ai___send_"]("https://x/", {}, {})
@@ -253,7 +253,7 @@ def test_a_wrong_key_is_not_shown_to_visitors(monkeypatch):
 @needs_node
 def test_chat_box_shows_an_error():
     # There's no server in this test, so the chat has to say so instead of stopping
-    source = "import naga ai\nclient fn main() { ai.chat('Be nice') }"
+    source = "import naga ai\nfunc frontend() { ai.chat('Be nice') }"
     text = compile_source(source)[1]
     messages = """
     globalThis.fetch = () => { throw new Error("no") };
@@ -270,10 +270,10 @@ def test_chat_box_shows_an_error():
 def test_accounts(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     source = """import naga accounts
-server fn join(n, p) { return accounts.sign_up(n, p) }
-server fn enter(n, p) { return accounts.log_in(n, p) }
-server fn who(t) { return accounts.who(t) }
-server fn leave(t) { accounts.log_out(t) }"""
+server func join(n, p) { return accounts.sign_up(n, p) }
+server func enter(n, p) { return accounts.log_in(n, p) }
+server func who(t) { return accounts.who(t) }
+server func leave(t) { accounts.log_out(t) }"""
     text = compile_source(source + MAIN)[0]
     space = load_server(text)
     token = space["join_"](" Ana ", "correct horse")
@@ -294,7 +294,7 @@ server fn leave(t) { accounts.log_out(t) }"""
 
 def test_guessing_passwords_is_stopped(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    source = "import naga accounts\nserver fn enter(n, p) { return accounts.log_in(n, p) }"
+    source = "import naga accounts\nserver func enter(n, p) { return accounts.log_in(n, p) }"
     space = load_server(compile_source(source + MAIN)[0])
     # The real one is slow on purpose
     space["_accounts___scramble_"] = lambda password, salt: "no"
@@ -315,7 +315,7 @@ def call(space):
 def test_shared_variables_and_try_on_a_page():
     source = """client let count = [] or 1
 client let names = {"a": count and 2}
-client fn main() {
+func frontend() {
     count += 1
     names["b"] = count
     show(names)
@@ -330,7 +330,7 @@ client fn main() {
 @pytest.mark.parametrize("kind", ["num", "str", "bool", "list", "dict"])
 def test_types_match_on_both_sides(kind):
     values = [1, 1.5, "a", True, None, [], {}]
-    source = f"server fn a(x: {kind}) {{ return x }}\nclient fn b(x: {kind}) {{ return x }}\nclient fn main() {{ }}"
+    source = f"server func a(x: {kind}) {{ return x }}\nclient func b(x: {kind}) {{ return x }}\nfunc backend() {{ }} func frontend() {{ }}"
     server, client = compile_source(source)
     answers = call_server(server, [("a", [x]) for x in values])
     assert answers == call_client(client, [("b", [x]) for x in values])
@@ -341,12 +341,12 @@ def test_types_match_on_both_sides(kind):
     "source, words",
     [
         ("server let a = b\nserver let b = 1" + MAIN, ["line 1", "'b' doesn't exist"]),
-        ("server let a = 1\nclient fn main() { show(a) }", ["line 2", "server let"]),
-        ("server let a = 1\nserver fn main() { let a = 2 }", ["line 2", "already"]),
-        ("server fn f() { return 1 }\nclient let a = f()\nclient fn main() { }", ["line 2", "can't call"]),
-        ("server fn f(a: int) { }" + MAIN, ["line 1", "'int' isn't a type"]),
-        ("server fn main() { try { } }", ["line 1", "catch"]),
-        ("server fn main() { try { } except { } }", ["line 1", "catch"]),
+        ("server let a = 1\nfunc backend() { } func frontend() { show(a) }", ["line 2", "belongs to the backend"]),
+        ("server let a = 1\nfunc backend() { let a = 2 }", ["line 2", "already"]),
+        ("server func f() { return 1 }\nclient let a = f()\nfunc backend() { } func frontend() { }", ["line 2", "can't call"]),
+        ("server func f(a: int) { }" + MAIN, ["line 1", "'int' isn't a type"]),
+        ("func backend() { try { } }", ["line 1", "catch"]),
+        ("func backend() { try { } except { } }", ["line 1", "catch"]),
     ],
 )
 def test_more_mistakes(source, words):
@@ -358,14 +358,14 @@ def test_small_libraries():
 import naga math
 import naga random
 import naga time
-server fn numbers() {
+server func numbers() {
     return [math.floor(-2.5), math.ceil(2.1), math.round(2.5), math.abs(-3), math.min([3, 1]), math.max([3, 1]), math.sum([1, 2]), math.sqrt(9), math.power(2, 3)]
 }
-server fn others() {
+server func others() {
     return [json.read(json.write({"a": [1, null]})), len(random.mixed([1, 2, 3])), random.pick([5]), random.number(2, 2), len(time.date()), len(time.clock())]
 }
-server fn no_root() { return math.sqrt(-1) }
-server fn bad() { return json.read("{") }"""
+server func no_root() { return math.sqrt(-1) }
+server func bad() { return json.read("{") }"""
     answers = call_server(compile_source(source + MAIN)[0], [(name, []) for name in ("numbers", "others", "no_root", "bad")])
     assert answers == [["ok", [-3, 3, 3, 3, 1, 3, 3, 3, 8]], ["ok", [{"a": [1, None]}, 3, 5, 2, 10, 5]],
                        ["error", "that has no answer"], ["error", "that isn't JSON"]]

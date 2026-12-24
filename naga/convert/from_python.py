@@ -4,7 +4,7 @@ import builtins
 import io
 import tokenize
 
-from naga.builtins import SPARE
+from naga.builtins import SPARE, START
 from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, mentions, name, negate, place, text
 
 BINARY = {
@@ -118,7 +118,7 @@ class PythonConverter(Lowerer):
         comments = {"": header, None: list(self.comments.values())}
         code = [node for node in code if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
 
-        self.top.add("main")
+        self.top |= START.keys()
         self.functions, self.members, self.shared, self.scopes, self.locals = {}, {}, {}, [], {}
         self.globals = stored(code)
         wanted = set()
@@ -143,7 +143,7 @@ class PythonConverter(Lowerer):
             if node.name in self.functions:
                 self.problems.append((node.lineno, f"the function '{node.name}' is made twice."))
             is_main = node.name == "main" and main_is_main
-            new = "main" if is_main else self.fresh("py_main" if node.name == "main" else node.name)
+            new = "backend" if is_main else self.fresh(node.name)
             self.top.add(new)
             self.functions[node.name] = (new, node)
         self.modules = {}
@@ -177,11 +177,11 @@ class PythonConverter(Lowerer):
         if not main_is_main:
             self.taken = set()
             self.skip = set(self.shared)
-            result.append(("fn", 0, "server", "main", [], self.body(code, [])))
+            result.append(("fn", 0, "server", "backend", [], self.body(code, [])))
         if self.problems:
             raise ConvertError(sorted(self.problems))
         if not code:
-            self.note(0, "main is empty, because the Python file only had functions. Call one from it")
+            self.note(0, "func backend() only has functions, like the Python file. Call one in it")
         return ("program", 1, self.import_nodes(), result, shared, comments), self.note_list()
 
     def __init__(self, source):

@@ -107,7 +107,7 @@ def _send_values(connection, values):
         except _Refuse as problem:
             yield json.dumps({"error": problem.args[1]})
         except Exception as problem:
-            print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
+            print(f"error in the backend: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
             yield json.dumps({"error": _message(problem)})
 
     try:
@@ -179,7 +179,7 @@ def _call(connection, path, headers, body, end):
     try:
         result = function(*map(_unpack, values))
     except Exception as problem:
-        print(f"error in a server fn: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
+        print(f"error in the backend: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None
     if hasattr(result, "send") and hasattr(result, "gi_frame"):
         return result
@@ -280,6 +280,8 @@ def _start(port, hosts=()):
         server.bind(("0.0.0.0" if _online else "127.0.0.1", port))
     except OSError:
         _sys.exit(f"port {port} is already used. Stop the other program, or pick another: --port {port + 1}")
+    if _begin:
+        _run_main(_begin)
     server.listen(128)
     print(f"running at http://127.0.0.1:{server.getsockname()[1]} (Ctrl+C to stop)", flush=True)
     _thread.start_new_thread(_json, ())

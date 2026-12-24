@@ -168,7 +168,7 @@ def test_python(name, source, arguments):
     exec(source, space)
     wanted = json.loads(json.dumps(space["f"](*json.loads(json.dumps(arguments)))))
     text, _ = convert(source, ".py")
-    assert call_server(compile_source(text)[0], [("f", arguments)]) == [["ok", wanted]], text
+    assert call_server(compile_source(text)[0], [("backend", []), ("f", arguments)])[1:] == [["ok", wanted]], text
 
 
 @needs_node
@@ -183,7 +183,7 @@ def test_javascript():
         _, source, arguments = case
         try:
             text, _ = convert(source, ".js")
-            return text, call_client(compile_source(text)[1], [("f", arguments)])
+            return text, call_client(compile_source(text)[1], [("frontend", []), ("f", arguments)])[1:]
         except ConvertError as problem:
             return "", str(problem)
 
@@ -199,8 +199,8 @@ def test_javascript():
 def test_python_script_becomes_a_program(capsys):
     source = "import sys\ncount = 2\nfor i in range(count):\n    print('hi', i)\nif __name__ == '__main__':\n    print(count)\n"
     text, _ = convert(source, ".py")
-    assert "server fn main()" in text
-    call_server(compile_source(text)[0], [("main", [])])
+    assert "func backend()" in text
+    call_server(compile_source(text)[0], [("backend", [])])
     assert capsys.readouterr().out == "hi 0\nhi 1\n2\n"
 
 
@@ -211,14 +211,14 @@ def test_javascript_script_becomes_a_program():
     source = "import confetti from 'canvas-confetti'\nfunction main() { console.log('x') }\nmain()"
     text = convert(source, ".js")[0]
     assert 'import js "canvas-confetti" as confetti' in text
-    assert text.count("main") == 1
+    assert text.count("main") == 0 and "func frontend()" in text
 
 
 @needs_node
 def test_callbacks_that_run_later():
     source = "document.body.addEventListener('click', () => console.log('clicked'))\nfunction later() { }\nsetTimeout(later, 1)"
     text, _ = convert(source, ".js")
-    assert "client fn callback()" in text
+    assert "func callback()" in text
     compile_source(text)
 
 
@@ -280,16 +280,16 @@ def test_notes_say_what_is_different():
 
 def test_comments_are_kept():
     text = convert("# top\nimport math\n# one\ndef f():\n    \"\"\"Doc\"\"\"\n    x = 1  # two\n    return x\n    # three\n# four\nf()\n# five", ".py")[0]
-    assert text.index("# top") < text.index("import") < text.index("# one") < text.index("# Doc") < text.index("fn f")
+    assert text.index("# top") < text.index("import") < text.index("# one") < text.index("# Doc") < text.index("func f")
     assert text.index("# two") < text.index("let x") < text.index("# three") < text.index("}") < text.index("# four") < text.index("# five")
     text = convert("/* top\n * more */\nfunction f() {\n // one\n return 1 // two\n}\nf()\n// three", ".js")[0]
-    assert text.index("# top") < text.index("# more") < text.index("fn f") < text.index("# one") < text.index("# two") < text.index("return")
+    assert text.index("# top") < text.index("# more") < text.index("# one") < text.index("# two") < text.index("return")
     assert text.endswith("# three\n")
 
 
 def test_a_main_function_stays_main():
     text = convert("def main():\n    print(1)\nif __name__ == '__main__':\n    main()", ".py")[0]
-    assert text == "server fn main() {\n    print(1)\n}\n"
+    assert text == "func backend() {\n    print(1)\n}\n"
 
 
 def test_converted_code_reads_well():

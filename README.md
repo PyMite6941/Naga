@@ -9,17 +9,19 @@ The page, the server and the AI can live in one `.naga` file, with packages from
 ```naga
 import naga ai
 
-server fn mood(text: str) {
-    return ai.pick(text, ["happy", "sad", "angry"])
+func backend() {
+    func mood(text: str) {
+        return ai.pick(text, ["happy", "sad", "angry"])
+    }
 }
 
-client fn main() {
+func frontend() {
     let box = input("How was your day?")
     button("Guess my mood", guess, box)
-}
 
-client fn guess(box) {
-    show("You sound " + mood(value(box)))
+    func guess(box) {
+        show("You sound " + mood(value(box)))
+    }
 }
 ```
 
@@ -53,6 +55,7 @@ naga hello.naga
 | `naga run`, `naga run --window` | runs the program in this folder |
 | `naga` | opens the shell, to try things one line at a time |
 | `naga app.naga` | compiles and runs any program right away |
+| `naga check`, `naga fix` | finds mistakes without running anything, and repairs the clear ones |
 | `naga build` | makes one file that runs by itself, as a window if it has a page |
 | `naga setup` | installs `naga`, and shows which extras you have |
 | `naga env` | makes one folder for Python and npm packages |
@@ -75,7 +78,7 @@ It's made of objects, like in Java: `self.table.rows = newest` changes the table
 
 - **Classes on both sides.** An object can go from the page to the server and back, and still has its functions. Windows, tables and charts are objects too.
 - **HTML in the code.** `show(<p>Hi {name}</p>)` works as it is, and `"\[red]Stop\[\red]"` gives text a colour, on a page and in the terminal.
-- **Data science.** A server fn can give back a pandas table or a matplotlib picture, and the page shows it. Start with `naga new mydata data`.
+- **Data science.** The backend can give back a pandas table or a matplotlib picture, and the page shows it. Start with `naga new mydata data`.
 - **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
 - **Private AI apps.** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours, and [`examples/ask.naga`](examples/ask.naga) answers questions about your own notes in about 40 lines.
 - **AI that fits the language.** Answers appear word by word with `for piece in ai.stream(question) { }`, and `ai.data(text, {"shop": "str", "total": "num"})` gives you values instead of text.
@@ -85,7 +88,8 @@ It's made of objects, like in Java: `self.table.rows = newest` changes the table
 - **Light.** A waiting program uses about 10 MB of memory and no measurable processor time.
 - **Starts almost instantly.** Compiling and starting a small program takes about 20 ms, where starting Python or Node.js takes about 60 to 80.
 - **Short when it can be.** `print(f"Hi {name}")` is a whole program. So are `[x * 2 for x in xs]`, `1 if x else 2` and `a, b = b, a`, if you know Python.
-- **Errors that help.** Type `&&`, `const`, `def` or `None` and Naga tells you its word for it.
+- **Two parts, one file.** `func frontend()` is the page and `func backend()` is the server. The page calls the server like any other func.
+- **Errors that help.** Every mistake at once, with the exact spot, "did you mean 'name'?", a fix, and `naga explain N201` to learn more. `naga fix` repairs the clear ones by itself. [How they look](https://pymite6941.github.io/Naga/errors.html)
 - **Converts your old code.** The converter is tested by running programs before and after, and comparing the answers.
 
 ## How is it different from...

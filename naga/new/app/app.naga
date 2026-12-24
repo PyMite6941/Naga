@@ -11,91 +11,93 @@ class Expense {
     let cost
 }
 
-# Kept in app.saved.json, so it's still there tomorrow. Every open page sees it change
-saved let spending = examples()
+func backend() {
+    # Kept in app.saved.json, so it's still there tomorrow. Every open page sees it change
+    saved let spending = examples()
 
-# Something to look at the first time. Delete the data folder and app.saved.json to start empty
-server fn examples() {
-    let result = []
-    if files.exists("data/spending.csv") {
-        for row in files.rows("data/spending.csv") { push(result, Expense(row["day"], row["what"], row["kind"], row["cost"])) }
-    }
-    return result
-}
-
-server fn save(what: str, kind: str, cost: num) {
-    if not what { fail("What did you buy?") }
-    if not cost > 0 { fail("The cost has to be more than 0") }
-    push(spending, Expense(time.date(), what, kind, cost))
-}
-
-server fn undo() {
-    if spending { spending.pop() }
-}
-
-# The window is an object too. Give its parts new values, and they change on the page
-client class App extends ui.Window {
-    let total = ui.Number("Spent")
-    let biggest = ui.Number("Biggest")
-    let chart = ui.BarChart("By kind")
-    let table = ui.Table()
-    let what = ui.Input("What")
-    let kind = ui.Choice("Kind", ["Food", "Home", "Travel", "Fun"])
-    let cost = ui.NumberInput("Cost")
-    let problem = ui.Text("")
-
-    fn init() {
-        super.init("Spending")
-
-        let numbers = self.add(ui.Row())
-        numbers.add(self.total)
-        numbers.add(self.biggest)
-
-        let form = self.add(ui.Card("Add something"))
-        let line = form.add(ui.Row())
-        for part in [self.what, self.kind, self.cost, ui.Button("Add", self.save), ui.Button("Undo", self.undo)] { line.add(part) }
-        form.add(self.problem)
-
-        let tabs = self.add(ui.Tabs())
-        tabs.add("Chart", self.chart)
-        tabs.add("Everything", self.table)
+    # Something to look at the first time. Delete the data folder and app.saved.json to start empty
+    func examples() {
+        let result = []
+        if files.exists("data/spending.csv") {
+            for row in files.rows("data/spending.csv") { push(result, Expense(row["day"], row["what"], row["kind"], row["cost"])) }
+        }
+        return result
     }
 
-    fn save() {
-        try {
-            save(self.what.value(), self.kind.value(), self.cost.value() or 0)
-            self.what.put("")
-            self.cost.put("")
-            self.problem.text = ""
-        } catch message {
-            self.problem.text = message
+    func save(what: str, kind: str, cost: num) {
+        if not what { fail("What did you buy?") }
+        if not cost > 0 { fail("The cost has to be more than 0") }
+        push(spending, Expense(time.date(), what, kind, cost))
+    }
+
+    func undo() {
+        if spending { spending.pop() }
+    }
+}
+
+func frontend() {
+    # The window is an object too. Give its parts new values, and they change on the page
+    class App extends ui.Window {
+        let total = ui.Number("Spent")
+        let biggest = ui.Number("Biggest")
+        let chart = ui.BarChart("By kind")
+        let table = ui.Table()
+        let what = ui.Input("What")
+        let kind = ui.Choice("Kind", ["Food", "Home", "Travel", "Fun"])
+        let cost = ui.NumberInput("Cost")
+        let problem = ui.Text("")
+
+        func init() {
+            super.init("Spending")
+
+            let numbers = self.add(ui.Row())
+            numbers.add(self.total)
+            numbers.add(self.biggest)
+
+            let form = self.add(ui.Card("Add something"))
+            let line = form.add(ui.Row())
+            for part in [self.what, self.kind, self.cost, ui.Button("Add", self.save), ui.Button("Undo", self.undo)] { line.add(part) }
+            form.add(self.problem)
+
+            let tabs = self.add(ui.Tabs())
+            tabs.add("Chart", self.chart)
+            tabs.add("Everything", self.table)
+        }
+
+        func save() {
+            try {
+                save(self.what.value(), self.kind.value(), self.cost.value() or 0)
+                self.what.put("")
+                self.cost.put("")
+                self.problem.text = ""
+            } catch message {
+                self.problem.text = message
+            }
+        }
+
+        func undo() { undo() }
+
+        func update(expenses) {
+            let total = 0
+            let kinds = {}
+            let most = Expense("", "", "", 0)
+            for one in expenses {
+                total += one.cost
+                if one.kind not in kinds { kinds[one.kind] = 0 }
+                kinds[one.kind] += one.cost
+                if one.cost > most.cost { most = one }
+            }
+            self.total.value = total
+            self.total.note = str(len(expenses)) + " things"
+            self.biggest.value = most.cost
+            self.biggest.note = most.what
+            self.chart.rows = kinds
+            let newest = expenses[:]
+            newest.reverse()
+            self.table.rows = newest
         }
     }
 
-    fn undo() { undo() }
-
-    fn update(expenses) {
-        let total = 0
-        let kinds = {}
-        let most = Expense("", "", "", 0)
-        for one in expenses {
-            total += one.cost
-            if one.kind not in kinds { kinds[one.kind] = 0 }
-            kinds[one.kind] += one.cost
-            if one.cost > most.cost { most = one }
-        }
-        self.total.value = total
-        self.total.note = str(len(expenses)) + " things"
-        self.biggest.value = most.cost
-        self.biggest.note = most.what
-        self.chart.rows = kinds
-        let newest = expenses[:]
-        newest.reverse()
-        self.table.rows = newest
-    }
-}
-
-client fn main() {
     let app = App()
     app.open()
     live { app.update(spending) }

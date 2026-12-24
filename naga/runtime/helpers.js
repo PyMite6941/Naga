@@ -173,7 +173,7 @@ function _has(x, box) {
 }
 // The page only has a copy of a live variable, so changing it there would do nothing for anyone else
 function _changeable(box) {
-    if (Object.isFrozen(box)) throw new Error("only a server fn can change a live let");
+    if (Object.isFrozen(box)) throw new Error("only the backend can change a live let");
 }
 function _set(box, key, value) {
     if (Array.isArray(box) || _dict(box)) _changeable(box);
@@ -539,7 +539,7 @@ function _sendable(x) {
     if (_own(x)) {
         const { _name, _side, _fields } = x.constructor;
         if (_side === "both") return { [_MARK]: _name, ...Object.fromEntries(_fields.map(field => [field, _sendable(x[field])])) };
-        throw new Error(`'${_name}' is a ${_side} class, so its objects can't be sent. Without the word '${_side}', a class works on both sides.`);
+        throw new Error(`'${_name}' belongs to the ${_side === "client" ? "frontend" : "backend"}, so its objects can't be sent. A class outside func frontend() and func backend() works on both sides.`);
     }
     throw new Error("only numbers, strings, true/false, null, lists and dictionaries can be sent to the server");
 }

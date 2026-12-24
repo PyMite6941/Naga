@@ -105,7 +105,7 @@ def test_same_answer_on_both_sides():
     bodies += [(name, body, answer) for name, (body, answer) in PROGRAMS.items()]
     # One case can't compile at all, because its number is too big to be safe
     bodies = [case for case in bodies if not case[0].startswith("str(1" + "0" * 20)]
-    lines = ["client fn main() { }"]
+    lines = ["func backend() { } func frontend() { }"]
     for i, (_, body, _) in enumerate(bodies):
         lines += [f"server fn s{i}() {{\n{body}\n}}", f"client fn c{i}() {{\n{body}\n}}"]
     server, client = compile_source("\n".join(lines))
@@ -124,11 +124,11 @@ def test_same_answer_on_both_sides():
 @needs_node
 def test_changing_the_page():
     source = """import js "js:globals" as web
-client fn main() { web.document.body.title = "hi" web.document.body.title += "!" show(web.document.body.title) let d = {} d.a = 1 }"""
+func frontend() { web.document.body.title = "hi" web.document.body.title += "!" show(web.document.body.title) let d = {} d.a = 1 }"""
     assert shown(source) == ["hi!", 'Error: use ["a"] to change a dictionary']
 
 
 @needs_node
 def test_show():
-    source = "client fn main() { show(2 + 3 * 4) show('<b>hi</b>') show([1.0, null]) 1 / 0 show('never') }"
+    source = "func frontend() { show(2 + 3 * 4) show('<b>hi</b>') show([1.0, null]) 1 / 0 show('never') }"
     assert shown(source) == ["14", "<b>hi</b>", "[1, null]", "Error: division by zero"]

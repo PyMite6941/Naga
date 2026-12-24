@@ -1,6 +1,6 @@
 # Windows, tables, charts and more, as objects. Change one of their variables, and it changes on the page
 #
-# client fn main() {
+# func frontend() {
 #     let window = ui.Window("My shop")
 #     let table = window.add(ui.Table([{"name": "Tea", "price": 3}]))
 #     window.open()
@@ -10,7 +10,7 @@ import js "js:globals" as web
 
 client let _sheet = web.document.createElement("style")
 
-client fn _style() {
+client func _style() {
     if _sheet.isConnected { return }
     _sheet.textContent = (
         ":root { --ui-page: light-dark(#f9f9f9, #0b0b0b); --ui-card: light-dark(#ffffff, #191919); --ui-ink: light-dark(#191919, #efefef);"
@@ -63,7 +63,7 @@ client fn _style() {
     web.document.head.append(_sheet)
 }
 
-client fn _make(tag, name, text) {
+client func _make(tag, name, text) {
     let element = web.document.createElement(tag)
     if name { element.className = name }
     if text == null { return element }
@@ -72,10 +72,10 @@ client fn _make(tag, name, text) {
     return element
 }
 
-client fn _is_number(x) { return web.Number.isFinite(x) }
+client func _is_number(x) { return web.Number.isFinite(x) }
 
 # 1234.5678 becomes 1,234.57
-client fn _nice(x) {
+client func _nice(x) {
     if x == null { return "" }
     if not _is_number(x) { return str(x) }
     return web.Intl.NumberFormat("en", {"maximumFractionDigits": 2}).format(x)
@@ -87,14 +87,14 @@ client class Box {
     let things = []
 
     # Gives the thing back, so you can write: let table = card.add(ui.Table(rows))
-    fn add(thing) {
+    func add(thing) {
         push(self.things, thing)
         return thing
     }
 
-    fn empty() { self.things = [] }
+    func empty() { self.things = [] }
 
-    fn draw() {
+    func draw() {
         _style()
         for thing in self.things { show(thing) }
     }
@@ -110,9 +110,9 @@ client class Column extends Box { }
 client class Card extends Box {
     let title = ""
 
-    fn init(title) { self.title = title }
+    func init(title) { self.title = title }
 
-    fn draw() {
+    func draw() {
         if self.title { show(_make("h2", "", str(self.title))) }
         super.draw()
     }
@@ -122,16 +122,16 @@ client class Card extends Box {
 client class Window extends Box {
     let title = ""
 
-    fn init(title) { self.title = title }
+    func init(title) { self.title = title }
 
     # In a browser tab this does nothing, because a page can't resize the whole browser
-    fn size(width: num, height: num) { web.window.resizeTo(width, height) }
+    func size(width: num, height: num) { web.window.resizeTo(width, height) }
 
-    fn open() { show(self) }
+    func open() { show(self) }
 
-    fn close() { web.window.close() }
+    func close() { web.window.close() }
 
-    fn draw() {
+    func draw() {
         web.document.title = str(self.title)
         show(_make("h1", "", str(self.title)))
         super.draw()
@@ -144,15 +144,15 @@ client class Tabs {
     let pages = []
     let at = 0
 
-    fn add(name, thing) {
+    func add(name, thing) {
         push(self.names, name)
         push(self.pages, thing)
         return thing
     }
 
-    fn pick(number) { self.at = number }
+    func pick(number) { self.at = number }
 
-    fn draw() {
+    func draw() {
         _style()
         let bar = show(_make("nav", "", null))
         bar.setAttribute("role", "tablist")
@@ -171,7 +171,7 @@ client class Tabs {
 client class Title {
     let text
 
-    fn draw() {
+    func draw() {
         _style()
         show(_make("h2", "", str(self.text)))
     }
@@ -180,7 +180,7 @@ client class Title {
 client class Text {
     let text
 
-    fn draw() {
+    func draw() {
         _style()
         if self.text != "" { show(str(self.text)) }
     }
@@ -192,7 +192,7 @@ client class Number {
     let value = null
     let note = ""
 
-    fn draw() {
+    func draw() {
         _style()
         show(_make("div", "label", str(self.label)))
         let text = "-"
@@ -207,7 +207,7 @@ client class Progress {
     let part = 0
     let label = "Progress"
 
-    fn draw() {
+    func draw() {
         _style()
         let percent = web.Math.round(100 * web.Math.min(1, web.Math.max(0, self.part)))
         show(_make("div", "", self.label + ": " + str(percent) + "%"))
@@ -223,13 +223,13 @@ client class Progress {
 
 # Things to use
 
-# run is a client fn, or a fn from your own class, like self.save. It can't need any values
+# run is a func of the page, or one from your own class, like self.save. It can't need any values
 client class Button {
     let text
     let run
     let off = false
 
-    fn draw() {
+    func draw() {
         _style()
         let made = button(self.text, self.run)
         made.disabled = self.off
@@ -240,25 +240,25 @@ client class Button {
 client class Control {
     let label = ""
     let box = null
-    let changed = null # a client fn that runs each time someone changes it
+    let changed = null # a func that runs each time someone changes it
 
-    fn init(label) { self.start(label, "input") }
+    func init(label) { self.start(label, "input") }
 
-    fn start(label, tag) {
+    func start(label, tag) {
         self.label = label
         self.box = web.document.createElement(tag)
         self.box.addEventListener("input", self.typed)
     }
 
-    fn typed(event) {
+    func typed(event) {
         if self.changed { self.changed() }
     }
 
-    fn value() { return self.box.value }
+    func value() { return self.box.value }
 
-    fn put(x) { self.box.value = str(x) }
+    func put(x) { self.box.value = str(x) }
 
-    fn draw() {
+    func draw() {
         _style()
         let line = show(_make("label", "", str(self.label)))
         line.append(self.box)
@@ -269,13 +269,13 @@ client class Input extends Control { }
 
 # Its value is a number, or null while it's empty
 client class NumberInput extends Control {
-    fn init(label) {
+    func init(label) {
         self.start(label, "input")
         self.box.type = "number"
         self.box.step = "any"
     }
 
-    fn value() {
+    func value() {
         if self.box.value == "" { return null }
         return self.box.valueAsNumber
     }
@@ -283,38 +283,38 @@ client class NumberInput extends Control {
 
 # Room for more than one line
 client class Area extends Control {
-    fn init(label) {
+    func init(label) {
         self.start(label, "textarea")
         self.box.rows = 5
     }
 }
 
 client class Choice extends Control {
-    fn init(label, options) {
+    func init(label, options) {
         self.start(label, "select")
         self.offer(options)
     }
 
     # Replaces the options
-    fn offer(options) {
+    func offer(options) {
         self.box.replaceChildren()
         for option in options { self.box.append(_make("option", "", str(option))) }
     }
 }
 
 client class Check extends Control {
-    fn init(label) {
+    func init(label) {
         self.start(label, "input")
         self.box.type = "checkbox"
     }
 
-    fn value() { return self.box.checked }
+    func value() { return self.box.checked }
 
-    fn put(x) { self.box.checked = x == true }
+    func put(x) { self.box.checked = x == true }
 }
 
 client class Slider extends Control {
-    fn init(label, least, most) {
+    func init(label, least, most) {
         self.start(label, "input")
         self.box.type = "range"
         self.box.min = str(least)
@@ -322,7 +322,7 @@ client class Slider extends Control {
         self.box.value = str(least)
     }
 
-    fn value() { return self.box.valueAsNumber }
+    func value() { return self.box.valueAsNumber }
 }
 
 # Tables
@@ -331,21 +331,21 @@ client class Slider extends Control {
 client class Table {
     let rows = []
     let columns = null # the names to show, or null for all of them
-    let picked = null  # a client fn that gets the row someone clicks on
+    let picked = null  # a func that gets the row someone clicks on
     let limit = 50
     let by = null
     let down = false
 
-    fn sort(column) {
+    func sort(column) {
         self.down = self.by == column and not self.down
         self.by = column
     }
 
-    fn all() { self.limit = len(self.rows) }
+    func all() { self.limit = len(self.rows) }
 
-    fn pick(row) { self.picked(row) }
+    func pick(row) { self.picked(row) }
 
-    fn draw() {
+    func draw() {
         _style()
         if not self.rows {
             show("Nothing here yet")
@@ -397,14 +397,14 @@ client class Table {
     }
 }
 
-client fn _cell(row, column) {
+client func _cell(row, column) {
     let amount = web.Reflect.get(row, column)
     if amount == null { return null }
     return amount
 }
 
 # Numbers by size and everything else by its letters. What's missing comes last
-client fn _sorted(rows, column, down) {
+client func _sorted(rows, column, down) {
     let numbers = []
     let texts = []
     let missing = []
@@ -418,7 +418,7 @@ client fn _sorted(rows, column, down) {
     return result + missing
 }
 
-client fn _merge(pairs) {
+client func _merge(pairs) {
     if len(pairs) < 2 { return pairs }
     let half = len(pairs) // 2
     let left = _merge(pairs[:half])
@@ -446,7 +446,7 @@ client class Picture {
     let source = null
     let about = ""
 
-    fn draw() {
+    func draw() {
         if self.source { show(<img src={self.source} alt={self.about} style="display: block; max-width: 100%; border-radius: 8px"/>) }
     }
 }
@@ -457,14 +457,14 @@ client class Chart {
     let title
     let rows = []
 
-    fn list() {
+    func list() {
         if web.Array.isArray(self.rows) { return self.rows }
         let result = []
         for name in self.rows { push(result, {"name": name, "value": self.rows[name]}) }
         return result
     }
 
-    fn series(rows) {
+    func series(rows) {
         let result = []
         if rows {
             for column in web.Object.keys(rows[0])[1:] {
@@ -475,7 +475,7 @@ client class Chart {
         return result
     }
 
-    fn draw() {
+    func draw() {
         _style()
         show(_make("h2", "", str(self.title)))
         let rows = self.list()
@@ -499,12 +499,12 @@ client class Chart {
         more.append(_make("summary", "", "Show the numbers"), show(Table(rows)))
     }
 
-    fn plot(rows, series) { }
+    func plot(rows, series) { }
 }
 
 # Bars from left to right, so long names fit
 client class BarChart extends Chart {
-    fn plot(rows, series) {
+    func plot(rows, series) {
         let name = web.Object.keys(rows[0])[0]
         let most = 0
         for row in rows {
@@ -539,7 +539,7 @@ client class LineChart extends Chart {
     let guide = null
     let tip = null
 
-    fn init(title, rows) {
+    func init(title, rows) {
         self.title = title
         self.rows = rows
         self.frame = _make("div", "frame", null)
@@ -553,14 +553,14 @@ client class LineChart extends Chart {
         web.Reflect.construct(web.ResizeObserver, [self.fit]).observe(self.frame)
     }
 
-    fn fit(entries, observer) {
+    func fit(entries, observer) {
         let wide = web.Math.round(self.frame.clientWidth)
         if wide > 0 and wide != self.wide { self.wide = wide }
     }
 
-    fn left(i, count) { return 52 + (self.wide - 68) * i / web.Math.max(1, count - 1) }
+    func left(i, count) { return 52 + (self.wide - 68) * i / web.Math.max(1, count - 1) }
 
-    fn plot(rows, series) {
+    func plot(rows, series) {
         let low = null
         let high = null
         for row in rows {
@@ -625,29 +625,29 @@ client class LineChart extends Chart {
         show(self.frame)
     }
 
-    fn point(event) {
+    func point(event) {
         let rows = self.list()
         let x = event.clientX - self.frame.getBoundingClientRect().left
         self.tell(web.Math.round((x - 52) / (self.wide - 68) * (len(rows) - 1)))
     }
 
-    fn key(event) {
+    func key(event) {
         if event.key == "ArrowRight" { self.tell(self.at_now() + 1) }
         if event.key == "ArrowLeft" { self.tell(self.at_now() - 1) }
     }
 
-    fn at_now() {
+    func at_now() {
         if self.tip.hidden { return -1 }
         return web.Number(self.tip.dataset.at)
     }
 
-    fn leave(event) {
+    func leave(event) {
         self.tip.hidden = true
         self.guide.setAttribute("visibility", "hidden")
     }
 
     # Shows every value at one place
-    fn tell(i) {
+    func tell(i) {
         let rows = self.list()
         let series = self.series(rows)
         i = web.Math.max(0, web.Math.min(len(rows) - 1, i))
@@ -670,12 +670,12 @@ client class LineChart extends Chart {
     }
 }
 
-client fn _notation(top) {
+client func _notation(top) {
     if top >= 10000 { return "compact" }
     return "standard"
 }
 
-client fn _shape(tag, values) {
+client func _shape(tag, values) {
     let element = web.document.createElementNS("http://www.w3.org/2000/svg", tag)
     for name in values { element.setAttribute(name, str(values[name])) }
     return element

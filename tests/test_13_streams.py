@@ -17,36 +17,36 @@ from tests.test_11_native import naga as naga  # the fixture that builds the nat
 from tests.test_12_live import listen, news
 from tests.tools import client_script, needs_node, node
 
-PAGE = "\nclient fn main() { }"
+PAGE = "\nfunc backend() { } func frontend() { }"
 
 
 @pytest.mark.parametrize(
     "code, line, hint",
     [
-        ("client fn main() { yield 1 }", 1, "server fn"),
-        ("server fn main() { yield 1 }", 1, "nothing is waiting"),
+        ("func frontend() { yield 1 }", 1, "in the backend"),
+        ("func backend() { yield 1 }", 1, "nothing is waiting"),
         ("server every 1 { yield 1 }" + PAGE, 1, "nothing is waiting"),
-        ("server fn f() { yield 1\nreturn 2 }" + PAGE, 2, "can't return a value"),
-        ("server fn f() { yield 1 }\nserver fn g() { return f() }" + PAGE, 2, "for x in f(...)"),
-        ("server fn f() { yield 1 }\nserver fn g() { return f }" + PAGE, 2, "for x in f(...)"),
-        ("server fn f() { yield 1 }\nclient fn main() { show(f()) }", 2, "for x in f(...)"),
-        ("server fn f() { yield 1 }\nserver let a = f()" + PAGE, 2, "for x in f(...)"),
-        ("server fn f() { yield 1 }\nclient fn main() { for x in [f()] { } }", 2, "for x in f(...)"),
-        ("server fn f() { yield 1 }\nclient fn main() { live { for x in f() { } } }", 2, "live let instead"),
-        ("saved let a = 1\nclient fn main() { a = 2 }", 2, "is a saved let"),
+        ("server func f() { yield 1\nreturn 2 }" + PAGE, 2, "can't return a value"),
+        ("server func f() { yield 1 }\nserver func g() { return f() }" + PAGE, 2, "for x in f(...)"),
+        ("server func f() { yield 1 }\nserver func g() { return f }" + PAGE, 2, "for x in f(...)"),
+        ("server func f() { yield 1 }\nfunc backend() { } func frontend() { show(f()) }", 2, "for x in f(...)"),
+        ("server func f() { yield 1 }\nserver let a = f()" + PAGE, 2, "for x in f(...)"),
+        ("server func f() { yield 1 }\nfunc backend() { } func frontend() { for x in [f()] { } }", 2, "for x in f(...)"),
+        ("server func f() { yield 1 }\nfunc backend() { } func frontend() { live { for x in f() { } } }", 2, "live let instead"),
+        ("saved let a = 1\nfunc backend() { } func frontend() { a = 2 }", 2, "is a saved let"),
         ("private\nprivate" + PAGE, 2, "already on line 1"),
         ("private\nimport python os" + PAGE, 2, "Python packages"),
         ("import js 'js:globals' as web\nprivate" + PAGE, 1, "js imports"),
         ("private\nimport naga internet" + PAGE, 2, "the internet"),
-        ("private\nclient fn main() { let box = input('') show(box.ownerDocument) }", 2, ".ownerDocument"),
-        ("private\nclient fn main() { let box = input('') box.ownerDocument.x = 1 }", 2, "whole browser"),
+        ("private\nfunc frontend() { let box = input('') show(box.ownerDocument) }", 2, ".ownerDocument"),
+        ("private\nfunc frontend() { let box = input('') box.ownerDocument.x = 1 }", 2, "whole browser"),
         ("import naga outside\nprivate" + PAGE, 1, "in outside.naga, error on line 1: a private program can't use Python"),
         ("import naga secret" + PAGE, 1, "belongs in the program"),
     ],
 )
 def test_mistakes(tmp_path, code, line, hint):
-    (tmp_path / "outside.naga").write_text("import python os\nserver fn f() { }", encoding="utf-8")
-    (tmp_path / "secret.naga").write_text("private\nserver fn f() { }", encoding="utf-8")
+    (tmp_path / "outside.naga").write_text("import python os\nserver func f() { }", encoding="utf-8")
+    (tmp_path / "secret.naga").write_text("private\nserver func f() { }", encoding="utf-8")
     with pytest.raises(NagaError) as caught:
         compile_source(code, tmp_path)
     assert caught.value.line == line and hint in str(caught.value)
@@ -54,20 +54,20 @@ def test_mistakes(tmp_path, code, line, hint):
 
 def test_a_private_program_can_use_the_page_and_the_ai():
     source = "private\nimport naga ai\nimport naga files\nimport naga window\nclient let all = []\n"
-    compile_source(source + "client fn main() { window.title('a') ai.chat('') all.append(input('').value.strip()) let saved = 1 show(saved) }")
+    compile_source(source + "func frontend() { window.title('a') ai.chat('') all.append(input('').value.strip()) let saved = 1 show(saved) }")
 
 
 FLOW = """
 server let log = []
-server fn count(n: num) { for i in range(n) { push(log, i) yield i } push(log, "end") }
-server fn twice(n) { for x in count(n) { yield x yield x * 10 } }
-server fn stops() { yield 1 if len(log) > 0 { return } yield 2 }
-server fn careful() { try { yield 1 yield 2 } catch { yield "never" } }
-server fn breaks() { try { yield 1 fail("no") } catch e { yield e } }
-server fn deep(n) { if n > 0 { for x in deep(n - 1) { yield x } yield n } }
-server fn never() { if false { yield 1 } }
-server fn first(n) { for x in twice(n) { if x == 10 { return x } } }
-server fn collect() {
+server func count(n: num) { for i in range(n) { push(log, i) yield i } push(log, "end") }
+server func twice(n) { for x in count(n) { yield x yield x * 10 } }
+server func stops() { yield 1 if len(log) > 0 { return } yield 2 }
+server func careful() { try { yield 1 yield 2 } catch { yield "never" } }
+server func breaks() { try { yield 1 fail("no") } catch e { yield e } }
+server func deep(n) { if n > 0 { for x in deep(n - 1) { yield x } yield n } }
+server func never() { if false { yield 1 } }
+server func first(n) { for x in twice(n) { if x == 10 { return x } } }
+server func collect() {
     let all = []
     for x in twice(2) { push(all, x) }
     for x in twice(9) { if x == 1 { break } push(all, x) }
@@ -97,13 +97,13 @@ def test_yield_works_the_same(naga, tmp_path):
 SERVED = """
 saved let total = 0
 server let seen = []
-server fn count(n) { for i in range(n) { total += 1 yield {"i": i} } }
-server fn slow() { for i in range(200) { push(seen, i) sleep.sleep(0.02) yield i } }
-server fn how_many() { return len(seen) }
-server fn bad() { yield 1 yield bad2 }
-server fn bad2() { }
-server fn broken() { yield 1 fail("oh no") }
-client fn main() { for x in count(3) { } for x in slow() { } for x in bad() { } for x in broken() { } show(total) how_many() }
+server func count(n) { for i in range(n) { total += 1 yield {"i": i} } }
+server func slow() { for i in range(200) { push(seen, i) sleep.sleep(0.02) yield i } }
+server func how_many() { return len(seen) }
+server func bad() { yield 1 yield bad2 }
+server func bad2() { }
+server func broken() { yield 1 fail("oh no") }
+func backend() { } func frontend() { for x in count(3) { } for x in slow() { } for x in bad() { } for x in broken() { } show(total) how_many() }
 """
 
 
@@ -165,7 +165,7 @@ def test_it_stops_when_the_visitor_leaves(served):
 
 
 def test_a_page_hears_about_changes_in_the_middle(naga, tmp_path):
-    source = 'import naga time\nlive let n = 0\nserver fn go() { for i in range(3) { n += 1 yield i time.sleep(0.4) } }\nclient fn main() { show(n) for x in go() { } }'
+    source = 'import naga time\nlive let n = 0\nserver func go() { for i in range(3) { n += 1 yield i time.sleep(0.4) } }\nfunc backend() { } func frontend() { show(n) for x in go() { } }'
     (tmp_path / "a.naga").write_text(source, encoding="utf-8")
     process, port = serve(naga, tmp_path, "a.naga", "--port", "0")
     try:
@@ -183,7 +183,7 @@ def test_a_page_hears_about_changes_in_the_middle(naga, tmp_path):
 
 @needs_node
 def test_the_page_reads_pieces():
-    text = compile_source("server fn f() { yield 1 }\nclient fn main() { for x in f() { show(x) if x == 'é' { break } } }")[1]
+    text = compile_source("server func f() { yield 1 }\nfunc backend() { } func frontend() { for x in f() { show(x) if x == 'é' { break } } }")[1]
     after = """
     let closed = 0;
     const answer = parts => { globalThis.fetch = async () => ({ body: { getReader: () => ({
@@ -195,7 +195,7 @@ def test_the_page_reads_pieces():
                          [bytes('{"value": 1}\\n{"error": "no"}\\n')], [bytes('{"value": 1}\\n{"val')], [bytes('{"error": "busy"}')], []]) {
         document.body = new Element("body");
         answer(parts);
-        await main_().catch(_report);
+        await frontend_().catch(_report);
         results.push(_lines());
     }
     console.log(JSON.stringify([results, closed]));"""
@@ -217,7 +217,7 @@ def test_saved(request, tmp_path, version):
         done = subprocess.run([sys.executable, "-m", "naga", "a.naga"], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=60, env=environment)
         return done.stdout, done.stderr
 
-    source = 'saved let n = 1\nsaved let names = ["é"]\nserver fn main() { print(n) n += 1 push(names, n) print(names) }'
+    source = 'saved let n = 1\nsaved let names = ["é"]\nfunc backend() { print(n) n += 1 push(names, n) print(names) }'
     assert start(source) == ('1\n["é", 2]\n', "")
     assert start(source) == ('2\n["é", 2, 3]\n', "")
     out, problem = start(source.replace("print(names)", 'fail("oh")'))
@@ -230,7 +230,7 @@ def test_saved(request, tmp_path, version):
 
 def test_saved_twice_and_older(naga, tmp_path):
     (tmp_path / "a.saved.json").write_text('{"n": 5, "from newer": [1]}', encoding="utf-8")
-    (tmp_path / "a.naga").write_text("saved let n = 0\nserver fn up() { n += 1 }\nclient fn main() { up() show(n) }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("saved let n = 0\nserver func up() { n += 1 }\nfunc backend() { } func frontend() { up() show(n) }", encoding="utf-8")
     process, port = serve(naga, tmp_path, "a.naga", "--port", "0")
     try:
         assert "already open" in run(naga, "a.naga", "--port", "0", folder=tmp_path)[1]
@@ -245,7 +245,7 @@ def test_saved_twice_and_older(naga, tmp_path):
 
 
 def test_private_page(naga, tmp_path):
-    (tmp_path / "a.naga").write_text("private\nclient fn main() { show(1) }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("private\nfunc frontend() { show(1) }", encoding="utf-8")
     assert "can't go online" in run(naga, "a.naga", "--online", "example.com", folder=tmp_path)[1]
     process, port = serve(naga, tmp_path, "a.naga", "--port", "0")
     try:
@@ -277,7 +277,7 @@ def test_search_is_the_same(naga, tmp_path):
     (notes / "deep" / ".hidden" / "a.md").write_text("dogs dogs dogs", encoding="utf-8")
     (notes / "bad.txt").write_bytes(b"dog \xff dog")
     (notes / "picture.png").write_text("dog", encoding="utf-8")
-    source = "import naga search\nserver fn f(q) { return search.find(" + json.dumps(str(notes)) + ", q) }"
+    source = "import naga search\nserver func f(q) { return search.find(" + json.dumps(str(notes)) + ", q) }"
     questions = ["where do the dogs run?", "évora", "x1 snake", "", "nothing here matches zzz", "the the the cat", "bad"]
     calls = [("f", [q]) for q in questions]
     left = call_server(compile_source(source + PAGE)[0], calls)

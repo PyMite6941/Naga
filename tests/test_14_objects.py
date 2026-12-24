@@ -18,21 +18,21 @@ ANIMALS = """
 class Animal {
     let name
     let tricks = []
-    fn say() { return self.name + " says " + self.sound() }
-    fn sound() { return "nothing" }
-    fn learn(trick) { push(self.tricks, trick) return self }
+    func say() { return self.name + " says " + self.sound() }
+    func sound() { return "nothing" }
+    func learn(trick) { push(self.tricks, trick) return self }
 }
 class Dog extends Animal {
     let owner = null
-    fn sound() { return "woof" }
-    fn older(name) { let next = Dog(name, [], self) return next }
+    func sound() { return "woof" }
+    func older(name) { let next = Dog(name, [], self) return next }
 }
 class Puppy extends Dog {
-    fn init(name) { self.name = name + " junior" self.tricks = ["cry"] }
-    fn sound() { return super.sound() + "?" }
+    func init(name) { self.name = name + " junior" self.tricks = ["cry"] }
+    func sound() { return super.sound() + "?" }
 }
-class Counter { let n = 0 fn up(by) { self.n += by return self.n } }
-class Same { let self_ = 1 let extends = 2 let value = 3 fn len() { return self.extends + self.value } }
+class Counter { let n = 0 func up(by) { self.n += by return self.n } }
+class Same { let self_ = 1 let extends = 2 let value = 3 func len() { return self.extends + self.value } }
 """
 # (what a function does, its answer, or part of its error)
 SAME = [
@@ -63,7 +63,7 @@ SAME = [
     ('need(Dog("a"))', "has to be a str, but it got Dog"),
 ]
 BODIES = [body if "return" in body else body + "\nreturn null" for body, _ in SAME]
-HOLDER = ANIMALS + "SIDE fn need(x: str) { }\n" + "\n".join(f"SIDE fn f{i}() {{\n{body}\n}}" for i, body in enumerate(BODIES))
+HOLDER = ANIMALS + "SIDE func need(x: str) { }\n" + "\n".join(f"SIDE fn f{i}() {{\n{body}\n}}" for i, body in enumerate(BODIES))
 CALLS = [(f"f{i}", []) for i in range(len(SAME))]
 SERVER = HOLDER.replace("SIDE", "server")
 
@@ -77,78 +77,82 @@ def check(results):
 
 
 def test_objects_in_python():
-    check(call_server(compile_source(SERVER + "\nserver fn main() { }")[0], CALLS))
+    check(call_server(compile_source(SERVER + "\nfunc backend() { }")[0], CALLS))
 
 
 @needs_node
 def test_objects_in_javascript():
-    text = compile_source(HOLDER.replace("SIDE", "client") + "\nclient fn main() { }")[1]
+    text = compile_source(HOLDER.replace("SIDE", "client") + "\nfunc frontend() { }")[1]
     results = call_client(text, CALLS)
     check(results)
-    assert results == call_server(compile_source(SERVER + "\nserver fn main() { }")[0], CALLS)
+    assert results == call_server(compile_source(SERVER + "\nfunc backend() { }")[0], CALLS)
 
 
 @needs_go
 def test_objects_in_native(naga, tmp_path):
     results = answers(naga, tmp_path, SERVER, CALLS)
     check(results)
-    assert results == call_server(compile_source(SERVER + "\nserver fn main() { }")[0], CALLS)
+    assert results == call_server(compile_source(SERVER + "\nfunc backend() { }")[0], CALLS)
 
 
 MISTAKES = [
     ("class A { let x = 1 let x = 2 }", 1, "already created"),
-    ("class A { let x fn x() { } }", 1, "already created"),
-    ("class A { x = 1 }", 1, "only has 'let' and 'fn'"),
-    ("class A {\nlet x", 3, "only has"),
+    ("class A { let x func x() { } }", 1, "already created"),
+    ("class A { x = 1 }", 1, "only has 'let' and 'func'"),
+    ("class A {\nlet x", 1, "never closed"),
     ("class A extends B { }", 1, "'B' isn't a class"),
     ("class A extends b.C { }", 1, "'b.C' isn't a class"),
     ("class A extends B { }\nclass B extends A { }", 1, "extending itself"),
     ("class A { let x }\nclass B extends A { let x }", 2, "already has 'x'"),
-    ("class A { fn x() { } }\nclass B extends A { fn x(y) { } }", 2, "needs 0 arguments"),
-    ("class A { fn constructor() { } }", 1, "use 'init'"),
-    ("class A { fn __init__() { } }", 1, "use 'init'"),
+    ("class A { func x() { } }\nclass B extends A { func x(y) { } }", 2, "needs 0 arguments"),
+    ("class A { func constructor() { } }", 1, "use 'init'"),
+    ("class A { func __init__() { } }", 1, "use 'init'"),
     ("class A { let then }", 1, "Pick another name"),
-    ("class A { fn f() {\nreturn self.typo } }", 2, "Add it at the top of the class: let typo = null"),
-    ("class A { fn f() { this.x = 1 } }", 1, "self"),
-    ("class A { fn f() { self.f = 1 } }", 1, "can't be changed"),
-    ("class A { fn f(x) { self.f() } }", 1, "needs 1 argument"),
-    ("class A { fn f() { super.f() } }", 1, "doesn't extend"),
-    ("class A { fn f() { return super } }", 1, "super only works"),
-    ("class A { fn f(self) { } }", 1, "means something else"),
-    ("class A { fn f() { yield 1 } }", 1, "yield doesn't work"),
-    ("class A { let x }\nserver fn f() { A() }", 2, "needs 1 argument (x)"),
-    ("class A { let x let y = 1 }\nserver fn f() { A(1, 2, 3) }", 2, "1 to 2 arguments (x, y)"),
-    ("class A { fn init(q) { } }\nserver fn f() { A() }", 2, "(q)"),
-    ("class A { }\nserver fn f() { return A }", 2, "make an object with it"),
-    ("class A { }\nserver fn f() { return new A() }", 2, "on its own"),
-    ("class A { }\nserver fn f() { A = 1 }", 2, ""),
-    ("server class A { }\nclient fn f() { A() }", 2, "server class"),
-    ("server class A { }\nclass B extends A { }", 2, "write: server class B"),
-    ("class A { fn f() { show(1) } }", 1, "client class"),
-    ("server fn g() { }\nclass A { fn f() { g() } }", 2, "for both sides can't use 'g'"),
-    ("server let g = 1\nclass A { fn f() { return g } }", 2, "for both sides can't use 'g'"),
-    ("client class A { let x = 1 fn draw() { self.x = 2 } }", 1, "draw can't change"),
-    ("server fn g() { }\nclient class A { fn draw() { g() } }", 2, "draw can't call a server fn"),
-    ("client class A { fn draw() { live { } } }", 1, "doesn't need a live block"),
-    ("client class A { fn f(x) { } fn draw() { button(\"a\", self.f) } }", 1, "needs 1 value"),
-    ("private\nimport js \"js:globals\" as web\nclient fn f(x) { x.innerHTML = 1 }", 2, ""),
-    ("private\nclass A { let x }\nclient fn f(y) { y.innerHTML = 1 }", 3, "whole browser"),
+    ("class A { func f() {\nreturn self.typo } }", 2, "Add it at the top of the class: let typo = null"),
+    ("class A { func f() { this.x = 1 } }", 1, "self"),
+    ("class A { func f() { self.f = 1 } }", 1, "can't be changed"),
+    ("class A { func f(x) { self.f() } }", 1, "needs 1 argument"),
+    ("class A { func f() { super.f() } }", 1, "doesn't extend"),
+    ("class A { func f() { return super } }", 1, "super only works"),
+    ("class A { func f(self) { } }", 1, "means something else"),
+    ("class A { func f() { yield 1 } }", 1, "yield doesn't work"),
+    ("class A { let x }\nserver func f() { A() }", 2, "needs 1 argument (x)"),
+    ("class A { let x let y = 1 }\nserver func f() { A(1, 2, 3) }", 2, "1 to 2 arguments (x, y)"),
+    ("class A { func init(q) { } }\nserver func f() { A() }", 2, "(q)"),
+    ("class A { }\nserver func f() { return A }", 2, "make an object with it"),
+    ("class A { }\nserver func f() { return new A() }", 2, "on its own"),
+    ("class A { }\nserver func f() { A = 1 }", 2, ""),
+    ("server class A { }\nclient func f() { A() }", 2, "belongs to the backend"),
+    ("server class A { }\nclass B extends A { }", 2, "has to be in the backend too"),
+    ("class A { func f() { show(1) } }", 1, "into the frontend"),
+    ("server func g() { }\nclass A { func f() { g() } }", 2, "for both sides can't use 'g'"),
+    ("server let g = 1\nclass A { func f() { return g } }", 2, "for both sides can't use 'g'"),
+    ("client class A { let x = 1 func draw() { self.x = 2 } }", 1, "draw can't change"),
+    ("server func g() { }\nclient class A { func draw() { g() } }", 2, "draw can't call the backend"),
+    ("client class A { func draw() { live { } } }", 1, "doesn't need a live block"),
+    ("client class A { func f(x) { } func draw() { button(\"a\", self.f) } }", 1, "needs 1 value"),
+    ("private\nimport js \"js:globals\" as web\nclient func f(x) { x.innerHTML = 1 }", 2, ""),
+    ("private\nclass A { let x }\nclient func f(y) { y.innerHTML = 1 }", 3, "whole browser"),
 ]
+
+
+def whole(code):
+    return code + ("\nfunc backend() { }" if "server " in code else "") + "\nfunc frontend() { }"
 
 
 @pytest.mark.parametrize("code, line, hint", MISTAKES)
 def test_mistakes(code, line, hint):
     with pytest.raises(NagaError) as caught:
-        compile_source(code + "\nclient fn main() { }")
+        compile_source(whole(code))
     assert caught.value.line == line, caught.value
     assert hint in str(caught.value)
 
 
 @needs_go
 def test_the_same_mistakes(tmp_path):
-    texts = [code + "\nclient fn main() { }" for code, _, _ in MISTAKES]
+    texts = [whole(code) for code, _, _ in MISTAKES]
     texts += [path.read_text(encoding="utf-8") for path in (ROOT / "naga" / "new").glob("*/app.naga")]
-    texts += [HOLDER.replace("SIDE", "client") + "\nclient fn main() { }"]
+    texts += [HOLDER.replace("SIDE", "client") + "\nfunc frontend() { }"]
     path = tmp_path / "programs.json"
     path.write_text(json.dumps(texts), encoding="utf-8")
     environment = {**os.environ, "NAGA_BATCH": str(path), "NAGA_FOLDER": str(ROOT / "naga" / "new" / "python")}
@@ -164,18 +168,18 @@ def test_the_same_mistakes(tmp_path):
 # Between the page and the server
 
 NETWORK = """
-class Point { let x let y = 2 fn sum() { return self.x + self.y } }
+class Point { let x let y = 2 func sum() { return self.x + self.y } }
 server class Secret { let word = "hidden" }
 class Loop { let next = null }
 saved let points = []
 server let secrets = [Secret()]
-server fn sum(point) { return point.sum() }
-server fn far(point) { point.x += 1 return [point] }
-server fn keep(point) { push(points, point) return len(points) }
-server fn leak() { return secrets }
-server fn round() { let a = Loop() a.next = a return a }
-server fn what(x) { return str(x) }
-client fn main() {
+server func sum(point) { return point.sum() }
+server func far(point) { point.x += 1 return [point] }
+server func keep(point) { push(points, point) return len(points) }
+server func leak() { return secrets }
+server func round() { let a = Loop() a.next = a return a }
+server func what(x) { return str(x) }
+func backend() { } func frontend() {
     let p = Point(5)
     show(sum(p))
     show(far(p)[0].sum())
@@ -218,7 +222,7 @@ def test_objects_cross_the_network(port):
     assert call("what", {"naga class": "Secret", "word": "x"}) == {"result": '{"naga class": "Secret", "word": "x"}'}
     assert call("what", {"naga class": "Nope"}) == {"result": '{"naga class": "Nope"}'}
     assert call("what", {"naga class": [1]}) == {"result": '{"naga class": [1]}'}
-    assert "server class" in call("leak")["error"]
+    assert "belongs to the backend" in call("leak")["error"]
     assert "error" in call("round")
     assert call("keep", point) == {"result": 1}
     assert news[-1]["values"] == {"points": [point]}
@@ -239,7 +243,7 @@ def test_objects_reach_the_page():
 def test_saved_objects(naga, tmp_path):
     (tmp_path / "app.naga").write_text(
         "class P { let n = 1 let more = 7 }\nserver class S { let p }\nsaved let all = []\n"
-        "server fn main() { push(all, S(P(len(all)))) print(all[-1].p.n) print(all[0].p.more) }", encoding="utf-8")
+        "func backend() { push(all, S(P(len(all)))) print(all[-1].p.n) print(all[0].p.more) }", encoding="utf-8")
     assert run(naga, "app.naga", folder=tmp_path)[0].split() == ["0", "7"]
     assert run(naga, "app.naga", folder=tmp_path)[0].split() == ["1", "7"]
 
@@ -269,21 +273,21 @@ client class Card {
     let name = Name()
     let list = []
     let draws = [0]
-    fn draw() { count_one(self.name) show(self.name.text + str(self.list) + extra) }
-    fn change() { self.name.text = "z" push(self.list, 1) self.list[0] = 2 }
+    func draw() { count_one(self.name) show(self.name.text + str(self.list) + extra) }
+    func change() { self.name.text = "z" push(self.list, 1) self.list[0] = 2 }
 }
 client let drawn = {"times": 0}
-client fn count_one(x) { }
-client fn set_extra() { extra = "b" }
+client func count_one(x) { }
+client func set_extra() { extra = "b" }
 client let card = Card()
-client class Bad { let x = [1] fn draw() { sneaky(self) } }
-client fn sneaky(box) { box.x = 2 }
-client fn bad() { show(Bad()) }
-client fn main() { show(card) show(card.name) }
+client class Bad { let x = [1] func draw() { sneaky(self) } }
+client func sneaky(box) { box.x = 2 }
+client func bad() { show(Bad()) }
+func frontend() { show(card) show(card.name) }
 """)[1]
     after = """
     const seen = [];
-    await main_(); await later(); seen.push(_lines());
+    await frontend_(); await later(); seen.push(_lines());
     const box = document.body.children[0];
     await card_.change(); await later(); seen.push(_lines());
     await set_extra_(); _touch(); await later(); seen.push(_lines());
@@ -296,14 +300,14 @@ client fn main() { show(card) show(card.name) }
         ["z[2]a", 'Name {"text": "x"}'],
         ["z[2]b", 'Name {"text": "x"}'],
         [True, "Card"],
-        "Error: draw can't change the object, because every change draws it again. Do it in another fn.",
+        "Error: draw can't change the object, because every change draws it again. Do it in another func.",
     ]
 
 
 def test_the_ui_library_only_adds_what_is_used():
-    small = compile_source("client fn main() { show(1) }")[1]
+    small = compile_source("func frontend() { show(1) }")[1]
     assert "ui." not in small
-    text = compile_source('import naga ui\nclient fn main() { let w = ui.Window("a") w.add(ui.Text("b")) w.open() }')[1]
+    text = compile_source('import naga ui\nfunc frontend() { let w = ui.Window("a") w.add(ui.Text("b")) w.open() }')[1]
     assert '"ui.Text"' in text and "ui.LineChart" not in text
 
 
@@ -322,11 +326,11 @@ def rows_program(folder):
     (folder / "t.csv").write_text(CSV, encoding="utf-8", newline="")
     (folder / "empty.csv").write_text("", encoding="utf-8")
     path = json.dumps(str(folder / "t.csv")), json.dumps(str(folder / "empty.csv"))
-    return f"import naga files\nserver fn rows() {{ return [files.rows({path[0]}), files.rows({path[1]})] }}"
+    return f"import naga files\nserver func rows() {{ return [files.rows({path[0]}), files.rows({path[1]})] }}"
 
 
 def test_rows(tmp_path):
-    assert call_server(compile_source(rows_program(tmp_path) + "\nserver fn main() { }")[0], [("rows", [])]) == [["ok", [ROWS, []]]]
+    assert call_server(compile_source(rows_program(tmp_path) + "\nfunc backend() { }")[0], [("rows", [])]) == [["ok", [ROWS, []]]]
 
 
 @needs_go
@@ -345,7 +349,7 @@ def test_new_projects(naga, tmp_path):
         assert not problems and 'cd "my ' + kind in out
         project = tmp_path / ("my " + kind)
         assert (project / "naga.json").exists() and (project / "README.md").read_text(encoding="utf-8").startswith("# my " + kind)
-        assert "main_" in run(naga, "js", "app.naga", folder=project)[0]
+        assert "frontend_" in run(naga, "js", "app.naga", folder=project)[0]
     assert "already exists" in run(naga, "new", "my app", folder=tmp_path)[1]
     out, problems = run(naga, "run", folder=tmp_path / "my terminal", text="Ana\n")
     assert "Hello Ana! You were here 1 time." in out, problems
@@ -362,9 +366,9 @@ def test_new_projects(naga, tmp_path):
 @needs_go
 def test_which_program(naga, tmp_path):
     assert "no .naga file" in run(naga, "run", folder=tmp_path)[1]
-    (tmp_path / "one.naga").write_text('server fn main() { print("one") }', encoding="utf-8")
+    (tmp_path / "one.naga").write_text('func backend() { print("one") }', encoding="utf-8")
     assert run(naga, "run", folder=tmp_path)[0].strip() == "one"
-    (tmp_path / "two.naga").write_text('server fn main() { print("two") }', encoding="utf-8")
+    (tmp_path / "two.naga").write_text('func backend() { print("two") }', encoding="utf-8")
     assert "say which" in run(naga, "run", folder=tmp_path)[1]
-    (tmp_path / "app.naga").write_text('server fn main() { print("app") }', encoding="utf-8")
+    (tmp_path / "app.naga").write_text('func backend() { print("app") }', encoding="utf-8")
     assert run(naga, "run", folder=tmp_path)[0].strip() == "app"

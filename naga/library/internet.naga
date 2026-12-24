@@ -2,7 +2,7 @@
 import naga json
 import python urllib.request as request
 
-server fn _open(url, text, headers) {
+server func _open(url, text, headers) {
     if not (url.startswith("https://") or url.startswith("http://")) {
         fail("a web address starts with https://")
     }
@@ -10,7 +10,7 @@ server fn _open(url, text, headers) {
 }
 
 # text is what to send, or null to only read the page
-server fn _fetch(url, text, headers) {
+server func _fetch(url, text, headers) {
     let data = null
     if text != null { data = text.encode("utf-8") }
     let reply = request.urlopen(request.Request(url, data, headers), null, 30)
@@ -20,16 +20,16 @@ server fn _fetch(url, text, headers) {
 }
 
 # The text of a page
-server fn get(url: str) {
+server func get(url: str) {
     return _open(url, null, {"User-Agent": "naga"})
 }
 
 # The lists and dictionaries that a web service answers with
-server fn get_json(url: str) {
+server func get_json(url: str) {
     return json.read(get(url))
 }
 
-server fn post_json(url: str, data) {
+server func post_json(url: str, data) {
     let headers = {"User-Agent": "naga", "Content-Type": "application/json"}
     return json.read(_open(url, json.write(data), headers))
 }

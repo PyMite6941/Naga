@@ -303,6 +303,6 @@ class Renamer:
             raise NagaError(
                 line,
                 f"{box[2]}.{key} can't be used from the page, because a visitor could change what it's given.\n"
-                "Put it in a server fn of your own, and call that.",
+                "Put it in a func in the backend, and call that.",
             )
         return node("name", line, f"{library}.{key}")

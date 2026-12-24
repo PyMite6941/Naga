@@ -2,37 +2,39 @@
 import python json
 import python pathlib
 
-server fn load() {
-    let file = pathlib.Path("todo.json")
-    if not file.exists() { return [] }
-    return json.loads(file.read_text("utf-8"))
+func backend() {
+    func load() {
+        let file = pathlib.Path("todo.json")
+        if not file.exists() { return [] }
+        return json.loads(file.read_text("utf-8"))
+    }
+
+    func save(tasks) {
+        pathlib.Path("todo.json").write_text(json.dumps(tasks), "utf-8")
+    }
 }
 
-server fn save(tasks) {
-    pathlib.Path("todo.json").write_text(json.dumps(tasks), "utf-8")
-}
-
-client fn main() {
+func frontend() {
     draw()
-}
 
-client fn draw() {
-    clear()
-    let tasks = load()
-    if not tasks { show("Nothing to do!") }
-    for task in tasks { show("- " + task) }
+    func draw() {
+        clear()
+        let tasks = load()
+        if not tasks { show("Nothing to do!") }
+        for task in tasks { show("- " + task) }
 
-    let box = input("New task")
-    button("Add", add, box)
-    button("Clear all", clear_all)
-}
+        let box = input("New task")
+        button("Add", add, box)
+        button("Clear all", clear_all)
+    }
 
-client fn add(box) {
-    if value(box) { save(load() + [value(box)]) }
-    draw()
-}
+    func add(box) {
+        if value(box) { save(load() + [value(box)]) }
+        draw()
+    }
 
-client fn clear_all() {
-    save([])
-    draw()
+    func clear_all() {
+        save([])
+        draw()
+    }
 }

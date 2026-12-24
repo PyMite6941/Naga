@@ -23,13 +23,13 @@ def write(path, text):
 
 
 def test_a_terminal_program(folder, capsys):
-    write(folder / "a.naga", "import python sys\nserver fn main() { print(sys.argv[1:]) }")
+    write(folder / "a.naga", "import python sys\nfunc backend() { print(sys.argv[1:]) }")
     assert main(["a.naga", "x", "--port", "1", "--", "--force"]) == 0
     assert capsys.readouterr().out == '["x", "--force"]\n'
 
 
 def test_an_error_in_a_terminal_program(folder):
-    write(folder / "a.naga", "server fn main() { fail('oh no') }")
+    write(folder / "a.naga", "func backend() { fail('oh no') }")
     with pytest.raises(SystemExit, match="error: oh no"):
         main(["a.naga"])
 
@@ -39,22 +39,22 @@ def test_changes_are_noticed(folder, capsys):
         main(["run", "a.naga"])
         return capsys.readouterr().out.strip()
 
-    write(folder / "a.naga", "import naga lib\nserver fn main() { print(lib.f()) }")
-    write(folder / "naga_env/libraries/lib.naga", "server fn f() { return 1 }")
+    write(folder / "a.naga", "import naga lib\nfunc backend() { print(lib.f()) }")
+    write(folder / "naga_env/libraries/lib.naga", "server func f() { return 1 }")
     assert (run(), run()) == ("1", "1")
-    write(folder / "naga_env/libraries/lib.naga", "server fn f() { return 2 }")
+    write(folder / "naga_env/libraries/lib.naga", "server func f() { return 2 }")
     assert run() == "2"
     # A library next to the program is used first
-    write(folder / "lib.naga", "server fn f() { return 3 }")
+    write(folder / "lib.naga", "server func f() { return 3 }")
     assert run() == "3"
     (folder / "lib.naga").unlink()
     assert run() == "2"
-    write(folder / "a.naga", "server fn main() { print(4) }")
+    write(folder / "a.naga", "func backend() { print(4) }")
     assert run() == "4"
 
 
 def test_a_broken_cache_is_ignored(folder, capsys):
-    write(folder / "a.naga", "server fn main() { print(4) }")
+    write(folder / "a.naga", "func backend() { print(4) }")
     main(["a.naga"])
     (folder / "build/a/cache").write_bytes(b"nonsense")
     assert main(["a.naga"]) == 0
@@ -89,7 +89,7 @@ def test_settings_come_from_env_file(folder, monkeypatch):
     ],
 )
 def test_mistakes(folder, capsys, words, message):
-    write(folder / "a.naga", "server fn main() { }")
+    write(folder / "a.naga", "func backend() { }")
     assert main(words) == 1
     assert message in capsys.readouterr().err
     assert not (folder / "naga_env").exists()
@@ -106,7 +106,7 @@ def test_npm_packages_from_the_environment(folder):
     write(folder / "naga_env/web/packages.txt", "@a/b\n@a/b@1.2.0\n")
     write(folder / "naga_env/web/@a__b.js", "export default 1")
     lines = 'import js "@a/b" as x\nimport js "@a/b@1.2.0" as y\nimport js "@a/b@2.0.0" as z\n'
-    write(folder / "a.naga", lines + "client fn main() { }")
+    write(folder / "a.naga", lines + "func frontend() { }")
     out = prepare("a.naga")[2]
     text = (folder / "build/a/client.js").read_text(encoding="utf-8")
     assert text.count('from "/packages/@a__b.js"') == 2 and 'from "https://esm.sh/@a/b@2.0.0"' in text
@@ -122,7 +122,7 @@ def test_an_environment(folder, capsys):
         [env.venv_python(), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], capture_output=True, text=True
     )
     write(folder / packages.stdout.strip() / "only_here.py", "x = 'found it'")
-    write(folder / "a.naga", "import python only_here\nserver fn main() { print(only_here.x) }")
+    write(folder / "a.naga", "import python only_here\nfunc backend() { print(only_here.x) }")
     capsys.readouterr()
     assert main(["a.naga"]) == 0
     assert capsys.readouterr().out == "found it\n"

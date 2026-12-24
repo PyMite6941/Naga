@@ -6,6 +6,7 @@
 #   ["r", number]                                one that was already in this message
 #   ["o", id]   something that stays here        ["f", id]   a Naga function        ["n", "nan"]   an odd number
 import importlib
+import importlib.util
 import json
 import os
 import socket
@@ -178,8 +179,22 @@ def next_item(steps):
     return []
 
 
+# The packages that people know by another name than the one on PyPI
+ON_PYPI = {"PIL": "pillow", "cv2": "opencv-python", "sklearn": "scikit-learn", "bs4": "beautifulsoup4", "yaml": "pyyaml", "dotenv": "python-dotenv"}
+
+
+def load(name):
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as problem:
+        missing = (problem.name or name).split(".")[0]
+        if importlib.util.find_spec(missing):
+            raise ImportError(f"the Python package {missing} doesn't have {problem.name}") from None
+        raise ImportError(f"there is no Python package called '{missing}' here. Add it with: naga add python {ON_PYPI.get(missing, missing)}") from None
+
+
 WORK = {
-    "import": lambda name: importlib.import_module(name),
+    "import": load,
     "help": lambda name, *a: HELP[name](*a),
     "call": lambda name, function, *a: function(*a),
     "method": lambda name, box, *a: getattr(box, name)(*a),

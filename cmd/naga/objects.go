@@ -95,8 +95,8 @@ func (p *Program) defineClasses(classes []*Item) {
 			for _, name := range method.parameters {
 				c.slot(name)
 			}
-			fn := &Func{name: method.name, parameters: len(method.parameters), body: c.block(method.body)}
-			fn.slots = len(c.slots)
+			fn := &Func{name: item.name + "." + method.name, word: method.name, file: item.file, parameters: len(method.parameters), body: c.block(method.body)}
+			fn.slots, fn.names = len(c.slots), c.slots
 			made.methods[method.name] = fn
 		}
 	}
@@ -137,7 +137,7 @@ func (th *Thread) make(made *Class, values []Value) Value {
 
 func (th *Thread) callOn(self Value, fn *Func, values []Value) Value {
 	if fn.parameters != len(values) {
-		fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+		fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
 	}
 	f := th.enter(fn.slots)
 	f.v[0] = self
@@ -175,8 +175,8 @@ const objectMark = "naga class"
 
 func writeObject(th *Thread, out []byte, o *Object, depth int) []byte {
 	if o.class.side != "both" && !th.saving {
-		fail(fmt.Sprintf("'%s' is a %s class, so its objects can't be sent. Without the word '%s', a class works on both sides.",
-			o.class.name, o.class.side, o.class.side))
+		fail(fmt.Sprintf("'%s' belongs to %s, so its objects can't be sent. A class outside func frontend() and func backend() works on both sides.",
+			o.class.name, places[o.class.side]))
 	}
 	out = quote(append(quote(append(out, '{'), objectMark), ": "...), o.class.name)
 	for i, name := range o.class.fields {
@@ -232,10 +232,10 @@ func (p *Parser) isClass() bool {
 
 func (p *Parser) class(side string, line int) *Item {
 	p.next()
-	item := &Item{kind: iClass, line: line, side: side, name: p.needName("a class name")}
+	item := &Item{kind: iClass, line: near(line, p.now.at), side: side, name: p.needName("a class name")}
 	if p.now.kind == tName && p.now.text == "extends" {
 		p.next()
-		item.base = &Node{kind: nName, line: p.now.line, depth: 1}
+		item.base = &Node{kind: nName, line: p.now.at, depth: 1}
 		item.base.text = p.needName("a class name")
 		if p.take(".") {
 			item.base = sized(&Node{kind: nAttr, line: item.base.line, a: item.base, text: p.needName("a class name")})
@@ -243,22 +243,24 @@ func (p *Parser) class(side string, line int) *Item {
 	}
 	opening := p.need("{", "to start the class")
 	for !p.take("}") {
-		start := p.now.line
+		start := p.now.at
 		switch {
 		case p.now.kind == tEnd:
-			mistake(opening.line, "this '{' is never closed. Add a '}'.")
+			mistake(opening.at, "this '{' is never closed. Add a '}'.")
 		case p.take("let"):
-			field := &Node{kind: nLet, line: start, text: p.needName("a variable name")}
+			field := &Node{kind: nLet, line: near(start, p.now.at), text: p.needName("a variable name")}
 			if p.take("=") {
 				field.a = p.expr()
 			}
 			item.fields = append(item.fields, field)
-		case p.take("fn"):
-			method := &Item{kind: iFn, line: start, side: side, name: p.needName("a function name")}
+		case p.isFunc():
+			p.next()
+			at := near(start, p.now.at)
+			method := &Item{kind: iFn, line: at, side: side, name: p.needName("a function name")}
 			p.inputs(method)
 			item.methods = append(item.methods, method)
 		default:
-			mistake(start, "a class only has 'let' and 'fn' in it, but found %s.", p.found())
+			mistake(start, "a class only has 'let' and 'func' in it, but found %s.", p.found())
 		}
 	}
 	return item
@@ -309,7 +311,7 @@ func (c *Checker) shape(item *Item) {
 			seen[wanted] = true
 		}
 		if above := c.above(item); above.side != "both" && above.side != item.side {
-			mistake(item.base.line, "'%s' is a %s class, so write: %s class %s", above.name, above.side, above.side, item.name)
+			mistake(item.base.line, "'%s' belongs to %s, so '%s' has to be in %s too.", above.name, places[above.side], item.name, places[above.side])
 		}
 	}
 	seen := map[string]int{}
@@ -329,7 +331,7 @@ func (c *Checker) shape(item *Item) {
 			mistake(line, "'%s' means something else in Python or JavaScript. Pick another name.", word)
 		}
 		if seen[word] != 0 {
-			mistake(line, "'%s' was already created on line %d. Pick another name.", word, seen[word])
+			problem(line, "'%s' was already created on line %d. Pick another name.", word, lineOf(seen[word])).note(seen[word], "the first one").stop()
 		}
 		seen[word] = line
 	})
@@ -360,8 +362,8 @@ func (c *Checker) class(item *Item) {
 	}
 	for _, method := range item.methods {
 		c.scopes = []map[string]int{{"self": method.line}}
-		for _, name := range method.parameters {
-			c.create(name, method.line)
+		for i, name := range method.parameters {
+			c.create(name, method.parameterAt(i))
 		}
 		c.drawing = method.name == "draw" && c.side == "client"
 		c.block(method.body, "", 0)
@@ -397,8 +399,8 @@ func (c *Checker) canMake(item *Item, line int) {
 	if c.side == "both" {
 		c.cannotShare(item.name, line)
 	}
-	mistake(line, "'%s' is a %s class, so a %s fn can't use it. Without the word '%s', a class works on both sides.",
-		item.name, item.side, c.side, item.side)
+	mistake(line, "'%s' belongs to %s, so %s can't use it. A class outside func frontend() and func backend() works on both sides.",
+		item.name, places[item.side], places[c.side])
 }
 
 // Checks how many values an object is made with
@@ -419,7 +421,7 @@ func (c *Checker) makes(item *Item, line, amount int) {
 		if len(names) > 0 {
 			has = " (" + strings.Join(names, ", ") + ")"
 		}
-		mistake(line, "'%s' needs %s%s, but got %d.", item.name, wanted, has, amount)
+		problem(line, "'%s' needs %s%s, but got %d.", item.name, wanted, has, amount).noteIn(item, "made here").stop()
 	}
 }
 
@@ -443,18 +445,18 @@ func (c *Checker) ownMethod(n *Node, line, amount int, thing string) {
 	item := c.inside
 	if c.ofSelf(n) == "super" {
 		if _, method := c.member(c.above(item), n.text); method == nil {
-			mistake(line, "'%s' doesn't extend a class with a fn called '%s'.", item.name, n.text)
+			mistake(line, "'%s' doesn't extend a class with a func called '%s'.", item.name, n.text)
 		}
 		item = c.above(item)
 	}
 	if _, method := c.member(item, n.text); method != nil && len(method.parameters) != amount {
-		mistake(line, "'%s' needs %s, but got %d.", n.text, count(len(method.parameters), thing), amount)
+		problem(line, "'%s' needs %s, but got %d.", n.text, count(len(method.parameters), thing), amount).noteIn(method, "made here").stop()
 	}
 }
 
 func (c *Checker) cannotShare(name string, line int) {
 	mistake(line, "a class for both sides can't use '%s', because it can only use its own values and other classes "+
-		"for both sides. Pass the value in, or write 'server class' or 'client class'.", name)
+		"for both sides. Pass the value in, or move the class into func frontend() or func backend().", name)
 }
 
 // The JavaScript writer
@@ -500,8 +502,12 @@ func (w *jsWriter) class(item *Item) string {
 		add("        const self_ = this;")
 		w.temporary = 0
 		w.out.Reset()
+		w.marks = w.marks[:0]
 		w.block(method.body, "        ")
 		out.WriteString(w.temporaries("        "))
+		if item.file == "" {
+			w.keepMarks(strings.Count(out.String(), "\n"))
+		}
 		out.WriteString(w.out.String())
 		add("        return null;")
 		add("    }")
