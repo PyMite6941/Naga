@@ -65,7 +65,7 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 				linker.packed = map[string]string{}
 			}
 		}
-		own := linker.link(parse(app.Source), "")
+		own := linker.link(parse(app.Source, false), "")
 		check(linker.combine(own, false), true)
 		tree = linker.combine(own, true)
 	})

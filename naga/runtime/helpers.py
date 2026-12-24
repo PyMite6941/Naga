@@ -355,6 +355,160 @@ def _push(box, x):
     box.append(x)
 
 
+def _parts(x, amount):
+    # let a, b = pair
+    if _single(x):
+        raise TypeError(f"only a list can be split into {amount} names")
+    parts = list(_iter(x))
+    if len(parts) != amount:
+        raise ValueError(f"there are {amount} names, but {len(parts)} value{'' if len(parts) == 1 else 's'}")
+    return parts
+
+
+def _apart(x, amount):
+    return [_parts(item, amount) for item in _iter(x)]
+
+
+# The other built-in functions. Things from packages go to Python's own
+
+
+def _best(word, python, given, better):
+    if len(given) == 1:
+        if _foreign(given[0]):
+            return python(given[0])
+        if _single(given[0]):
+            raise TypeError(f"{word} needs a list, or more than one value")
+        given = list(_iter(given[0]))
+    if not given:
+        raise ValueError(f"{word} needs at least one value")
+    best = given[0]
+    for x in given[1:]:
+        if better(x, best):
+            best = x
+    return best
+
+
+def _max(*given):
+    return _best("max", max, given, lambda x, best: _before(best, x))
+
+
+def _min(*given):
+    return _best("min", min, given, _before)
+
+
+def _sum(x):
+    if _foreign(x):
+        return sum(x)
+    total = 0
+    for item in _iter(x):
+        if not (_num(item) or _foreign(item)):
+            raise TypeError("sum needs a list of numbers")
+        total += item
+    return total
+
+
+def _abs(x):
+    if _num(x) or _foreign(x):
+        return abs(x)
+    raise TypeError("abs needs a number")
+
+
+def _round(x, digits=0):
+    if not (_whole(digits) and -15 <= digits <= 15):
+        raise ValueError("round needs a whole number from -15 to 15 for the digits")
+    if _foreign(x):
+        return round(x, int(digits))
+    if not _num(x):
+        raise TypeError("round needs a number")
+    return round(x, int(digits)) + 0
+
+
+def _before(a, b):
+    # Like <, but lists work too: the first items that differ decide
+    if type(a) is list and type(b) is list:
+        for x, y in zip(a, b):
+            if not _equal(x, y):
+                return _before(x, y)
+        return len(a) < len(b)
+    return bool(_less(a, b))
+
+
+def _sorted(x):
+    items = list(_iter(x))
+    if all(type(item) is str for item in items) or all(_num(item) for item in items) or _foreign(x):
+        return sorted(items)
+    import functools
+
+    return sorted(items, key=functools.cmp_to_key(lambda a, b: -1 if _before(a, b) else int(_before(b, a))))
+
+
+def _reversed(x):
+    return list(_iter(x))[::-1]
+
+
+def _enumerate(x, start=0):
+    if not _whole(start):
+        raise TypeError("enumerate needs a whole number to start at")
+    return [[i, item] for i, item in enumerate(_iter(x), int(start))]
+
+
+def _zip(*lists):
+    return [list(items) for items in zip(*map(_iter, lists))]
+
+
+def _list(x):
+    return list(_iter(x))
+
+
+def _any(x):
+    return any(map(bool, _iter(x)))
+
+
+def _all(x):
+    return all(map(bool, _iter(x)))
+
+
+def _int(x):
+    if type(x) is str:
+        import re
+
+        if not re.fullmatch(r"[+-]?[0-9]+", x.strip()):
+            raise ValueError(f"{_inside(x)} isn't a whole number")
+        x = int(x.strip()) if len(x) < 300 else float("inf")
+    elif _foreign(x):
+        return int(x)
+    elif not _num(x):
+        raise TypeError("int needs text or a number")
+    if x != x or abs(x) == float("inf"):
+        raise ValueError("this number is too big for int")
+    # Bigger ones aren't exact on the page either
+    return int(x) if abs(x) < 2**53 else float(x)
+
+
+def _float(x):
+    if type(x) is str:
+        import re
+
+        if not re.fullmatch(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?", x.strip()):
+            raise ValueError(f"{_inside(x)} isn't a number")
+        return float(x)
+    if _foreign(x):
+        return float(x)
+    if not _num(x):
+        raise TypeError("float needs text or a number")
+    return x
+
+
+def _input(question=""):
+    text = _str(question)
+    _sys.stdout.write(_painted(text) if "\x1b" in text else text)
+    _sys.stdout.flush()
+    line = _sys.stdin.readline()
+    if not line:
+        raise EOFError("there is nothing more to read")
+    return line.rstrip("\r\n")
+
+
 def _number_text(x):
     # Writes numbers the way JavaScript does: 2 and not 2.0
     if type(x) is int:
@@ -420,7 +574,19 @@ def _need_type(x, kind, name):
         raise TypeError(f"'{name}' has to be a {kind}, but it got {found}")
 
 
+# JavaScript's names, and what to write instead
+_HABITS = {
+    "push": ".append(x)", "length": "len(x)", "size": "len(x)", "toUpperCase": ".upper()", "toLowerCase": ".lower()", "trim": ".strip()",
+    "includes": "in, like this: x in list", "indexOf": ".index(x)", "startsWith": ".startswith(x)", "endsWith": ".endswith(x)",
+    "concat": "+", "slice": "[ ], like this: list[1:3]", "substring": "[ ], like this: text[1:3]", "shift": ".pop(0)",
+    "unshift": ".insert(0, x)", "map": "a list like this: [x * 2 for x in list]", "filter": "a list like this: [x for x in list if x > 1]",
+    "forEach": "a loop: for x in list { }",
+}  # fmt: skip
+
+
 def _message(error):
+    if isinstance(error, AttributeError) and type(error.obj) in (str, list, dict) and error.name in _HABITS:
+        return f".{error.name} doesn't exist here. Use {_HABITS[error.name]}"
     return str(error) or type(error).__name__
 
 
@@ -494,8 +660,8 @@ def _run_main(main):
         _sys.exit(f"error: {_message(error)}")
 
 
-def _print(x):
-    text = _str(x)
+def _print(*given):
+    text = " ".join(map(_str, given))
     print(_painted(text) if "\x1b" in text else text, flush=True)
 
 

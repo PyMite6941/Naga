@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 const help = `Naga: one language for the whole web app
 
 naga new myapp              make a folder with everything to start an app.
-                            Other kinds: naga new myapp ai (or python, or terminal)
+                            Other kinds: naga new myapp ai (or python, data, terminal)
 naga run                    run the program in this folder
 naga run --window           the same, with the page in a window of its own
 naga app.naga               run any program

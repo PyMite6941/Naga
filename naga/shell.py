@@ -41,7 +41,7 @@ class Shell:
 
     def read(self, text, last=False):
         """Splits what was typed into (tree part, is it a statement). last means no more lines are coming."""
-        parser = Parser(lex(text))
+        parser = Parser(lex(text), self.top)
         parts = []
         try:
             while parser.now.kind != "end":
@@ -55,19 +55,19 @@ class Shell:
                     parts.append((parser.class_("both", parser.now.line), False))
                 elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
                     parser.next()  # with no page, it's the same as let
-                    parts.append((parser.statement(), True))
+                    parts += [(item, True) for item in parser.statement()]
                 elif parser.is_at("server", "client"):
                     side = parser.next()
                     if side.text == "client":
                         raise NagaError(side.line, "the shell has no page, so client code needs a .naga file.")
                     if parser.is_at("let"):
-                        parts.append((parser.statement(), True))
+                        parts += [(item, True) for item in parser.statement()]
                     elif parser.is_class():
                         parts.append((parser.class_(side.text, side.line), False))
                     else:
                         parts.append((parser.function(side), False))
                 else:
-                    parts.append((parser.statement(), True))
+                    parts += [(item, True) for item in parser.statement()]
         except NagaError:
             if parser.now.kind == "end" and not last:
                 raise Unfinished from None

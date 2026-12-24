@@ -124,6 +124,6 @@ These are two counters, and each one counts for itself. Many changes right after
 
 `draw` can't change its own object or call a server fn, because it runs again and again.
 
-In a client fn, lists have JavaScript's own functions, like `list.reverse()`. Naga doesn't notice those by themselves. Use `push`, `list[0] = x`, or give the variable a new list.
+Changes inside a list or a dictionary count too: `self.items.append(x)`, `self.items[0] = x` and `self.items.sort()` all draw it again.
 
 Next: [build an app from ready-made objects](ui.md), like windows, tables and charts.

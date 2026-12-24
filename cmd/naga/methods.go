@@ -11,6 +11,15 @@ import (
 
 type Method func(th *Thread, box Value, a []Value) Value
 
+// JavaScript's names, and what to write instead
+var methodHabits = map[string]string{
+	"push": ".append(x)", "length": "len(x)", "size": "len(x)", "toUpperCase": ".upper()", "toLowerCase": ".lower()", "trim": ".strip()",
+	"includes": "in, like this: x in list", "indexOf": ".index(x)", "startsWith": ".startswith(x)", "endsWith": ".endswith(x)",
+	"concat": "+", "slice": "[ ], like this: list[1:3]", "substring": "[ ], like this: text[1:3]", "shift": ".pop(0)",
+	"unshift": ".insert(0, x)", "map": "a list like this: [x * 2 for x in list]", "filter": "a list like this: [x for x in list if x > 1]",
+	"forEach": "a loop: for x in list { }",
+}
+
 func findMethod(box Value, name string) Method {
 	var method Method
 	switch box.p.(type) {
@@ -22,6 +31,9 @@ func findMethod(box Value, name string) Method {
 		method = dictMethods[name]
 	}
 	if method == nil {
+		if fix := methodHabits[name]; fix != "" {
+			fail("." + name + " doesn't exist here. Use " + fix)
+		}
 		fail("." + name + " doesn't exist here")
 	}
 	return method

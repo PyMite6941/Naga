@@ -1,6 +1,8 @@
 # Stage 2: tokens -> tree
 # One function per grammar rule in COMPILER.md. Every node is (kind, line, ...)
+from naga.builtins import SPARE
 from naga.errors import NagaError
+from naga.lexer import FORMAT_HELP
 
 # Python refuses very deeply nested brackets, so Naga stops well before that
 MAX_DEPTH = 80
@@ -15,10 +17,10 @@ LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "
 
 # Words from Python and JavaScript, and what to write instead
 HABITS = {
-    "def": "'server fn' or 'client fn'",
-    "function": "'server fn' or 'client fn'",
+    "def": "'fn'",
+    "function": "'fn'",
     "except": "'catch'",
-    "async": "'server fn' or 'client fn'. Naga waits for you",
+    "async": "'fn'. Naga waits for you",
     "const": "'let'",
     "var": "'let'",
     "from": "'import python package' and then package.name",
@@ -51,12 +53,43 @@ def node(kind, line, *parts):
     return result
 
 
-def parse(tokens):
-    return Parser(tokens).program()
+def parse(tokens, library=False):
+    return Parser(tokens).program(library)
+
+
+def names_at_top(tokens):
+    """What the file creates outside its functions. Known before parsing, because a fn can use one that comes later."""
+    found, depth = set(), 0
+    for i, token in enumerate(tokens):
+        if token.kind == "symbol" and token.text in "{}":
+            depth += 1 if token.text == "{" else -1
+        elif token.kind == "name" and depth == 0 and i > 0:
+            last, older = tokens[i - 1].text, tokens[i - 2].text if i > 1 else ""
+            if last in ("fn", "class", "as") or last == "let" and older in ("server", "client", "live", "saved"):
+                found.add(token.text)
+            elif older == "import" and last in ("naga", "python"):
+                found.add(token.text)
+    return found
+
+
+# Using one of these means that the program has a page
+PAGE_ONLY = ("show", "button", "value", "clear")
+
+
+def uses_page(item, names):
+    if not isinstance(item, (tuple, list)):
+        return False
+    if len(item) > 2 and (item[0] in ("tag", "live") or item[0] == "name" and item[2] in names):
+        return True
+    return any(uses_page(part, names) for part in item)
 
 
 class Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, known=()):
+        self.top = names_at_top(tokens) | set(known)
+        self.scopes = [set()]  # the variables that exist here
+        self.free = []  # every name that was used, but isn't one of those
+        self.hidden = 0
         self.tokens = tokens
         self.position = 0
         self.now = tokens[0]
@@ -120,9 +153,11 @@ class Parser:
 
     # Programs
 
-    def program(self):
+    def program(self, library=False):
         imports, functions, shared, classes = [], [], [], []
+        loose, outside = [], set()  # the code outside functions, and its variables
         while self.now.kind != "end":
+            self.scopes = [set()]
             if self.is_at("import"):
                 imports.append(self.import_())
             elif self.is_word("live", "let") or self.is_word("saved", "let"):
@@ -135,6 +170,10 @@ class Parser:
                 classes.append(self.class_("both", self.now.line))
             elif self.now.kind == "name" and self.now.text == "private":
                 imports.append(("private", self.next().line, "", " private"))
+            elif self.is_at("fn"):
+                functions.append(self.function(None))
+            elif self.now.kind == "name" and self.now.text == "every" and self.tokens[self.position + 1].kind == "num":
+                functions.append(self.every(None, len(functions) + 1))
             elif self.is_at("server", "client"):
                 side = self.next()
                 if self.now.kind == "name" and self.now.text == "every":
@@ -149,12 +188,39 @@ class Parser:
                 else:
                     functions.append(self.function(side))
             else:
-                self.check_habit()
-                raise NagaError(
-                    self.now.line,
-                    f"expected an import, 'server fn' or 'client fn', but found {self.found()}. "
-                    "All other code goes inside a function.",
-                )
+                used, self.free = self.free, []
+                self.scopes = [outside]
+                loose += self.statement()
+                self.free = used
+        return self.with_main(library, imports, functions, shared, classes, loose)
+
+    def with_main(self, library, imports, functions, shared, classes, loose):
+        """Turns the code outside functions into main, and gives every fn without a side the side of main."""
+        plain = [item for item in functions if item[2] is None]
+        if library and (loose or plain):
+            if loose:
+                raise NagaError(loose[0][1], "a file that's imported can only have functions, classes and 'server let' or 'client let'.")
+            raise NagaError(plain[0][1], "in a file that's imported, write 'server fn' or 'client fn'.")
+        main = next((item for item in functions if item[3] == "main"), None)
+        if main and loose:
+            if len(loose) > 1 or loose[0][0] != "expr" or loose[0][2][0] != "call" or loose[0][2][2:] != (("name", loose[0][1], "main"), []):
+                raise NagaError(loose[0][1], "this program has a main, so other code goes inside it, or inside another fn.")
+            loose = []  # main() at the end, like in Python. It runs by itself
+        side = main and main[2]
+        if side is None:
+            names = {*PAGE_ONLY, *(item[3] for item in imports if item[0] == "import_js" or item[0] == "import_naga" and item[2] in ("ui", "window"))}
+            page = any(item[2] == "client" for part in (functions, shared, classes) for item in part)
+            side = "client" if page or uses_page([loose, *(item[5] for item in plain)], names) else "server"
+        functions = [item if item[2] else (*item[:2], side, *item[3:]) for item in functions]
+        if loose:
+            used, made = set(self.free), set()
+            for i, item in enumerate(loose):
+                # A fn uses this variable, so it has to be a shared one. It still gets its value here
+                if item[0] == "let" and item[2] in used and item[2] not in made:
+                    made.add(item[2])
+                    shared.append(("shared", item[1], side, item[2], node("null", item[1])))
+                    loose[i] = ("assign", item[1], Node(("name", item[1], item[2])), item[3])
+            functions.append(("fn", loose[0][1], side, "main", [], loose))
         return ("program", 1, imports, functions, shared, classes)
 
     def import_(self):
@@ -188,17 +254,19 @@ class Parser:
         raise NagaError(line, "expected 'python', 'js' or 'naga' after import.")
 
     def function(self, side):
-        self.need("fn", f"after '{side.text}'")
+        line = side.line if side else self.now.line
+        self.need("fn", f"after '{side.text}'" if side else "")
         name = self.need_name("a function name")
-        return ("fn", side.line, side.text, name, *self.inputs())
+        return ("fn", line, side and side.text, name, *self.inputs())
 
     def inputs(self):
         # The parameters, and then the body with their types in front
         self.need("(", "after the function name")
         parameters, types = [], []
+        self.scopes = [set()]
         while not self.is_at(")"):
             line = self.now.line
-            parameters.append(self.need_name("a parameter name"))
+            parameters.append(self.new_name("a parameter name"))
             if self.take(":"):
                 kind = self.now.text
                 if kind not in TYPES:
@@ -231,6 +299,7 @@ class Parser:
                 raise NagaError(opening.line, "this '{' is never closed. Add a '}'.")
             if self.take("let"):
                 field = self.need_name("a variable name")
+                self.scopes = [set()]
                 fields.append(("field", start, field, self.expr() if self.take("=") else None))
             elif self.take("fn"):
                 methods.append(("fn", start, side, self.need_name("a function name"), *self.inputs()))
@@ -240,16 +309,17 @@ class Parser:
 
     def every(self, side, number):
         # Becomes a function that nothing can call by name, because of the dot
-        self.next()
-        seconds = self.now.text
+        line = self.next().line
+        seconds, word = self.now.text, f"{side.text} every" if side else "every"
         if self.now.kind != "num" or not 0.1 <= float(seconds) <= 1_000_000:
-            raise NagaError(self.now.line, f"say how many seconds, like: {side.text} every 5 {{ ... }}. The least is 0.1.")
+            raise NagaError(self.now.line, f"say how many seconds, like: {word} 5 {{ ... }}. The least is 0.1.")
         self.next()
-        return ("fn", side.line, side.text, f"every.{number}", [], [("every", side.line, seconds), *self.block()])
+        line = side.line if side else line
+        return ("fn", line, side and side.text, f"every.{number}", [], [("every", line, seconds), *self.block()])
 
     # Statements
 
-    def block(self):
+    def block(self, *names):
         if self.is_at(":"):
             raise NagaError(self.now.line, "blocks go inside { } instead of after a ':'.")
         opening = self.need("{", "to start a block")
@@ -257,27 +327,77 @@ class Parser:
         if self.blocks > MAX_BLOCKS:
             raise NagaError(opening.line, "too many blocks inside each other. Move some code into a function.")
         statements = []
+        self.scopes.append(set(names))
         while not self.is_at("}"):
             if self.now.kind == "end":
                 raise NagaError(opening.line, "this '{' is never closed. Add a '}'.")
-            statements.append(self.statement())
+            statements += self.statement()
         self.next()
+        self.scopes.pop()
         self.blocks -= 1
         return statements
 
+    def new_name(self, where):
+        name = self.need_name(where)
+        self.scopes[-1].add(name)
+        return name
+
+    def names(self, where):
+        """One name, or more with a comma between them."""
+        names = [self.need_name(where)]
+        while self.take(","):
+            names.append(self.need_name(where))
+        return names
+
+    def hide(self, word):
+        # A variable for the compiler. No program can write its name, because of the dot
+        self.hidden += 1
+        return f"{word}.{self.hidden}"
+
+    def take_apart(self, line, value, amount):
+        """Puts the parts of a value in a hidden variable. Gives back that statement, and code for each part."""
+        parts = Node(("name", line, self.hide("parts")))
+        call = node("call", line, Node(("name", line, ".parts")), [value, Node(("num", line, str(amount)))])
+        return ("let", line, parts[2], call), [node("index", line, parts, Node(("num", line, str(i)))) for i in range(amount)]
+
+    def listed(self):
+        """A value, or more with a comma between them. Those become a list, like a tuple in Python."""
+        line, value = self.now.line, self.expr()
+        if not self.continues(","):
+            return value
+        values = [value]
+        while self.continues(","):
+            self.next()
+            values.append(self.expr())
+        return node("list", line, values)
+
     def statement(self):
+        """Gives back a list, because a, b = b, a becomes more than one."""
+        line = self.now.line
+        if self.is_at("let"):
+            self.next()
+            names = self.names("a variable name")
+            self.need("=", f"after 'let {', '.join(names)}'")
+            value = self.expr() if len(names) == 1 else self.listed()
+            self.scopes[-1].update(names)
+            if len(names) == 1:
+                return [("let", line, names[0], value)]
+            first, parts = self.take_apart(line, value, len(names))
+            return [first, *(("let", line, name, part) for name, part in zip(names, parts))]
+        if self.is_at("fn"):
+            raise NagaError(line, "a function can't be inside something else. Move it to the top level.")
+        found = self.one_statement()
+        return found if type(found) is list else [found]
+
+    def one_statement(self):
         line = self.now.line
         self.check_habit()
         if self.is_word("live", "{"):
             self.next()
             return ("live", line, self.block())
-        if self.take("let"):
-            name = self.need_name("a variable name")
-            self.need("=", f"after 'let {name}'")
-            return ("let", line, name, self.expr())
         if self.take("return"):
             has_value = self.now.line == line and self.now.kind != "end" and not self.is_at("}")
-            return ("return", line, self.expr() if has_value else None)
+            return ("return", line, self.listed() if has_value else None)
         if self.take("yield"):
             return ("yield", line, self.expr())
         if self.is_at("if"):
@@ -285,20 +405,34 @@ class Parser:
         if self.take("while"):
             return ("while", line, self.expr(), self.block())
         if self.take("for"):
-            name = self.need_name("a variable name")
-            self.need("in", f"after 'for {name}'")
-            return ("for", line, name, self.expr(), self.block())
+            names = self.names("a variable name")
+            self.need("in", f"after 'for {', '.join(names)}'")
+            over = self.expr()
+            if len(names) == 1:
+                return ("for", line, names[0], over, self.block(*names))
+            item = self.hide("item")
+            first, parts = self.take_apart(line, Node(("name", line, item)), len(names))
+            return ("for", line, item, over, [first, *(("let", line, name, part) for name, part in zip(names, parts)), *self.block(*names)])
         if self.take("try"):
             body = self.block()
             self.need("catch", "after the try block")
             name = None if self.is_at("{") else self.need_name("a name for the error")
-            return ("try", line, body, name, self.block())
+            return ("try", line, body, name, self.block(name) if name else self.block())
         if self.take("break"):
             return ("break", line)
         if self.take("continue"):
             return ("continue", line)
 
         value = self.expr()
+        if self.continues(","):
+            targets = [value]
+            while self.take(","):
+                targets.append(self.expr())
+            self.need("=", "after these names")
+            if any(target[0] not in ("name", "index", "attr") for target in targets):
+                raise NagaError(line, "only variables or things like list[0] can go before '='.")
+            first, parts = self.take_apart(line, self.listed(), len(targets))
+            return [first, *(("assign", line, target, part) for target, part in zip(targets, parts))]
         if self.continues("="):
             if value[0] not in ("name", "index", "attr"):
                 raise NagaError(line, "only a variable or something like list[0] can go before '='.")
@@ -332,6 +466,17 @@ class Parser:
         if self.nesting > MAX_NESTING:
             raise NagaError(self.now.line, "too many brackets inside each other. Split it up using let.")
         result = self.binary(1)
+        if self.continues("if"):
+            before = self.position, self.now, self.last_line, len(self.free)
+            line = self.next().line
+            condition = self.binary(1)
+            if self.inside == 0 and self.is_at("{"):
+                # It was the next statement: n += 1 if n > 5 { break }
+                self.position, self.now, self.last_line, used = before
+                del self.free[used:]
+            else:
+                self.need("else", "after the condition, like this: 1 if ready else 2")
+                result = node("pick", line, condition, result, self.expr())
         self.nesting -= 1
         return result
 
@@ -428,7 +573,14 @@ class Parser:
         token = self.now
         if token.kind in ("num", "str", "name"):
             self.next()
-            return Node((token.kind, token.line, token.text))
+            text = token.text
+            if token.kind == "name" and not any(text in scope for scope in self.scopes):
+                self.free.append(text)
+                if text in SPARE and text not in self.top and self.continues("("):
+                    text = "." + text
+            return Node((token.kind, token.line, text))
+        if token.kind == "open":
+            return self.text()
         if self.take("true") or self.take("false"):
             return node("bool", token.line, token.text == "true")
         if self.take("null"):
@@ -442,12 +594,63 @@ class Parser:
         if token.kind == "tag":
             return self.tag()
         if self.take("["):
-            return node("list", token.line, self.values("]"))
+            return self.list(token.line)
         if self.take("{"):
             return self.dictionary(token.line)
         if self.is_at("//"):
             raise NagaError(token.line, "comments start with #. In Naga // divides and rounds down, like in Python.")
         raise NagaError(token.line, f"expected a value, but found {self.found()}.")
+
+    def text(self):
+        """f"hi {name}" is "hi " + str(name)."""
+        line = self.next().line
+        result = None
+        while self.now.kind != "shut":
+            if self.now.kind == "str":
+                part = self.atom()
+                if part[2] == "":
+                    continue
+            else:
+                at = self.next().line
+                self.inside += 1
+                value = self.expr()
+                if self.is_at(":"):
+                    raise NagaError(self.now.line, FORMAT_HELP)
+                self.need("}", "after the value")
+                self.inside -= 1
+                part = node("call", at, Node(("name", at, "str")), [value])
+            result = part if result is None else node("bin", line, "+", result, part)
+        self.next()
+        return result or Node(("str", line, ""))
+
+    def list(self, line):
+        """[1, 2], or [x * 2 for x in numbers if x > 1]."""
+        used = len(self.free)
+        self.inside += 1
+        items = [] if self.is_at("]") else [self.expr()]
+        if items and self.take("for"):
+            names = self.names("a variable name")
+            self.need("in", f"after 'for {', '.join(names)}'")
+            self.free[used:] = [name for name in self.free[used:] if name not in names]
+            over, test = self.binary(1), None
+            self.scopes.append(set(names))
+            if self.take("if"):
+                test = self.binary(1)
+            self.scopes.pop()
+            if self.is_at("for"):
+                raise NagaError(self.now.line, "a list can only have one 'for' in it. Use a normal loop with push.")
+            self.need("]", "at the end of the list")
+            self.inside -= 1
+            return node("comp", line, items[0], " ".join(names), over, test)
+        self.inside -= 1
+        if items and self.is_at(","):
+            self.next()
+            items += self.values("]")
+        else:
+            self.inside += 1
+            self.need("]", "at the end of the list")
+            self.inside -= 1
+        return node("list", line, items)
 
     def tag(self):
         """<name attribute="text" other={value}>text, {value} and other tags</name>. The lexer made sure that they're closed."""

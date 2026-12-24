@@ -100,7 +100,7 @@ func (l *Linker) library(name string, line int) *Library {
 	var tree *Tree
 	if err := guard(func() {
 		text = decode(name+".naga", []byte(text))
-		parsed := parse(text)
+		parsed := parse(text, true)
 		if l.private && !builtIn {
 			l.keepPrivate(parsed)
 		}
@@ -374,6 +374,12 @@ func (item *Item) stepAside(taken map[string]bool) *Item {
 		switch n.kind {
 		case nName, nLet, nFor, nTry, nType:
 			moved.text = free(n.text)
+		case nComp:
+			names := strings.Split(n.text, " ")
+			for i, name := range names {
+				names[i] = free(name)
+			}
+			moved.text = strings.Join(names, " ")
 		}
 		moved.a, moved.b, moved.c = visit(n.a), visit(n.b), visit(n.c)
 		moved.items, moved.other = all(n.items), all(n.other)
@@ -485,6 +491,10 @@ func (r *Renamer) visit(n *Node) *Node {
 		}
 	case nLet, nFor, nTry:
 		r.checkNew(n.text, n.line, true)
+	case nComp:
+		for _, name := range strings.Split(n.text, " ") {
+			r.checkNew(name, n.line, true)
+		}
 	}
 	result := *n
 	if n.kind == nName {

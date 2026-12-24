@@ -386,6 +386,24 @@ func (w *jsWriter) expr(n *Node) string {
 			parts[2] = w.expr(n.c)
 		}
 		return "_slice(" + strings.Join(parts, ", ") + ")"
+	case nPick:
+		test := w.condition(n.a)
+		return "(" + test + " ? " + w.expr(n.b) + " : " + w.expr(n.c) + ")"
+	case nComp:
+		names := strings.Split(n.text, " ")
+		for i, name := range names {
+			names[i] = mangle(name)
+		}
+		over, inputs := "_iter("+w.expr(n.b)+")", names[0]
+		if len(names) > 1 {
+			over = "_apart(" + strings.TrimSuffix(strings.TrimPrefix(over, "_iter("), ")") + ", " + strconv.Itoa(len(names)) + ")"
+			inputs = "[" + strings.Join(names, ", ") + "]"
+		}
+		test := ""
+		if n.c != nil {
+			test = "!" + w.condition(n.c) + " ? null : "
+		}
+		return "(await _gather(" + over + ", async (" + inputs + ") => " + test + "[" + w.expr(n.a) + "]))"
 	case nTag:
 		return w.tag(n)
 	case nHandler:
@@ -400,12 +418,11 @@ func (w *jsWriter) expr(n *Node) string {
 			if n.a.a.kind == nName && n.a.a.text == "super" {
 				return "(await super." + n.a.text + "(" + arguments + "))"
 			}
-			// Called directly on its box, so 'this' is right
-			return "(await (" + w.expr(n.a.a) + ")." + n.a.text + "(" + arguments + "))"
+			return "(await _run(" + w.expr(n.a.a) + ", " + quoteJS(n.a.text) + ", [" + arguments + "]))"
 		}
 		if n.a.kind == nName {
 			if _, found := builtins[n.a.text]; found {
-				return "_" + n.a.text + "(" + arguments + ")"
+				return "_" + strings.TrimPrefix(n.a.text, ".") + "(" + arguments + ")"
 			}
 			if w.classes[n.a.text] != nil {
 				return "(await _new(" + mangle(n.a.text) + ", [" + arguments + "]))"

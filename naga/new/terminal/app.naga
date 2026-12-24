@@ -8,17 +8,14 @@ class Visitor {
 
     fn greet() {
         self.visits += 1
-        return "Hello " + self.name + "! You were here " + str(self.visits) + " times."
+        return f"Hello {self.name}! You were here {self.visits} time{'' if self.visits == 1 else 's'}."
     }
 }
 
-server fn main() {
-    let words = system.words()
-    let name = ""
-    if words { name = words[0] } else { name = system.ask("What's your name? ") }
-    let seen = files.load("visits.json", {})
-    let visitor = Visitor(name, seen.get(name, 0))
-    print(visitor.greet())
-    seen[name] = visitor.visits
-    files.save("visits.json", seen)
-}
+let words = system.words()
+let name = words[0] if words else input("What's your name? ")
+let seen = files.load("visits.json", {})
+let visitor = Visitor(name, seen.get(name, 0))
+print(visitor.greet())
+seen[name] = visitor.visits
+files.save("visits.json", seen)

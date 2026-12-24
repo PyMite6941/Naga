@@ -28,11 +28,16 @@ The compiler only uses Python's standard library. It stops at the first mistake 
 |---|---|
 | `num` | `12`, `3.5` (a minus sign is a separate token) |
 | `str` | `"text"` or `'text'`, with `\"` `\'` `\\` `\n` `\t` allowed inside |
+| `open`, `str`, `shut` | text with values: `f"a {x}"`, `f'a {x}'` or `` `a ${x}` ``. Between the open and the shut are its pieces, and `{` value `}` |
 | `name` | a letter or `_`, then letters, digits or `_` |
 | `keyword` | `import python js as server client fn let return yield if elif else while for in break continue try catch and or not true false null` |
 | `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
 | `tag`, `attr`, `tagend`, `words`, `close` | the parts of `<p class="a">text</p>`: `p`, `class`, `>` or `/>`, `text`, `p` |
 | comment | `#` to the end of the line (thrown away, but the converters keep them) |
+
+**Text with values.** In `f" "`, `{{` and `}}` are normal braces. Text in `` ` ` `` can have more than one line, and `` \` `` and `\$`
+are allowed. The parser turns `f"hi {name}"` into `"hi " + str(name)`, so nothing after it knows the difference. A format like `{x:.2f}`
+is refused, with a hint to use `round`.
 
 **Colours.** `\[red]` and `\[\red]` in a text become what a terminal understands (`ESC[31m` and `ESC[39m`), so from
 there on it's normal text that can be joined, sent and saved. Closing goes back to the colour around it, if that's in the
@@ -51,13 +56,13 @@ and the page turns them into `<span>`s with a style from its own fixed list.
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = ("private" | import | shared | every | function | class)*
+program    = ("private" | import | shared | every | function | class | statement)*
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
 shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
-every      = ("server" | "client") "every" num block
-function   = ("server" | "client") "fn" name "(" parameters? ")" block
+every      = ("server" | "client")? "every" num block
+function   = ("server" | "client")? "fn" name "(" parameters? ")" block
 class      = ("server" | "client")? "class" name ("extends" name ("." name)?)? "{" (field | method)* "}"
 field      = "let" name ("=" expr)?
 method     = "fn" name "(" parameters? ")" block
@@ -65,19 +70,22 @@ parameters = name (":" type)? ("," name (":" type)?)*
 type       = "num" | "str" | "bool" | "list" | "dict"
 block      = "{" statement* "}"
 
-statement  = "let" name "=" expr
-           | "return" expr?
+statement  = "let" names "=" several
+           | "return" several?
            | "yield" expr
            | "if" expr block (("elif" | "else" "if") expr block)* ("else" block)?
            | "while" expr block
-           | "for" name "in" expr block
+           | "for" names "in" expr block
            | "try" block "catch" name? block
            | "break" | "continue"
            | target ("=" | "+=" | "-=" | "*=" | "/=") expr
+           | target ("," target)+ "=" several
            | expr
+names      = name ("," name)*
+several    = expr ("," expr)*
 target     = name | expr "[" expr "]" | expr "." word
 
-expr       = or
+expr       = or ("if" or "else" expr)?
 or         = and ("or" and)*
 and        = not ("and" not)*
 not        = "not" not | compare
@@ -87,7 +95,9 @@ multiply   = minus (("*" | "/" | "//" | "%") minus)*
 minus      = "-" minus | postfix
 postfix    = atom ( "(" arguments? ")" | "[" expr "]" | "[" expr? ":" expr? "]" | "." word )*
 atom       = num | str | "true" | "false" | "null" | name
-           | "(" expr ")" | "[" values? "]" | "{" pairs? "}" | tag
+           | "(" expr ")" | "[" values? "]" | "{" pairs? "}" | tag | text
+           | "[" expr "for" names "in" or ("if" or)? "]"
+text       = open (str | "{" expr "}")* shut
 arguments  = values | (values ",")? name "=" expr ("," name "=" expr)*
 tag        = "<" what attribute* ("/>" | ">" (words | "{" expr "}" | tag)* "</" what ">")
 attribute  = word ("=" (str | "{" expr "}"))?
@@ -96,7 +106,19 @@ pairs      = str ":" expr ("," str ":" expr)*
 
 **The new line rule.** There are no semicolons. A symbol that continues an expression has to be on the same line as
 what came before it, unless it's inside `( )`, `[ ]` or a dictionary. So `let a = b` followed by `(c)` on the next line
-is two statements. The value after `return` starts on the same line.
+is two statements. The value after `return` starts on the same line. `n += 1 if n > 5 { break }` is two statements as well,
+because `if` only belongs to the value when `else` comes after the condition.
+
+**Code outside functions** becomes `main`, in the order it's written. If the program has a `main`, it's a mistake (only `main()` is
+fine). A `let` out there that a function uses becomes a shared variable, and gets its value when that line runs. Any other one
+belongs to `main`.
+
+**A `fn` or `every` without a side** runs where `main` runs. Without a `main` that says so, the program has a page if something in it is
+a `client`, or if this code uses `show`, `button`, `value`, `clear`, a tag, a live block, a js import or the `ui` or `window` library.
+Otherwise it's a terminal program. A library has to write the side.
+
+**More than one name.** `let a, b = pair` becomes a hidden `let parts.1 = .parts(pair, 2)`, and one `let` for each name. A loop and
+`a, b = b, a` work the same way. The values are all worked out before anything changes. A wrong amount is an error.
 
 ## The tree
 
@@ -129,6 +151,8 @@ Every node is a tuple: its kind, its line, then its parts.
 | `call` | function, arguments |
 | `named` | name, value (the last arguments of a call, and the attributes of a tag) |
 | `tag` | name (or a `name` or `attr` node for a class), attributes, what's inside it |
+| `pick` | condition, yes, no (`yes if condition else no`) |
+| `comp` | value, names (one text, with spaces), list, condition or None |
 | `handler` | a function, or a call that runs later (the value of `onclick` and the others) |
 | `index` | box, key |
 | `slice` | box, start or None, stop or None |
@@ -138,6 +162,7 @@ Every node is a tuple: its kind, its line, then its parts.
 ## Names
 
 - `let` creates a variable until the end of its block. It can't reuse a name that is still visible, including imports, functions and built-ins.
+- `max min sum abs round sorted reversed enumerate zip int float list any all` are built-ins that a program can also use as its own names. The parser knows what exists at each place, and writes `.max` in the tree when the built-in is meant. They can only be called.
 - Every name gets `_` added in the output (`class` becomes `class_`), so it can't clash with a Python or JavaScript word.
 - `import js "js:globals" as web` gives the browser's own functions, like `import python builtins` does for Python's.
 - npm packages come from esm.sh. Fix a version with `"pkg@1.2.3"`, so an update can't break the program.
@@ -149,7 +174,7 @@ Every node is a tuple: its kind, its line, then its parts.
 | `server fn` | yes | **error** | yes | **error** |
 | `client fn` | **error** | yes | yes, over the network | yes |
 
-- Every program needs a `main` with no parameters. A `client fn main()` makes a page, and a `server fn main()` makes a terminal program.
+- Every program has a `main` with no parameters, written or made from the code outside functions. A `client fn main()` makes a page, and a `server fn main()` makes a terminal program.
 - A `let` outside a function belongs to its side. It can only use the ones above it, and a `client let` can't call the server.
 - Types are checked each time the function is called, so a server fn also checks what visitors send.
 - Only numbers, strings, `true`/`false`, `null`, lists, dictionaries and objects of a class for both sides can cross the network. They are copied.
@@ -158,7 +183,7 @@ Every node is a tuple: its kind, its line, then its parts.
 ## Classes
 
 - `class`, `extends`, `self` and `super` are only special in these places. They still work as names elsewhere.
-- `server class` and `client class` stay on their side. Without a word, a class works on both, so it can only use its own values, `len`, `str`, `range`, `push`, `fail`, and other classes for both sides.
+- `server class` and `client class` stay on their side. Without a word, a class works on both, so it can only use its own values, the built-in functions that work on both sides, and other classes for both sides.
 - `Dog(...)` makes an object. Without `init`, the values fill the fields in order, with the fields of the class above first. With `init`, each field gets its first value or `null`, and then `init` runs. First values are worked out again for each object.
 - Every field is written at the top of the class. `self.typo` is a mistake while compiling, and `dog.typo` an error while running.
 - `super.name(...)` calls the class above the one that it's written in. A method that replaces another one needs the same number of values, except `init`.
@@ -175,7 +200,7 @@ Every node is a tuple: its kind, its line, then its parts.
 - Then each object on the page is compared with how it looked the last time: its fields, everything inside those, the live variables and every `client let`. It's only drawn if something is different.
 - `draw` can't change its own object, call a server fn, or have a live block.
 - What's typed, the focus and the cursor's place are moved to the new elements.
-- What JavaScript's own functions do to a list isn't noticed until something else changes.
+- `.append()`, `.sort()` and the other functions that change a list or dictionary are noticed too.
 - `naga/library/ui.naga` is written in Naga with these rules.
 
 ## Tags
@@ -241,6 +266,13 @@ Where Python and JavaScript disagree, Naga does what Python does. The two except
 
 `a + b` becomes `_add(a, b)` on both sides. `helpers.py` and `helpers.js` have to match, including the error messages:
 `tests/test_07_same_answer.py` runs every rule in both.
+
+Text, lists and dictionaries have Python's functions on both sides: `.upper()`, `.split(",")`, `.append(x)`, `.sort()`, `.items()`.
+On the page, `_run` in `helpers.js` looks there first. A name that Python doesn't have, or a call that's given a JavaScript function or
+pattern, goes to JavaScript's own, so `xs.map(double)` works there.
+
+`round` goes to the even number when it's exactly in the middle, like in Python: `round(2.5)` is 2. `int` and `float` don't take
+`true`, and `sum` only adds numbers.
 
 **Limits**
 
@@ -340,7 +372,7 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 Both converters turn the other language's tree into a Naga tree. The hard part is that Python and JavaScript can do
 things in the middle of an expression that Naga only does as statements. `convert/common.py` solves that once for both:
 
-1. **Lifting.** `x = a if b else c` needs an `if` statement first. Lowering an expression can add statements before the one it's in.
+1. **Lifting.** `i++` in the middle of a line needs a statement of its own first. Lowering an expression can add statements before the one it's in.
 2. **Order.** If a later part of an expression needs statements first, the earlier parts are stored in variables, so everything still runs in the same order and only once.
 3. **Placing `let`.** Python variables and `var` belong to a whole function, and Naga's belong to a block. `place` finds the smallest block that holds every use, without losing values between rounds of a loop.
 4. **Names.** Names that are Naga words, or that would hide another name, get a number added.
@@ -375,4 +407,5 @@ Rules for the converter:
 - [x] 12. Private AI apps: `yield`, `saved let`, `private`, `search`, AI answers in pieces and as data
 - [x] 13. Classes, objects that draw themselves, the `ui` library and `naga new`
 - [x] 14. Tags, colours in text, named values for packages, and data science
-- [ ] 15. Classes in the converters, types for return values, text like `f"{name}"`, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code
+- [x] 15. Everyday things: code outside functions, `f"{name}"`, `1 if x else 2`, lists with `for`, more than one name, 14 more built-ins, and Python's functions on the page
+- [ ] 16. Classes in the converters, types for return values, an editor plugin, `naga watch`, "did you mean...?", a place to share libraries, turning programs into machine code

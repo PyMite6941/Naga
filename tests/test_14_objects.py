@@ -348,7 +348,7 @@ def test_new_projects(naga, tmp_path):
         assert "main_" in run(naga, "js", "app.naga", folder=project)[0]
     assert "already exists" in run(naga, "new", "my app", folder=tmp_path)[1]
     out, problems = run(naga, "run", folder=tmp_path / "my terminal", text="Ana\n")
-    assert "Hello Ana! You were here 1 times." in out, problems
+    assert "Hello Ana! You were here 1 time." in out, problems
     # In the folder you're in, without replacing anything
     here = tmp_path / "here"
     here.mkdir()

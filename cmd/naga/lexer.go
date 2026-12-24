@@ -51,6 +51,8 @@ const (
 	tTagEnd
 	tWords
 	tClose
+	tOpen // text with values in it: an open, then every str and { value }, and then a shut
+	tShut
 )
 
 // For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
@@ -76,7 +78,7 @@ var jsHabits = []struct{ text, fix string }{
 	{"&&", "use 'and' instead of '&&'."},
 	{"||", "use 'or' instead of '||'."},
 	{"++", "use '+= 1' instead of '++'."},
-	{"=>", "Naga has no arrow functions. Make a client fn or server fn instead."},
+	{"=>", "Naga has no arrow functions. Make a fn, or a list like this: [x * 2 for x in numbers]."},
 	{"/*", "comments start with #."},
 }
 
@@ -132,6 +134,9 @@ func (x *lexer) code(depth int) {
 				}
 			}
 			if i < len(source) && isWord(source[i]) {
+				if n := len(tokens); depth > 0 && (tokens[n-1].text == ":" || tokens[n-1].text == "." && tokens[n-2].text == ":") {
+					mistake(line, "%s", formatHelp)
+				}
 				mistake(line, "a name can't start with a digit: '%s%c...'", source[start:i], source[i])
 			}
 			if i-start > maxNumberLength {
@@ -142,6 +147,12 @@ func (x *lexer) code(depth int) {
 			for i < len(source) && isWord(source[i]) {
 				i++
 			}
+			if i-start == 1 && (c == 'f' || c == 'F') && i < len(source) && (source[i] == '"' || source[i] == '\'') {
+				x.tokens, x.line, x.i = tokens, line, i
+				x.withValues(depth)
+				tokens, line, i = x.tokens, x.line, x.i
+				continue
+			}
 			kind := tName
 			if isKeyword(source[start:i]) {
 				kind = tKeyword
@@ -151,6 +162,10 @@ func (x *lexer) code(depth int) {
 			text, end := lexString(source, i, line)
 			tokens = append(tokens, Token{tStr, text, line})
 			i = end
+		case c == '`':
+			x.tokens, x.line, x.i = tokens, line, i
+			x.withValues(depth)
+			tokens, line, i = x.tokens, x.line, x.i
 		default:
 			for _, habit := range jsHabits {
 				if strings.HasPrefix(source[i:], habit.text) {
@@ -170,10 +185,10 @@ func (x *lexer) code(depth int) {
 			}
 			if size == 0 {
 				switch c {
-				case '`':
-					mistake(line, "text needs \" or ' around it. Join pieces with +.")
 				case ';':
 					mistake(line, "Naga has no semicolons. Start a new line instead.")
+				case '?':
+					mistake(line, "Naga has no '?'. Write it like this: 1 if ready else 2.")
 				case '!':
 					mistake(line, "use 'not' instead of '!'.")
 				}
@@ -204,6 +219,85 @@ func (x *lexer) code(depth int) {
 		mistake(first, "this '{' is never closed. Add a '}'.")
 	}
 	x.tokens, x.line, x.i = tokens, line, i
+}
+
+const maxInside = 40
+
+const formatHelp = "a value in text can't have a format after ':'. For fewer digits, write {round(x, 2)}."
+const colourHelp = "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\."
+const badEscape = "\\%c is not allowed in text. Use \\\" \\\\ \\n or \\t."
+
+// Reads f"text {value}" or `text ${value}`. x.i is where the quote is
+func (x *lexer) withValues(depth int) {
+	source, quote, first := x.source, x.source[x.i], x.line
+	tick := quote == '`'
+	if depth >= maxInside {
+		mistake(first, "too many values inside each other. Split it up using let.")
+	}
+	x.add(tOpen, "text with values")
+	x.i++
+	// A colour can start before a value and stop after it, so the text is done as a whole, with \0 where the values go
+	var raw []byte
+	places, colours, escaped := []int{len(x.tokens)}, false, false
+	x.add(tStr, "")
+	for {
+		if x.i >= len(source) || source[x.i] == '\n' && !tick ||
+			source[x.i] == '\\' && (x.i+1 >= len(source) || source[x.i+1] == '\n') {
+			mistake(first, "this text is never closed. Add a %c at the end.", quote)
+		}
+		c, next := source[x.i], byte(0)
+		if x.i+1 < len(source) {
+			next = source[x.i+1]
+		}
+		if c == quote {
+			break
+		}
+		size := 1
+		switch {
+		case tick && c == '$' && next == '{' || !tick && c == '{' && next != '{':
+			x.add(tSymbol, "{")
+			x.i++
+			if tick {
+				x.i++
+			}
+			x.code(depth + 1)
+			raw = append(raw, 0)
+			places = append(places, len(x.tokens))
+			x.add(tStr, "")
+			continue
+		case c == 0:
+			mistake(x.line, "this text has a character that Naga can't read.")
+		case c == '\\':
+			size = 2
+			if found := 0; next == '[' {
+				if found = colourSize(source[x.i:]); found == 0 {
+					mistake(x.line, "%s", colourHelp)
+				}
+				size, colours = found, true
+			} else if strings.IndexByte("\"'\\nt", next) < 0 && !(tick && (next == '`' || next == '$')) {
+				character, _ := utf8.DecodeRuneInString(source[x.i+1:])
+				mistake(x.line, badEscape, character)
+			}
+			escaped = true
+		case !tick && (c == '{' || c == '}' && next == '}'):
+			x.i++
+		case c == '\n':
+			x.line++
+		}
+		raw = append(raw, source[x.i:x.i+size]...)
+		x.i += size
+	}
+	x.i++
+	whole := string(raw)
+	if colours {
+		whole = colour(whole, first, unescape)
+	} else if escaped {
+		whole = unescape(whole)
+	}
+	for i, piece := range strings.Split(whole, "\x00") {
+		x.tokens[places[i]] = Token{tStr, piece, first}
+	}
+	x.add(tShut, "")
 }
 
 func lexString(source string, start, line int) (string, int) {
@@ -239,14 +333,14 @@ func lexString(source string, start, line int) (string, int) {
 		case '[':
 			size := colourSize(source[i:])
 			if size == 0 {
-				mistake(line, "%s", "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\.")
+				mistake(line, "%s", colourHelp)
 			}
 			colours = true
 			i += size - 1
 			continue
 		default:
 			character, _ := utf8.DecodeRuneInString(source[i+1:])
-			mistake(line, "\\%c is not allowed in text. Use \\\" \\\\ \\n or \\t.", character)
+			mistake(line, badEscape, character)
 		}
 		escaped = true
 		out = append(append(out, source[from:i]...), swap)
@@ -258,5 +352,5 @@ func lexString(source string, start, line int) (string, int) {
 }
 
 func unescape(text string) string {
-	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, "'", `\n`, "\n", `\t`, "\t").Replace(text)
+	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, "'", `\n`, "\n", `\t`, "\t", "\\`", "`", `\$`, "$").Replace(text)
 }

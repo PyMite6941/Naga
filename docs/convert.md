@@ -30,7 +30,8 @@ Each feature is tested by running a program before and after, and comparing the 
 | Default and named arguments | yes | defaults |
 | Named arguments for packages, like `indent=2` | yes | - |
 | Colours for the terminal, like `\033[31m` | yes, as `\[red]` | - |
-| Comprehensions | yes | - |
+| Comprehensions, `a if b else c` | yes | `b ? a : c` |
+| `max`, `sorted`, `enumerate`, `input` and so on | yes | - |
 | `map`, `filter`, `reduce` and friends | - | yes |
 | f-strings, template text | yes | yes |
 | `try`, `raise`, `throw`, `assert` | yes, with one `except` | yes |

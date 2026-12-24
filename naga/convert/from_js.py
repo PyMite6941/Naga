@@ -804,9 +804,37 @@ class JsConverter(Lowerer):
             values = self.all([function[2], *arguments])
             if method == "push" and len(values) == 2 and not wants_value:
                 return call(name("push"), *values)
+            if special := self.pythons(line, method, arguments, values, wants_value):
+                return special
             return call(self.attr(values[0], method, line), *values[1:])
         values = self.all([function, *arguments])
         return call(values[0], *values[1:])
+
+    def pythons(self, line, method, arguments, values, wants_value):
+        """Naga's text and lists have Python's functions. These have the same name in JavaScript, but do something else."""
+        box, given = values[0], values[1:]
+        if method == "replace" and len(given) == 2:
+            if arguments[1][0] == "str" and "$" in arguments[1][2]:
+                raise Unsupported(line, "a $ in the new text of 'replace' means something else in Naga.")
+            return call(self.attr(box, method, line), *given, ("num", 0, "1"))
+        if method == "split":
+            if not given:
+                raise Unsupported(line, "say where to split, like split(\",\").")
+            if given[0] == text(""):
+                letter = self.fresh("letter")
+                parts = ("comp", 0, name(letter), letter, box, None)
+            else:
+                parts = call(self.attr(box, method, line), given[0])
+            return ("slice", 0, parts, None, given[1]) if len(given) > 1 else parts
+        if method == "pop" and not given:
+            self.note(line, "pop on an empty list is an error in Naga")
+        if method in ("sort", "reverse") and not given:
+            if method == "sort":
+                self.note(line, "sort puts numbers in order of size, where JavaScript goes by how they're written")
+            if wants_value:
+                box = self.keep(box)
+                self.out.append(("expr", 0, call(self.attr(box, method, line))))
+                return box
 
     def is_global(self, node, key):
         return (

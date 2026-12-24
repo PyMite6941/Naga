@@ -16,9 +16,18 @@ type builtin struct {
 
 var builtins = map[string]builtin{
 	"len": {"both", 1, 1}, "str": {"both", 1, 1}, "range": {"both", 1, 3}, "push": {"both", 2, 2}, "fail": {"both", 1, 1},
-	"print": {"server", 1, 1}, "show": {"client", 1, 1}, "button": {"client", 2, 9}, "input": {"client", 1, 1},
+	"print": {"server", 0, 99}, "show": {"client", 1, 99}, "button": {"client", 2, 9}, "input": {"both", 0, 1},
 	"value": {"client", 1, 1}, "clear": {"client", 0, 0},
+
+	// A program can use these names for its own things too. The parser puts a . in front when the built-in one is meant
+	".max": {"both", 1, 99}, ".min": {"both", 1, 99}, ".sum": {"both", 1, 1}, ".abs": {"both", 1, 1}, ".round": {"both", 1, 2},
+	".sorted": {"both", 1, 1}, ".reversed": {"both", 1, 1}, ".enumerate": {"both", 1, 2}, ".zip": {"both", 2, 9},
+	".int": {"both", 1, 1}, ".float": {"both", 1, 1}, ".list": {"both", 1, 1}, ".any": {"both", 1, 1}, ".all": {"both", 1, 1},
+	// Takes a value apart: let a, b = pair. Only the parser writes this one
+	".parts": {"both", 2, 2},
 }
+
+func spare(name string) bool { _, found := builtins["."+name]; return found && name != "parts" }
 
 // import js "js:globals" gives the browser's own functions, like python's builtins module
 const jsGlobals = "js:globals"
@@ -28,7 +37,7 @@ const npmPattern = `^(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*$`
 // Words from Python and JavaScript, and what to write instead
 var checkerHabits = map[string]string{
 	"True": "true", "False": "false", "None": "null", "undefined": "null", "throw": "fail(message)", "raise": "fail(message)",
-	"console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
+	"console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)",
 	"this": "self", "new": "the class's name on its own, like Dog(...)",
 }
 
@@ -83,7 +92,7 @@ func check(tree *Tree, needsMain bool) *Checker {
 	if needsMain {
 		main := c.top["main"]
 		if main == nil || main.kind != iFn {
-			mistake(1, "every program needs a 'client fn main()' for a page, or a 'server fn main()' for the terminal.")
+			mistake(1, "this program never starts anything. Write some code outside the functions, like print(\"hi\"), or add a 'fn main()'.")
 		}
 		if len(main.parameters) > 0 {
 			mistake(main.line, "main can't have parameters, because nothing calls it with values.")
@@ -323,6 +332,17 @@ func (c *Checker) expr(n *Node) {
 		c.call(n, false)
 	case nTag:
 		c.tag(n)
+	case nComp:
+		c.expr(n.b)
+		c.scopes = append(c.scopes, nil)
+		for _, name := range strings.Split(n.text, " ") {
+			c.create(name, n.line)
+		}
+		if n.c != nil {
+			c.expr(n.c)
+		}
+		c.expr(n.a)
+		c.scopes = c.scopes[:len(c.scopes)-1]
 	case nAttr:
 		if c.ofSelf(n) == "self" {
 			if field, method := c.member(c.inside, n.text); field == nil && method == nil {
@@ -371,12 +391,17 @@ func (c *Checker) call(n *Node, inFor bool) {
 			}
 			mistake(n.line, "'%s' doesn't work in a %s fn. %s", name, c.side, fix)
 		}
+		if main := c.top["main"]; name == "input" && c.side != "client" && main != nil && main.side == "client" {
+			mistake(n.line, "'input' makes a box on the page, so only a client fn can use it in a program with a page.")
+		}
 		if len(n.items) < rule.least || len(n.items) > rule.most {
 			amount := count(rule.least, "argument")
-			if rule.least != rule.most {
+			if rule.most == 99 {
+				amount = "at least " + amount
+			} else if rule.least != rule.most {
 				amount = fmt.Sprintf("%d to %d arguments", rule.least, rule.most)
 			}
-			mistake(n.line, "'%s' needs %s, but got %d.", name, amount, len(n.items))
+			mistake(n.line, "'%s' needs %s, but got %d.", strings.TrimPrefix(name, "."), amount, len(n.items))
 		}
 	} else if target != nil && target.kind == iFn {
 		if c.side == "both" {
@@ -436,6 +461,9 @@ func (c *Checker) name(name string, line int) {
 	}
 	item := c.top[name]
 	if item == nil {
+		if spare(name) {
+			mistake(line, "'%s' is a built-in function, so it can only be called: %s(...)", name, name)
+		}
 		if fix := checkerHabits[name]; fix != "" {
 			mistake(line, "'%s' doesn't exist in Naga. Use %s.", name, fix)
 		}

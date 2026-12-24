@@ -74,6 +74,7 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
 - **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
 - **One answer everywhere.** Python and JavaScript disagree about `[]`, `-1 % 5` and more. Naga gives the same answer on the page and on the server.
+- **Short when it can be.** `print(f"Hi {name}")` is a whole program. `main` and the two kinds of function only come in when you need them.
 - **Errors that help.** Type `&&`, `const` or `None`, and Naga tells you its word for it.
 - **Your old code.** Naga [converts Python and JavaScript](convert.md) files.
 - **A shell.** Type `naga` on its own and try things one line at a time.

@@ -211,9 +211,11 @@ class Lowerer:
     def choose(self, condition, yes, no):
         # x if c else y, and c ? x : y
         test = self.expr(condition)
-        result = name(self.fresh("result"))
         yes_before, yes_value = self.capture(self.expr, yes)
         no_before, no_value = self.capture(self.expr, no)
+        if not yes_before and not no_before:
+            return ("pick", 0, test, yes_value, no_value)
+        result = name(self.fresh("result"))
         self.out.append(("let", 0, result[2], ("null", 0)))
         self.out.append(
             ("if", 0, test, [*yes_before, assign(result, yes_value)], [*no_before, assign(result, no_value)])

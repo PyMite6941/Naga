@@ -42,10 +42,18 @@ type typed struct {
 }
 
 // Splits what was typed into its parts. unfinished means it needs another line
-func readTyped(source string) (parts []typed, unfinished bool, err error) {
+func readTyped(source string, known map[string]*Item) (parts []typed, unfinished bool, err error) {
 	var p *Parser
 	err = guard(func() {
 		p = newParser(lex(source))
+		for name := range known {
+			p.top[name] = true
+		}
+		more := func() {
+			for _, n := range p.statement() {
+				parts = append(parts, typed{statement: n})
+			}
+		}
 		for p.now.kind != tEnd {
 			switch {
 			case p.isAt("import"):
@@ -57,21 +65,21 @@ func readTyped(source string) (parts []typed, unfinished bool, err error) {
 				parts = append(parts, typed{item: p.class("both", p.now.line)})
 			case p.isWord("live", "let") || p.isWord("saved", "let"):
 				p.next() // with no page, it's the same as let
-				parts = append(parts, typed{statement: p.statement()})
+				more()
 			case p.isAt("server") || p.isAt("client"):
 				side := p.next()
 				if side.text == "client" {
 					mistake(side.line, "the shell has no page, so client code needs a .naga file.")
 				}
 				if p.isAt("let") {
-					parts = append(parts, typed{statement: p.statement()})
+					more()
 				} else if p.isClass() {
 					parts = append(parts, typed{item: p.class(side.text, side.line)})
 				} else {
 					parts = append(parts, typed{item: p.function(side)})
 				}
 			default:
-				parts = append(parts, typed{statement: p.statement()})
+				more()
 			}
 		}
 	})
@@ -236,7 +244,7 @@ func (s *Shell) statement(n *Node) {
 
 // Runs what was typed. Gives back false if it needs another line
 func (s *Shell) attempt(source string, last bool) bool {
-	parts, unfinished, err := readTyped(source)
+	parts, unfinished, err := readTyped(source, s.top)
 	if unfinished && !last {
 		return false
 	}
