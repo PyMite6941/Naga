@@ -4,6 +4,7 @@ import builtins
 import io
 import tokenize
 
+from naga.builtins import SPARE
 from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, mentions, name, negate, place, text
 
 BINARY = {
@@ -649,8 +650,31 @@ class PythonConverter(Lowerer):
             result = ("bin", 0, "+", result, part)
         return result
 
+    def short(self, node):
+        """[x * 2 for x in xs if x] stays like that, if nothing in it needs statements first."""
+        first = node.generators[0]
+        parts = first.target.elts if isinstance(first.target, ast.Tuple) else [first.target]
+        if len(node.generators) > 1 or first.is_async or len(first.ifs) > 1 or not all(isinstance(x, ast.Name) for x in parts):
+            return None
+        taken, ever = set(self.taken), set(self.ever)
+        before, items = self.capture(self.expr, first.iter)
+        scope = {part.id: self.fresh(part.id) for part in parts}
+        self.scopes.append(scope)
+        try:
+            test_before, test = self.capture(self.expr, first.ifs[0]) if first.ifs else ([], None)
+            value_before, value = self.capture(self.expr, node.elt)
+        finally:
+            self.scopes.pop()
+        if test_before or value_before or len(scope) < len(parts):
+            self.taken, self.ever = taken, ever
+            return None
+        self.out += before
+        return ("comp", 0, value, " ".join(scope.values()), items, test)
+
     def comprehension(self, node):
         is_dict = isinstance(node, ast.DictComp)
+        if not is_dict and (short := self.short(node)):
+            return call(self.builtin("set"), short) if isinstance(node, ast.SetComp) else short
         result = name(self.fresh("result"))
         self.out.append(("let", 0, result[2], ("dict", 0, []) if is_dict else ("list", 0, [])))
         scope = {}
@@ -728,6 +752,8 @@ class PythonConverter(Lowerer):
             return call(name("len"), self.expr(node.args[0]))
         if self.is_builtin(function, "range") and node.args:
             return call(name("range"), *self.all(node.args))
+        if isinstance(function, ast.Name) and self.is_builtin(function, function.id) and self.same_here(function.id, node.args):
+            return call(name(function.id if function.id == "input" else "." + function.id), *self.all(node.args))
         lowered = self.all([function.value if isinstance(function, ast.Attribute) else function, *node.args, *(item.value for item in node.keywords)])
         first = lowered[0]
         # Only packages have these. Naga says so if it turns out to be something else
@@ -737,19 +763,21 @@ class PythonConverter(Lowerer):
             first = self.attr(first, function.attr, node.lineno)
         return call(first, *lowered[1:])
 
+    def same_here(self, key, given):
+        # Naga's own int, float and sum don't count True as 1, so those are only used when that can't matter
+        if key in ("int", "float"):
+            return len(given) == 1 and (isinstance(given[0], ast.JoinedStr) or isinstance(given[0], ast.Call) and self.is_builtin(given[0].func, "input"))
+        return key == "input" and len(given) < 2 or key != "sum" and key in SPARE and SPARE[key][1] <= len(given) <= SPARE[key][2]
+
     def print(self, node):
         values = self.all(node.args)
         if len(values) == 1:
             if not (values[0][0] == "str" or isinstance(node.args[0], ast.JoinedStr)):
                 self.note(node.lineno, "text is written the Naga way: 2 and not 2.0, true and not True")
             return call(name("print"), values[0])
-        result = text("")
-        for i, value in enumerate(values):
-            if value[0] != "str":
-                self.note(node.lineno, "text is written the Naga way: 2 and not 2.0, true and not True")
-                value = call(name("str"), value)
-            result = value if i == 0 else ("bin", 0, "+", ("bin", 0, "+", result, text(" ")), value)
-        return call(name("print"), result)
+        if any(value[0] != "str" for value in values):
+            self.note(node.lineno, "text is written the Naga way: 2 and not 2.0, true and not True")
+        return call(name("print"), *values)
 
 
 class Logic:

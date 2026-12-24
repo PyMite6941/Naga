@@ -20,7 +20,7 @@ client fn main() {
     show("Which one do you like?")
     live {
         for name in votes { button(name + ": " + str(votes[name]), pick, name) }
-        show("Average: " + str(average) + ". Open for " + str(seconds) + " seconds.")
+        show(f"Average: {round(average, 1)}. Open for {seconds} seconds.")
     }
 }
 

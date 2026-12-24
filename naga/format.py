@@ -92,7 +92,7 @@ def expr(item, needed=0):
 def piece(item):
     kind = item[0]
     if kind in ("num", "name"):
-        return item[2], 9
+        return item[2].lstrip("."), 9
     if kind == "str":
         return quote(item[2]), 9
     if kind == "bool":
@@ -103,6 +103,11 @@ def piece(item):
         return f"[{', '.join(map(expr, item[2]))}]", 9
     if kind == "dict":
         return "{" + ", ".join(f"{quote(key)}: {expr(value)}" for key, value in item[2]) + "}", 9
+    if kind == "pick":
+        return f"{expr(item[3], 1)} if {expr(item[2], 1)} else {expr(item[4])}", 0
+    if kind == "comp":
+        test = "" if item[5] is None else f" if {expr(item[5], 1)}"
+        return f"[{expr(item[2])} for {', '.join(item[3].split(' '))} in {expr(item[4], 1)}{test}]", 9
     if kind == "not":
         inner = item[2]
         if inner[0] == "bin" and inner[2] == "in":

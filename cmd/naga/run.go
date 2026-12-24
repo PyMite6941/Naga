@@ -682,6 +682,16 @@ func (c *compiler) expr(n *Node) Expr {
 		return func(f *Frame) Value { b, from := box(f), start(f); return slice(f.th, b, from, stop(f)) }
 	case nMine, nNamed:
 		return c.expr(n.a)
+	case nPick:
+		test, then, other := c.test(n.a), c.expr(n.b), c.expr(n.c)
+		return func(f *Frame) Value {
+			if test(f) {
+				return then(f)
+			}
+			return other(f)
+		}
+	case nComp:
+		return c.listOf(n)
 	case nAttr:
 		if i := c.ownField(n); i >= 0 {
 			return func(f *Frame) Value { return f.v[0].p.(*Object).fields[i] }
@@ -692,6 +702,44 @@ func (c *compiler) expr(n *Node) Expr {
 		return c.call(n)
 	}
 	return c.binary(n)
+}
+
+// [value for names in list if test]
+func (c *compiler) listOf(n *Node) Expr {
+	over, names := c.expr(n.b), strings.Split(n.text, " ")
+	slots := make([]int, len(names))
+	for i, name := range names {
+		slots[i] = c.slot(name)
+	}
+	test := func(*Frame) bool { return true }
+	if n.c != nil {
+		test = c.test(n.c)
+	}
+	value := c.expr(n.a)
+	return func(f *Frame) Value {
+		box, result := over(f), &List{}
+		one := func(x Value) bool {
+			if len(slots) == 1 {
+				f.v[slots[0]] = x
+			} else {
+				for i, part := range x.p.(*List).items {
+					f.v[slots[i]] = part
+				}
+			}
+			if test(f) {
+				result.items = append(result.items, value(f))
+			}
+			return true
+		}
+		if len(slots) > 1 {
+			// Every item is taken apart before the first value, so a wrong one stops it at the start
+			items := &List{}
+			each(f.th, box, func(x Value) bool { items.items = append(items.items, parts(f.th, x, len(slots))); return true })
+			box = Value{p: items}
+		}
+		each(f.th, box, one)
+		return Value{p: result}
+	}
 }
 
 func (c *compiler) binary(n *Node) Expr {
@@ -852,6 +900,28 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 }
 
 func callBuiltin(name string, arguments []Expr) Expr {
+	switch name {
+	case "print":
+		return func(f *Frame) Value {
+			said := make([]string, len(arguments))
+			for i, value := range collect(f, arguments) {
+				said[i] = str(f.th, value)
+			}
+			os.Stdout.WriteString(painted(os.Stdout, strings.Join(said, " ")) + "\n")
+			return null
+		}
+	case "input":
+		return func(f *Frame) Value {
+			question := ""
+			for _, value := range collect(f, arguments) {
+				question = str(f.th, value)
+			}
+			return ask(f.th, painted(os.Stdout, question))
+		}
+	}
+	if work := spares[name]; work != nil {
+		return func(f *Frame) Value { return work(f.th, collect(f, arguments)) }
+	}
 	first := arguments[0]
 	switch name {
 	case "len":
@@ -863,11 +933,6 @@ func callBuiltin(name string, arguments []Expr) Expr {
 		return func(f *Frame) Value { b := first(f); return push(f.th, b, second(f)) }
 	case "fail":
 		return func(f *Frame) Value { fail(str(f.th, first(f))); return null }
-	case "print":
-		return func(f *Frame) Value {
-			os.Stdout.WriteString(painted(os.Stdout, str(f.th, first(f))) + "\n")
-			return null
-		}
 	}
 	return func(f *Frame) Value { return makeRange(f.th, collect(f, arguments)) }
 }

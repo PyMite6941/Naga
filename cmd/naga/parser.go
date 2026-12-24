@@ -2,6 +2,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -47,13 +48,16 @@ const (
 	nNamed
 	nTag
 	nHandler
+	nPick
+	nComp
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
 //	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
 //	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
-//	assign a = b, expr a, yield a, mine a, named text = a, handler a, tag (see markup.go), type text is typ, live items, every typ seconds
+//	assign a = b, expr a, yield a, mine a, named text = a, handler a, tag (see markup.go), type text is typ, live items, every typ seconds,
+//	pick b if a else c, comp [a for text in b if c]. text has every name, with a space between them
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -115,10 +119,10 @@ func (item *Item) code() []*Node {
 
 // Words from Python and JavaScript, and what to write instead
 var parserHabits = map[string]string{
-	"def":      "'server fn' or 'client fn'",
-	"function": "'server fn' or 'client fn'",
+	"def":      "'fn'",
+	"function": "'fn'",
 	"except":   "'catch'",
-	"async":    "'server fn' or 'client fn'. Naga waits for you",
+	"async":    "'fn'. Naga waits for you",
 	"const":    "'let'",
 	"var":      "'let'",
 	"from":     "'import python package' and then package.name",
@@ -169,11 +173,51 @@ type Parser struct {
 	nesting  int
 	blocks   int
 	yields   bool // was there a yield in this function?
+
+	top    map[string]bool // what the file creates outside its functions
+	scopes [][]string      // the variables that exist here
+	free   []string        // every name that was used, but isn't one of those
+	hidden int
 }
 
-func newParser(tokens []Token) *Parser { return &Parser{tokens: tokens, now: tokens[0]} }
+func newParser(tokens []Token) *Parser {
+	return &Parser{tokens: tokens, now: tokens[0], top: namesAtTop(tokens), scopes: [][]string{nil}}
+}
 
-func parse(source string) *Tree { return newParser(lex(source)).program() }
+func parse(source string, library bool) *Tree { return newParser(lex(source)).program(library) }
+
+// What the file creates outside its functions. Known before parsing, because a fn can use one that comes later
+func namesAtTop(tokens []Token) map[string]bool {
+	found, depth := map[string]bool{}, 0
+	for i, token := range tokens {
+		if token.kind == tSymbol && token.text == "{" {
+			depth++
+		} else if token.kind == tSymbol && token.text == "}" {
+			depth--
+		} else if token.kind == tName && depth == 0 && i > 0 {
+			last, older := tokens[i-1].text, ""
+			if i > 1 {
+				older = tokens[i-2].text
+			}
+			switch {
+			case last == "fn" || last == "class" || last == "as",
+				last == "let" && (older == "server" || older == "client" || older == "live" || older == "saved"),
+				older == "import" && (last == "naga" || last == "python"):
+				found[token.text] = true
+			}
+		}
+	}
+	return found
+}
+
+// Does this use something that only a page has?
+func usesPage(items []*Node, names []string) bool {
+	found := false
+	walk(items, func(n *Node) {
+		found = found || n.kind == nTag || n.kind == nLive || n.kind == nName && slices.Contains(names, n.text)
+	})
+	return found
+}
 
 func (p *Parser) next() Token {
 	token := p.now
@@ -252,9 +296,12 @@ func (p *Parser) checkHabit() {
 
 // Programs
 
-func (p *Parser) program() *Tree {
+func (p *Parser) program(library bool) *Tree {
 	tree := &Tree{}
+	var loose []*Node // the code outside functions, and its variables
+	var outside []string
 	for p.now.kind != tEnd {
+		p.scopes = [][]string{nil}
 		switch {
 		case p.isAt("import"):
 			tree.imports = append(tree.imports, p.importItem())
@@ -268,6 +315,10 @@ func (p *Parser) program() *Tree {
 			tree.classes = append(tree.classes, p.class("both", p.now.line))
 		case p.now.kind == tName && p.now.text == "private":
 			tree.imports = append(tree.imports, &Item{kind: iPrivate, line: p.next().line, name: " private"})
+		case p.isAt("fn"):
+			tree.functions = append(tree.functions, p.function(Token{line: p.now.line}))
+		case p.now.kind == tName && p.now.text == "every" && p.tokens[p.position+1].kind == tNum:
+			tree.functions = append(tree.functions, p.every(Token{line: p.now.line}, len(tree.functions)+1))
 		case p.isAt("server") || p.isAt("client"):
 			side := p.next()
 			if p.now.kind == tName && p.now.text == "every" {
@@ -282,11 +333,85 @@ func (p *Parser) program() *Tree {
 				tree.functions = append(tree.functions, p.function(side))
 			}
 		default:
-			p.checkHabit()
-			mistake(p.now.line, "expected an import, 'server fn' or 'client fn', but found %s. All other code goes inside a function.", p.found())
+			used := p.free
+			p.free, p.scopes = nil, [][]string{outside}
+			loose = append(loose, p.statement()...)
+			p.free, outside = used, p.scopes[0]
 		}
 	}
+	p.withMain(tree, library, loose)
 	return tree
+}
+
+// Turns the code outside functions into main, and gives every fn without a side the side of main
+func (p *Parser) withMain(tree *Tree, library bool, loose []*Node) {
+	var main *Item
+	var plain []*Node
+	for _, item := range tree.functions {
+		if library && item.side == "" && loose == nil {
+			mistake(item.line, "in a file that's imported, write 'server fn' or 'client fn'.")
+		}
+		if main == nil && item.name == "main" {
+			main = item
+		}
+		if item.side == "" {
+			plain = append(plain, item.body...)
+		}
+	}
+	if library && loose != nil {
+		mistake(loose[0].line, "a file that's imported can only have functions, classes and 'server let' or 'client let'.")
+	}
+	if main != nil && loose != nil {
+		n := loose[0]
+		if len(loose) > 1 || n.kind != nExpr || n.a.kind != nCall || n.a.a.kind != nName || n.a.a.text != "main" || len(n.a.items) > 0 {
+			mistake(n.line, "this program has a main, so other code goes inside it, or inside another fn.")
+		}
+		loose = nil // main() at the end, like in Python. It runs by itself
+	}
+	side := ""
+	if main != nil {
+		side = main.side
+	}
+	if side == "" {
+		names := []string{"show", "button", "value", "clear"}
+		for _, item := range tree.imports {
+			if item.kind == iJS || item.kind == iNaga && (item.pkg == "ui" || item.pkg == "window") {
+				names = append(names, item.name)
+			}
+		}
+		side = "server"
+		for _, items := range [][]*Item{tree.functions, tree.shared, tree.classes} {
+			for _, item := range items {
+				if item.side == "client" {
+					side = "client"
+				}
+			}
+		}
+		if usesPage(loose, names) || usesPage(plain, names) {
+			side = "client"
+		}
+	}
+	for _, item := range tree.functions {
+		if item.side == "" {
+			item.side = side
+		}
+	}
+	if loose == nil {
+		return
+	}
+	made := map[string]bool{}
+	yields := false
+	for i, n := range loose {
+		// A fn uses this variable, so it has to be a shared one. It still gets its value here
+		if n.kind == nLet && !made[n.text] && slices.Contains(p.free, n.text) {
+			made[n.text] = true
+			empty := &Node{kind: nNull, line: n.line, depth: 1}
+			tree.shared = append(tree.shared, &Item{kind: iShared, line: n.line, side: side, name: n.text, value: empty})
+			loose[i] = &Node{kind: nAssign, line: n.line, a: &Node{kind: nName, line: n.line, depth: 1, text: n.text}, b: n.a}
+		}
+	}
+	walk(loose, func(n *Node) { yields = yields || n.kind == nYield })
+	tree.functions = append(tree.functions, &Item{kind: iFn, line: loose[0].line, side: side, name: "main", body: loose, yields: yields})
 }
 
 func (p *Parser) importItem() *Item {
@@ -340,9 +465,11 @@ func (p *Parser) function(side Token) *Item {
 // Reads the parameters, and then the body with their types in front
 func (p *Parser) inputs(item *Item) {
 	p.need("(", "after the function name")
+	p.scopes = [][]string{nil}
 	for !p.isAt(")") {
 		line := p.now.line
 		name := p.needName("a parameter name")
+		p.scopes[0] = append(p.scopes[0], name)
 		item.parameters = append(item.parameters, name)
 		if p.take(":") {
 			switch p.now.text {
@@ -367,7 +494,7 @@ func (p *Parser) every(side Token, number int) *Item {
 	p.next()
 	seconds, _ := strconv.ParseFloat(p.now.text, 64)
 	if p.now.kind != tNum || seconds < 0.1 || seconds > 1_000_000 {
-		mistake(p.now.line, "say how many seconds, like: %s every 5 { ... }. The least is 0.1.", side.text)
+		mistake(p.now.line, "say how many seconds, like: %s 5 { ... }. The least is 0.1.", strings.TrimSpace(side.text+" every"))
 	}
 	first := &Node{kind: nEvery, line: side.line, typ: p.next().text}
 	p.yields = false
@@ -377,7 +504,7 @@ func (p *Parser) every(side Token, number int) *Item {
 
 // Statements
 
-func (p *Parser) block() []*Node {
+func (p *Parser) block(names ...string) []*Node {
 	if p.isAt(":") {
 		mistake(p.now.line, "blocks go inside { } instead of after a ':'.")
 	}
@@ -387,18 +514,115 @@ func (p *Parser) block() []*Node {
 		mistake(opening.line, "too many blocks inside each other. Move some code into a function.")
 	}
 	var statements []*Node
+	p.scopes = append(p.scopes, names)
 	for !p.isAt("}") {
 		if p.now.kind == tEnd {
 			mistake(opening.line, "this '{' is never closed. Add a '}'.")
 		}
-		statements = append(statements, p.statement())
+		statements = append(statements, p.statement()...)
 	}
 	p.next()
+	p.scopes = p.scopes[:len(p.scopes)-1]
 	p.blocks--
 	return statements
 }
 
-func (p *Parser) statement() *Node {
+func (p *Parser) create(names ...string) {
+	last := len(p.scopes) - 1
+	p.scopes[last] = append(p.scopes[last], names...)
+}
+
+func (p *Parser) isLocal(name string) bool {
+	for _, scope := range p.scopes {
+		if slices.Contains(scope, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// One name, or more with a comma between them
+func (p *Parser) names(where string) []string {
+	names := []string{p.needName(where)}
+	for p.take(",") {
+		names = append(names, p.needName(where))
+	}
+	return names
+}
+
+// A variable for the compiler. No program can write its name, because of the dot
+func (p *Parser) hide(word string) string {
+	p.hidden++
+	return word + "." + strconv.Itoa(p.hidden)
+}
+
+// Puts the parts of a value in a hidden variable. Gives back that statement, and code for each part
+func (p *Parser) takeApart(line int, value *Node, amount int) (*Node, []*Node) {
+	name := func(text string) *Node { return &Node{kind: nName, line: line, depth: 1, text: text} }
+	num := func(n int) *Node { return &Node{kind: nNum, line: line, depth: 1, text: strconv.Itoa(n)} }
+	hidden := p.hide("parts")
+	first := &Node{kind: nLet, line: line, text: hidden,
+		a: sized(&Node{kind: nCall, line: line, a: name(".parts"), items: []*Node{value, num(amount)}})}
+	parts := make([]*Node, amount)
+	for i := range parts {
+		parts[i] = sized(&Node{kind: nIndex, line: line, a: name(hidden), b: num(i)})
+	}
+	return first, parts
+}
+
+func letEach(line int, names []string, first *Node, parts []*Node) []*Node {
+	result := []*Node{first}
+	for i, name := range names {
+		result = append(result, &Node{kind: nLet, line: line, text: name, a: parts[i]})
+	}
+	return result
+}
+
+// A value, or more with a comma between them. Those become a list, like a tuple in Python
+func (p *Parser) listed() *Node {
+	line, value := p.now.line, p.expr()
+	if !p.continues(",") {
+		return value
+	}
+	values := []*Node{value}
+	for p.continues(",") {
+		p.next()
+		values = append(values, p.expr())
+	}
+	return sized(&Node{kind: nList, line: line, items: values})
+}
+
+// Gives back a list, because a, b = b, a becomes more than one
+func (p *Parser) statement() []*Node {
+	line := p.now.line
+	if p.isAt("let") {
+		p.next()
+		names := p.names("a variable name")
+		p.need("=", "after 'let "+strings.Join(names, ", ")+"'")
+		var value *Node
+		if len(names) == 1 {
+			value = p.expr()
+		} else {
+			value = p.listed()
+		}
+		p.create(names...)
+		if len(names) == 1 {
+			return []*Node{{kind: nLet, line: line, text: names[0], a: value}}
+		}
+		first, parts := p.takeApart(line, value, len(names))
+		return letEach(line, names, first, parts)
+	}
+	if p.isAt("fn") {
+		mistake(line, "a function can't be inside something else. Move it to the top level.")
+	}
+	n := p.oneStatement()
+	if n.kind == nList { // more than one statement
+		return n.items
+	}
+	return []*Node{n}
+}
+
+func (p *Parser) oneStatement() *Node {
 	line := p.now.line
 	p.checkHabit()
 	if p.isWord("live", "{") {
@@ -407,16 +631,11 @@ func (p *Parser) statement() *Node {
 	}
 	if p.now.kind == tKeyword {
 		switch p.now.text {
-		case "let":
-			p.next()
-			name := p.needName("a variable name")
-			p.need("=", "after 'let "+name+"'")
-			return &Node{kind: nLet, line: line, text: name, a: p.expr()}
 		case "return":
 			p.next()
 			n := &Node{kind: nReturn, line: line}
 			if p.now.line == line && p.now.kind != tEnd && !p.isAt("}") {
-				n.a = p.expr()
+				n.a = p.listed()
 			}
 			return n
 		case "yield":
@@ -431,18 +650,25 @@ func (p *Parser) statement() *Node {
 			return &Node{kind: nWhile, line: line, a: condition, items: p.block()}
 		case "for":
 			p.next()
-			name := p.needName("a variable name")
-			p.need("in", "after 'for "+name+"'")
+			names := p.names("a variable name")
+			p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
 			over := p.expr()
-			return &Node{kind: nFor, line: line, text: name, a: over, items: p.block()}
+			if len(names) == 1 {
+				return &Node{kind: nFor, line: line, text: names[0], a: over, items: p.block(names...)}
+			}
+			item := p.hide("item")
+			first, parts := p.takeApart(line, &Node{kind: nName, line: line, depth: 1, text: item}, len(names))
+			return &Node{kind: nFor, line: line, text: item, a: over, items: append(letEach(line, names, first, parts), p.block(names...)...)}
 		case "try":
 			p.next()
 			n := &Node{kind: nTry, line: line, items: p.block()}
 			p.need("catch", "after the try block")
 			if !p.isAt("{") {
 				n.text = p.needName("a name for the error")
+				n.other = p.block(n.text)
+			} else {
+				n.other = p.block()
 			}
-			n.other = p.block()
 			return n
 		case "break":
 			p.next()
@@ -453,7 +679,26 @@ func (p *Parser) statement() *Node {
 		}
 	}
 	value := p.expr()
-	settable := value.kind == nName || value.kind == nIndex || value.kind == nAttr
+	canSet := func(n *Node) bool { return n.kind == nName || n.kind == nIndex || n.kind == nAttr }
+	settable := canSet(value)
+	if p.continues(",") {
+		targets := []*Node{value}
+		for p.take(",") {
+			targets = append(targets, p.expr())
+		}
+		p.need("=", "after these names")
+		for _, target := range targets {
+			if !canSet(target) {
+				mistake(line, "only variables or things like list[0] can go before '='.")
+			}
+		}
+		first, parts := p.takeApart(line, p.listed(), len(targets))
+		all := []*Node{first}
+		for i, target := range targets {
+			all = append(all, &Node{kind: nAssign, line: line, a: target, b: parts[i]})
+		}
+		return &Node{kind: nList, items: all}
+	}
 	if p.continues("=") {
 		if !settable {
 			mistake(line, "only a variable or something like list[0] can go before '='.")
@@ -502,6 +747,18 @@ func (p *Parser) expr() *Node {
 		mistake(p.now.line, "too many brackets inside each other. Split it up using let.")
 	}
 	result := p.binary(1)
+	if p.continues("if") {
+		position, now, lastLine, used := p.position, p.now, p.lastLine, len(p.free)
+		line := p.next().line
+		condition := p.binary(1)
+		if p.inside == 0 && p.isAt("{") {
+			// It was the next statement: n += 1 if n > 5 { break }
+			p.position, p.now, p.lastLine, p.free = position, now, lastLine, p.free[:used]
+		} else {
+			p.need("else", "after the condition, like this: 1 if ready else 2")
+			result = sized(&Node{kind: nPick, line: line, a: condition, b: result, c: p.expr()})
+		}
+	}
 	p.nesting--
 	return result
 }
@@ -670,13 +927,21 @@ func (p *Parser) atom() *Node {
 		return p.tag()
 	case tNum, tStr, tName:
 		p.next()
-		kind := nNum
+		kind, text := nNum, token.text
 		if token.kind == tStr {
 			kind = nStr
 		} else if token.kind == tName {
 			kind = nName
+			if !p.isLocal(text) {
+				p.free = append(p.free, text)
+				if spare(text) && !p.top[text] && p.continues("(") {
+					text = "." + text
+				}
+			}
 		}
-		return &Node{kind: kind, line: token.line, depth: 1, text: token.text}
+		return &Node{kind: kind, line: token.line, depth: 1, text: text}
+	case tOpen:
+		return p.text()
 	case tKeyword, tSymbol:
 		switch token.text {
 		case "true", "false":
@@ -694,7 +959,7 @@ func (p *Parser) atom() *Node {
 			return value
 		case "[":
 			p.next()
-			return sized(&Node{kind: nList, line: token.line, items: p.values("]")})
+			return p.list(token.line)
 		case "{":
 			p.next()
 			return p.dictionary(token.line)
@@ -704,6 +969,77 @@ func (p *Parser) atom() *Node {
 	}
 	mistake(token.line, "expected a value, but found %s.", p.found())
 	return nil
+}
+
+// f"hi {name}" is "hi " + str(name)
+func (p *Parser) text() *Node {
+	line := p.next().line
+	var result *Node
+	for p.now.kind != tShut {
+		var part *Node
+		if p.now.kind == tStr {
+			if part = p.atom(); part.text == "" {
+				continue
+			}
+		} else {
+			at := p.next().line
+			p.inside++
+			value := p.expr()
+			if p.isAt(":") {
+				mistake(p.now.line, "%s", formatHelp)
+			}
+			p.need("}", "after the value")
+			p.inside--
+			part = sized(&Node{kind: nCall, line: at, a: &Node{kind: nName, line: at, depth: 1, text: "str"}, items: []*Node{value}})
+		}
+		if result == nil {
+			result = part
+		} else {
+			result = sized(&Node{kind: nBin, line: line, text: "+", a: result, b: part})
+		}
+	}
+	p.next()
+	if result == nil {
+		return &Node{kind: nStr, line: line, depth: 1}
+	}
+	return result
+}
+
+// [1, 2], or [x * 2 for x in numbers if x > 1]
+func (p *Parser) list(line int) *Node {
+	used := len(p.free)
+	p.inside++
+	var items []*Node
+	if !p.isAt("]") {
+		items = append(items, p.expr())
+	}
+	if items != nil && p.take("for") {
+		names := p.names("a variable name")
+		p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
+		p.free = append(p.free[:used:used], slices.DeleteFunc(slices.Clone(p.free[used:]), func(name string) bool { return slices.Contains(names, name) })...)
+		n := &Node{kind: nComp, line: line, text: strings.Join(names, " "), a: items[0], b: p.binary(1)}
+		p.scopes = append(p.scopes, names)
+		if p.take("if") {
+			n.c = p.binary(1)
+		}
+		p.scopes = p.scopes[:len(p.scopes)-1]
+		if p.isAt("for") {
+			mistake(p.now.line, "a list can only have one 'for' in it. Use a normal loop with push.")
+		}
+		p.need("]", "at the end of the list")
+		p.inside--
+		return sized(n)
+	}
+	p.inside--
+	if items != nil && p.isAt(",") {
+		p.next()
+		items = append(items, p.values("]")...)
+	} else {
+		p.inside++
+		p.need("]", "at the end of the list")
+		p.inside--
+	}
+	return sized(&Node{kind: nList, line: line, items: items})
 }
 
 func (p *Parser) dictionary(line int) *Node {

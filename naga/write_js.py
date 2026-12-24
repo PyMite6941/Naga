@@ -194,6 +194,14 @@ class Writer:
             return f"_attr({self.expr(item[2])}, {json.dumps(item[3])})"
         if kind == "call":
             return self.call(item)
+        if kind == "pick":
+            return f"({self.condition(item[2])} ? {self.expr(item[3])} : {self.expr(item[4])})"
+        if kind == "comp":
+            names = ", ".join(map(mangle, item[3].split(" ")))
+            amount = 1 if "," not in names else names.count(",") + 1
+            over = f"_iter({self.expr(item[4])})" if amount == 1 else f"_apart({self.expr(item[4])}, {amount})"
+            test = "" if item[5] is None else f"!{self.condition(item[5])} ? null : "
+            return f"(await _gather({over}, async ({names if amount == 1 else f'[{names}]'}) => {test}[{self.expr(item[2])}]))"
         if kind == "tag":
             return self.tag(item)
         if kind == "handler":
@@ -243,10 +251,9 @@ class Writer:
             # Called directly on its box, so 'this' is right
             if function[2][0] == "name" and function[2][2] == "super":
                 return f"(await super.{function[3]}({arguments}))"
-            box = self.expr(function[2])
-            return f"(await ({box}).{function[3]}({arguments}))"
+            return f"(await _run({self.expr(function[2])}, {json.dumps(function[3])}, [{arguments}]))"
         if function[0] == "name" and function[2] in BUILTINS:
-            return f"_{function[2]}({arguments})"
+            return f"_{function[2].lstrip('.')}({arguments})"
         if function[0] == "name" and function[2] in self.classes:
             return f"(await _new({mangle(function[2])}, [{arguments}]))"
         if function[0] == "name" and function[2] in self.servers:

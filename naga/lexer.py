@@ -6,6 +6,7 @@ from naga.errors import NagaError
 
 class Token:
     # kind is num, str, name, keyword, symbol or end, and tag, attr, tagend, words or close for a <tag>. line starts at 1
+    # Text with values in it is an open, then every str and { value }, and then a shut
     # For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
     __slots__ = ("kind", "text", "line")
 
@@ -29,6 +30,7 @@ TOKEN = re.compile(
   | (?P<num>     [0-9]+(?:\.[0-9]+)? )
   | (?P<str>     "(?:[^"\\\n]|\\["'\\nt]|\\\[\\?[^\]\\"'\n]*\])*" | '(?:[^'\\\n]|\\["'\\nt]|\\\[\\?[^\]\\"'\n]*\])*' )
   | (?P<name>    [A-Za-z_][A-Za-z0-9_]* )
+  | (?P<tick>    ` )
   | (?P<symbol>  ==|!=|<=|>=|\+=|-=|\*=|/=|//|[-+*/%<>=(){}\[\],.:] )
     """,
     re.VERBOSE,
@@ -41,10 +43,10 @@ JS_HABITS = {
     "&&": "use 'and' instead of '&&'.",
     "||": "use 'or' instead of '||'.",
     "++": "use '+= 1' instead of '++'.",
-    "=>": "Naga has no arrow functions. Make a client fn or server fn instead.",
+    "=>": "Naga has no arrow functions. Make a fn, or a list like this: [x * 2 for x in numbers].",
     "/*": "comments start with #.",
 }
-ESCAPES = {"\\'": "'", '\\"': '"', "\\\\": "\\", "\\n": "\n", "\\t": "\t"}
+ESCAPES = {"\\'": "'", '\\"': '"', "\\\\": "\\", "\\n": "\n", "\\t": "\t", "\\`": "`", "\\$": "$"}
 MAX_NUMBER_LENGTH = 300
 
 
@@ -70,6 +72,10 @@ def code(source, position, line, tokens, depth):
             line += 1
             continue
         text = match.group()
+        if kind == "tick" or text in ("f", "F") and source[position : position + 1] in ('"', "'"):
+            position, line = with_values(source, position - (kind == "tick"), line, tokens, depth)
+            scan = TOKEN.scanner(source, position).match
+            continue
         if kind == "name":
             if text in KEYWORDS:
                 kind = "keyword"
@@ -79,6 +85,8 @@ def code(source, position, line, tokens, depth):
                 text = swap(text, line)
         elif kind == "num":
             if re.match(r"[A-Za-z0-9_]", source[position : position + 1]):
+                if depth and tokens[-1].text in (".", ":") and ":" in (tokens[-1].text, tokens[-2].text):
+                    raise NagaError(line, FORMAT_HELP)
                 raise NagaError(line, f"a name can't start with a digit: '{text}{source[position]}...'")
             if len(text) > MAX_NUMBER_LENGTH:
                 raise NagaError(line, "this number is too long")
@@ -106,6 +114,60 @@ def code(source, position, line, tokens, depth):
         raise NagaError(start, "this '{' is never closed. Add a '}'.")
     return position, line
 
+
+PLAIN = re.compile(r"""[^"'`\\{}$\n]+""")
+COLOUR = re.compile(r"""\\\[\\?[^\]\\"'\n]*\]""")
+MAX_INSIDE = 40
+
+
+def with_values(source, position, line, tokens, depth):
+    """Reads f"text {value}" or `text ${value}`. position is where the quote is."""
+    quote, first = source[position], line
+    tick = quote == "`"
+    if depth >= MAX_INSIDE:
+        raise NagaError(line, "too many values inside each other. Split it up using let.")
+    tokens.append(Token("open", "text with values", line))
+    position += 1
+    # A colour can start before a value and stop after it, so the text is done as a whole, with \0 where the values go
+    raw, places = "", [len(tokens)]
+    tokens.append(None)
+    while True:
+        c, two = source[position : position + 1], source[position : position + 2]
+        if c == "" or c == "\n" and not tick or two in ("\\", "\\\n"):
+            raise NagaError(first, f"this text is never closed. Add a {quote} at the end.")
+        if c == quote:
+            for place, piece in zip(places, (swap(raw, first) if "\\" in raw else raw).split("\0")):
+                tokens[place] = Token("str", piece, first)
+            tokens.append(Token("shut", "", line))
+            return position + 1, line
+        if two == ("${" if tick else "{") or c == "{" and not tick and two != "{{":
+            tokens.append(Token("symbol", "{", line))
+            position, line = code(source, position + (2 if tick else 1), line, tokens, depth + 1)
+            raw += "\0"
+            places.append(len(tokens))
+            tokens.append(None)
+            continue
+        if c == "\0":
+            raise NagaError(line, "this text has a character that Naga can't read.")
+        if found := PLAIN.match(source, position) or COLOUR.match(source, position):
+            piece = found.group()
+        elif c == "\\":
+            if two[1] not in ("\"'\\nt`$" if tick else "\"'\\nt"):
+                raise NagaError(line, COLOUR_HELP if two[1] == "[" else BAD_ESCAPE.format(two))
+            piece = two
+        elif not tick and two in ("{{", "}}"):
+            position += 1
+            piece = c
+        else:
+            piece = c
+            line += c == "\n"
+        raw += piece
+        position += len(piece)
+
+
+BAD_ESCAPE = '{} is not allowed in text. Use \\" \\\\ \\n or \\t.'
+FORMAT_HELP = "a value in text can't have a format after ':'. For fewer digits, write {round(x, 2)}."
+COLOUR_HELP = "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\."
 
 LETTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
@@ -136,14 +198,14 @@ def explain(source, position):
         rest = source[position:].split("\n", 1)[0]
         bad = re.search(r'''\\[^"'\\nt]''', re.sub(r"""\\\\|\\\[\\?[^\]\\"'\n]*\]""", "  ", rest))
         if bad and bad.group() == "\\[":
-            return "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\."
+            return COLOUR_HELP
         if bad:
-            return f'{bad.group()} is not allowed in text. Use \\" \\\\ \\n or \\t.'
+            return BAD_ESCAPE.format(bad.group())
         return f"this text is never closed. Add a {character} at the end."
-    if character == "`":
-        return 'text needs " or \' around it. Join pieces with +.'
     if character == ";":
         return "Naga has no semicolons. Start a new line instead."
+    if character == "?":
+        return "Naga has no '?'. Write it like this: 1 if ready else 2."
     if character == "!":
         return "use 'not' instead of '!'."
     return f"'{character}' is not part of Naga."

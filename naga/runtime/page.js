@@ -98,7 +98,8 @@ async function _tagged(made, names, given, children) {
     return x;
 }
 
-function _show(x) {
+function _show(...given) {
+    const x = given.length === 1 ? given[0] : given.map(_str).join(" ");
     if (_foreign(x) && typeof x.nodeType === "number") {
         (_parent ?? document.body).append(x);
         return x;
@@ -208,8 +209,6 @@ function _state(control, value) {
 }
 function _report(error) {
     console.error(error);
-    const missing = /\.(\w+) is not a function$/.exec(error?.message);
-    if (missing) error = `there is no .${missing[1]}() here. In a client fn, text and lists have JavaScript's functions, and a dictionary has none`;
     _element("p", "Error: " + (error?.message ?? error)).className = "error";
 }
 function _button(text, run, ...values) {
@@ -231,7 +230,7 @@ function _button(text, run, ...values) {
     });
     return button;
 }
-function _input(text) {
+function _input(text = "") {
     const label = _element("label", _str(text) + " ");
     return _element("input", "", label);
 }

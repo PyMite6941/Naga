@@ -16,7 +16,7 @@ from naga.compile import compile_source
 from naga.errors import NagaError
 from tests.test_06_server import SOURCE, ask, raw
 from tests.test_07_same_answer import CASES, ERROR, PROGRAMS
-from tests.tools import call_server
+from tests.tools import call_client, call_server, needs_node
 
 ROOT = Path(__file__).parent.parent
 WINDOWS = sys.platform == "win32"
@@ -89,6 +89,19 @@ CHANGES = {
     "break in try": "let n = 0 for i in range(5) { try { if i == 3 { break } n += 1 } catch { } } return n",
     "error in a call": "let n = 1 try { n = [1, 2][n + 5] } catch e { return [e, n] }",
 }  # fmt: skip
+
+
+@needs_node
+def test_methods_match_on_the_page():
+    """Text, lists and dictionaries have the same functions in a client fn."""
+    names = [part.strip() for line in METHODS.strip().splitlines() for part in re.split(r" \| ", line)]
+    bodies = [f"return {name}" for name in names] + list(CHANGES.values())
+    source = "\n".join(f"{side} fn {side[0]}{i}() {{\n{body}\n}}" for side in ("server", "client") for i, body in enumerate(bodies))
+    server, client = compile_source(source + "\nclient fn main() { }")
+    left = call_server(server, [(f"s{i}", []) for i in range(len(bodies))])
+    right = call_client(client, [(f"c{i}", []) for i in range(len(bodies))])
+    wrong = [(body, a, b) for body, a, b in zip(bodies, left, right) if a[0] != b[0] or a[0] == "ok" and a != b]
+    assert not wrong, "\n".join(map(str, wrong))
 
 
 def test_methods_match_python(naga, tmp_path):

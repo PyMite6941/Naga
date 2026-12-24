@@ -37,7 +37,7 @@ client fn helper(x) { return x }
         ("client fn main() {\n show({'a': 1, 'a': 2})\n}", 6, "twice"),
         ("client fn main() {\n show(9007199254740993)\n}", 6, "accuracy"),
         ("client fn main(x) { }", 5, "parameters"),
-        ("server fn other() { }", 1, "client fn main()"),
+        ("server fn other() { }", 1, "never starts anything"),
         ("client fn helper() { }", 5, "already created"),
     ],
 )

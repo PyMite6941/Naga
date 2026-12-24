@@ -228,6 +228,13 @@ def expr(item):
         return f"_slice({', '.join('None' if part is None else expr(part) for part in item[2:])})"
     if kind == "mine":
         return expr(item[2])
+    if kind == "pick":
+        return f"({expr(item[3])} if {expr(item[2])} else {expr(item[4])})"
+    if kind == "comp":
+        names = item[3].split(" ")
+        over = f"_iter({expr(item[4])})" if len(names) == 1 else f"_apart({expr(item[4])}, {len(names)})"
+        test = "" if item[5] is None else f" if {expr(item[5])}"
+        return f"[{expr(item[2])} for {', '.join(map(mangle, names))} in {over}{test}]"
     if kind == "attr":
         if keyword.iskeyword(item[3]):
             return f"getattr({expr(item[2])}, {item[3]!r})"
@@ -244,7 +251,7 @@ def expr(item):
         if item[3] and item[3][-1][0] == "named":
             return f"_named({expr(function[2])}).{function[3]}({', '.join(map(expr, item[3]))})"
         is_builtin = function[0] == "name" and function[2] in BUILTINS
-        name = "_" + function[2] if is_builtin else expr(function)
+        name = "_" + function[2].lstrip(".") if is_builtin else expr(function)
         return f"{name}({', '.join(map(expr, item[3]))})"
     if item[2] in ("and", "or"):
         return f"({expr(item[3])} {item[2]} {expr(item[4])})"

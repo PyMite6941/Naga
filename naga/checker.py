@@ -2,14 +2,14 @@
 import keyword
 import re
 
-from naga.builtins import BUILTINS, JS_GLOBALS
+from naga.builtins import BUILTINS, JS_GLOBALS, SPARE
 from naga.errors import NagaError
 
 PACKAGE = re.compile(r"(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*", re.ASCII)
 # Words from Python and JavaScript, and what to write instead
 HABITS = {
     "True": "true", "False": "false", "None": "null", "undefined": "null",
-    "throw": "fail(message)", "raise": "fail(message)", "console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)", "int": "import python builtins",
+    "throw": "fail(message)", "raise": "fail(message)", "console": "show(x) or print(x)", "alert": "show(x)", "append": "push(list, x)",
     "this": "self", "new": "the class's name on its own, like Dog(...)",
 }  # fmt: skip
 BIGGEST_NUMBER = 9_007_199_254_740_991
@@ -79,7 +79,7 @@ class Checker:
             return self.tree
         main = self.top.get("main")
         if main is None or main[0] != "fn":
-            raise NagaError(1, "every program needs a 'client fn main()' for a page, or a 'server fn main()' for the terminal.")
+            raise NagaError(1, "this program never starts anything. Write some code outside the functions, like print(\"hi\"), or add a 'fn main()'.")
         if main[4]:
             raise NagaError(main[1], "main can't have parameters, because nothing calls it with values.")
         return self.tree
@@ -362,6 +362,19 @@ class Checker:
             self.expr(item[4])
         elif kind == "named":
             self.expr(item[3])
+        elif kind == "pick":
+            for part in item[2:]:
+                self.expr(part)
+        elif kind == "comp":
+            _, _, value, names, over, test = item
+            self.expr(over)
+            self.scopes.append({})
+            for name in names.split(" "):
+                self.create(name, line)
+            if test is not None:
+                self.expr(test)
+            self.expr(value)
+            self.scopes.pop()
         elif kind in ("not", "neg", "attr", "mine"):
             box = item[2][2] if item[2][0] == "mine" else item[2]
             if kind == "attr" and self.is_self(("attr", line, box, item[3]), "self") and self.member(self.inside, item[3]) is None:
@@ -455,15 +468,19 @@ class Checker:
         name = function[2] if function[0] == "name" and self.find(function[2]) is None else None
         if name in BUILTINS and name not in self.top:
             sides, least, most = BUILTINS[name]
+            shown = name.lstrip(".")
             if self.side == "both" and len(sides) == 1:
                 raise NagaError(line, f"'{name}' doesn't work in a class for both sides. Write '{sides[0]} class' to use it.")
             if self.side != "both" and self.side not in sides:
                 other = {"show": "print(x)", "print": "show(x)"}.get(name)
                 fix = f"Use {other} here." if other else f"Only a {sides[0]} fn can use it."
                 raise NagaError(line, f"'{name}' doesn't work in a {self.side} fn. {fix}")
+            if name == "input" and self.side != "client" and self.top.get("main", " " * 3)[2] == "client":
+                raise NagaError(line, "'input' makes a box on the page, so only a client fn can use it in a program with a page.")
             if not least <= len(arguments) <= most:
                 amount = count(least, "argument") if least == most else f"{least} to {most} arguments"
-                raise NagaError(line, f"'{name}' needs {amount}, but got {len(arguments)}.")
+                amount = "at least " + count(least, "argument") if most == 99 else amount
+                raise NagaError(line, f"'{shown}' needs {amount}, but got {len(arguments)}.")
         elif name in self.top and self.top[name][0] == "fn":
             target = self.top[name]
             if self.side == "both":
@@ -515,6 +532,8 @@ class Checker:
             raise NagaError(line, f"'{name}' is a built-in function, so it can only be called: {name}(...)")
         item = self.top.get(name)
         if item is None:
+            if name in SPARE:
+                raise NagaError(line, f"'{name}' is a built-in function, so it can only be called: {name}(...)")
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")

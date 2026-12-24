@@ -42,9 +42,44 @@ CASES = [
     ("str(1000000.0 * 1000000 * 1000000)", "1000000000000000000"), ("str(1 / 1000000)", "0.000001"), ("str(1 / 10000000)", "1e-7"),
     ("str(-1.5 / 10000000000)", "-1.5e-10"), ("str(-0.0)", "0"), ("str(123.456)", "123.456"),
     ("str([1, 'a', null, {'k': [true]}])", '[1, "a", null, {"k": [true]}]'), ("str('a')", "a"), ("str(['é\"'])", '["é\\""]'),
+    # Text with values
+    ("f'a{1 + 1}b'", "a2b"), ("f'{[1, null]}{true}'", "[1, null]true"), ("f''", ""), ("f'{{}}'", "{}"), ("f'{{{1}}}'", "{1}"),
+    ("`a${1}$ {2} \\` \\n`", "a1$ {2} ` \n"), ("`two\nlines`", "two\nlines"), ("f'{f\"{1}\" + \"}\"}'", "1}"),
+    ("f\"{ {'a': 5}['a'] }\"", "5"), ("F'{1 if 0 else 2}'", "2"), ("`${`${1}`}`", "1"),
+    # Choosing, and lists made in one go
+    ("1 if 2 > 1 else 1 / 0", 1), ("1 / 0 if [] else 'no'", "no"), ("1 if false else 2 if false else 3", 3), ("(1 if true else 2) + 1", 2),
+    ("[x * 2 for x in range(4) if x % 2]", [2, 6]), ("[c for c in 'a🎉']", ["a", "🎉"]), ("[a + b for a, b in [[1, 2], [3, 4]]]", [3, 7]),
+    ("[k + str(v) for k, v in {'a': 1}.items()]", ["a1"]), ("[[y for y in range(x)] for x in range(3)]", [[], [0], [0, 1]]),
+    ("[a for a, b in [[1, 2], [3]]]", ERROR), ("[a for a, b in [1]]", ERROR), ("[x for x in 5]", ERROR), ("[1 / x for x in [1, 0]]", ERROR),
+    ("[x if x > 1 else 'small' for x in [1, 2]]", ["small", 2]), ("[1 for x in {}]", []),
+    # The other built-in functions
+    ("max([3, 9, 2])", 9), ("max(3, 9)", 9), ("max('b', 'a')", "b"), ("min('hey')", "e"), ("min([])", ERROR), ("max(1, 'a')", ERROR), ("max(5)", ERROR), ("max([[1, 3], [2]])", [2]), ("min([2, 'a'], [2, 'A'])", [2, "A"]),
+    ("sum([1, 2.5])", 3.5), ("sum([])", 0), ("sum(['a'])", ERROR), ("sum([true])", ERROR), ("sum(5)", ERROR), ("abs(-2)", 2), ("abs('a')", ERROR), ("abs(null)", ERROR),
+    ("round(2.5)", 2), ("round(3.5)", 4), ("round(-2.5)", -2), ("round(2.675, 2)", 2.67), ("round(0.125, 2)", 0.12), ("round(0.375, 2)", 0.38),
+    ("round(1234.5678, 1)", 1234.6), ("round(5, 2)", 5), ("str(round(-0.2))", "0"), ("round(1.5, 0.5)", ERROR), ("round(1250, -2)", 1200), ("round(1350, -2)", 1400), ("round(-1250.5, -2)", -1300), ("str(round(-4, -1))", "0"), ("round(49.99, -2)", 0), ("round(9007199254740991, -3)", 9007199254741000), ("round(1, -16)", ERROR), ("round(1, 16)", ERROR), ("round('a')", ERROR),
+    ("str(round(1000000.0 * 1000000 * 1000000 * 1000000))", "1e+24"), ("round(0.1 + 0.2, 15)", 0.3), ("round(1.005, 2)", 1), ("round(4503599627370495.5)", 4503599627370496),
+    ("sorted([10, 9, 1])", [1, 9, 10]), ("sorted('bca')", ["a", "b", "c"]), ("sorted([[2, 'b'], [1, 'z'], [2, 'a']])", [[1, "z"], [2, "a"], [2, "b"]]),
+    ("sorted([1, 'a'])", ERROR), ("sorted({'b': 1, 'a': 2})", ["a", "b"]), ("sorted([[1], [1, 0], []])", [[], [1], [1, 0]]), ("sorted(null)", ERROR),
+    ("reversed([1, 2])", [2, 1]), ("reversed('ab')", ["b", "a"]), ("enumerate(['a', 'b'])", [[0, "a"], [1, "b"]]), ("enumerate('a', 1)", [[1, "a"]]),
+    ("enumerate([1], 0.5)", ERROR), ("zip([1, 2, 3], 'ab')", [[1, "a"], [2, "b"]]), ("zip([1], [2], [3])", [[1, 2, 3]]), ("list('ab')", ["a", "b"]),
+    ("list({'a': 1})", ["a"]), ("list(5)", ERROR), ("any([0, ''])", False), ("any([0, 1])", True), ("any([[]])", False), ("all([])", True), ("all([1, {}])", False),
+    ("int('42')", 42), ("int(' -7\\n')", -7), ("int(-2.9)", -2), ("str(int(-0.5))", "0"), ("int('4.5')", ERROR), ("int('')", ERROR), ("int(null)", ERROR), ("int(true)", ERROR),
+    ("int('1' * 400)", ERROR), ("int('9007199254740993')", 9007199254740992), ("float('1.50')", 1.5), ("float('.5')", 0.5), ("float('1e3')", 1000), ("float('abc')", ERROR), ("float('1_0')", ERROR),
+    ("float(3)", 3), ("float([])", ERROR), ("int('٣')", ERROR),
+    # JavaScript's names
+    ("'🎉ab'.find('b')", 2), ("[10, 9].pop()", 9),
 ]  # fmt: skip
 
 PROGRAMS = {
+    "swap": ("let a, b = 1, 2\na, b = b, a\nreturn a, b", [2, 1]),
+    "swap in a list": ("let xs = [1, 2, 3]\nxs[0], xs[2] = xs[2], xs[0]\nreturn xs", [3, 2, 1]),
+    "take apart": ("let first, second = 'hi'\nreturn second + first", "ih"),
+    "too few": ("let a, b = [1]", ERROR), "too many": ("let a, b = [1, 2, 3]", ERROR), "not a list": ("let a, b = 5", ERROR),
+    "pairs": ("let out = []\nfor i, pair in enumerate({'a': 1}.items()) { let k, v = pair push(out, [i, k, v]) }\nreturn out", [[0, "a", 1]]),
+    "if after a value": ("let n = 0 while true { n += 1 if n > 5 { break } } let m = n if m == 6 { m = 1 if n else 0 } return [n, m]", [6, 1]),
+    "own max": ("let max = 5\nlet sum = [max]\nreturn sum", [5]),
+    "names again": ("let a = [x for x in [1]] let b = [x for x in [2]] for x in [3] { push(a, x) } return a + b", [1, 3, 2]),
+    "list in a loop": ("let out = [] for n in range(3) { push(out, [n * x for x in range(3)]) } return out", [[0, 0, 0], [0, 1, 2], [0, 2, 4]]),
     "loops": (
         "let t = 0\nfor i in range(10) { if i == 2 { continue } if i > 5 { break } t += i }\nwhile t < 20 { t = t * 2 }\nreturn t",
         26,

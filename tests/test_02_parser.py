@@ -71,8 +71,8 @@ def test_trailing_commas():
 @pytest.mark.parametrize(
     "source, hint",
     [
-        ("def add(a) { }", "server fn"),
-        ("function add(a) { }", "client fn"),
+        ("def add(a) { }", "'fn' instead of 'def'"),
+        ("function add(a) { }", "'fn' instead of 'function'"),
         ("client fn main() { const x = 1 }", "let"),
         ("client fn main() { if a: }", "{ }"),
         ("client fn main() { // hello\n}", "comments start with #"),
@@ -80,7 +80,6 @@ def test_trailing_commas():
         ("client fn main() { f() += 1 }", "variable"),
         ("client fn main() { a[f()] += 1 }", "variable first"),
         ("import python a.b", "as b"),
-        ("let x = 1", "inside a function"),
     ],
 )
 def test_helpful_errors(source, hint):

@@ -85,6 +85,10 @@ def f(xs):
     ("raise again", "def g():\n    try:\n        raise KeyError\n    except Exception:\n        raise\ndef f():\n    try:\n        g()\n    except Exception:\n        return 'caught'", []),
     ("assert", "def f():\n    assert 1 < 2, 'no'\n    try:\n        assert 1 > 2, 'yes' + '!'\n    except AssertionError as e:\n        return str(e)", []),
     ("return in try", "def f():\n    for i in [1, 2]:\n        try:\n            return i\n        except Exception:\n            pass", []),
+    ("built-ins", "def f(xs):\n    return [max(xs), min(xs[0], [1]), sorted(xs)[0], round(2.5), abs(-1), any(x > 2 for x in xs[0]), all(xs), list('ab'), sum(x > 1 for x in xs[0])]", [[[1, 3], [0]]]),
+    ("own max", "def max(a):\n    return 'mine'\ndef f(xs):\n    list = max(xs)\n    return [list, min(xs)]", [[2, 1]]),
+    ("pairs in a list", "def f(d):\n    return [k * v for k, v in d.items() if v > 1] + [a for a, b in zip([1], [2])]", [{"a": 2, "b": 1}]),
+    ("int of true", "def f(xs):\n    return int(xs[0] > 1) + int('3') + float('2.5')", [[5]]),
     ("numbers", "def f():\n    return [1e3, 1.5e-7, 0x10, 1_000, .5, 1e15]", []),
 ]  # fmt: skip
 
@@ -153,6 +157,7 @@ function f(xs) {
     ("numbers", "function f() { return [0xff, 1e3, .5, 1_000, 5., 1.5e-7, 0b11] }", []),
     ("text", r"function f() { return 'it\'s \u00e9 \x41 \u{1F389} \ud83c\udf89 \t' + \"\\\" }".replace(r'\"', '"').replace('"\\"', '"\\\\"'), []),
     ("regrouping", "function f(a, b) { return [(a - (b - 1)) * -(a + b), !(a && b), a - (b - a)] }", [5, 3]),
+    ("same names as Python", "function f(s, xs) { const list = 1; return [s.split(''), s.split('b', 1), s.replace('b', '-'), s.split('').reverse().join(''), xs.sort(), xs.reverse(), xs.pop(), xs, list] }", ["abcb", [3, 1, 2]]),
     ("comments", "/* top */ function f() { // hi\n return 1 /* a / b */ / 2 }", []),
 ]  # fmt: skip
 
@@ -285,3 +290,10 @@ def test_comments_are_kept():
 def test_a_main_function_stays_main():
     text = convert("def main():\n    print(1)\nif __name__ == '__main__':\n    main()", ".py")[0]
     assert text == "server fn main() {\n    print(1)\n}\n"
+
+
+def test_converted_code_reads_well():
+    source = "name = input('Name? ')\nages = [int(x) for x in ['1', '2'] if x]\nprint('hi', name, max(ages), 'old' if ages else 'new')"
+    text = convert(source, ".py")[0]
+    for part in ('let name = input("Name? ")', "for x in", 'print("hi", name, max(ages), "old" if ages else "new")'):
+        assert part in text, text

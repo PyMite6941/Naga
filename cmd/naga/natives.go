@@ -261,6 +261,18 @@ func plainData(th *Thread, a []Value) Value {
 	return value
 }
 
+// Asks a question in the terminal, and waits for the answer
+func ask(th *Thread, question string) Value {
+	os.Stdout.WriteString(question)
+	var line string
+	var err error
+	th.wait(func() { line, err = stdin.ReadString('\n') })
+	if err != nil && line == "" {
+		fail("there is nothing more to read")
+	}
+	return text(strings.TrimRight(line, "\r\n"))
+}
+
 func said(a []Value, i int) string { return a[i].p.(string) }
 
 func init() {
@@ -339,17 +351,8 @@ func init() {
 		"search._files": searchFiles,
 		"search._best":  searchBest,
 
-		"system.words": func(th *Thread, a []Value) Value { return texts(th.program.words) },
-		"system.ask": func(th *Thread, a []Value) Value {
-			os.Stdout.WriteString(said(a, 0))
-			var line string
-			var err error
-			th.wait(func() { line, err = stdin.ReadString('\n') })
-			if err != nil && line == "" {
-				fail("there is nothing more to read")
-			}
-			return text(strings.TrimRight(line, "\r\n"))
-		},
+		"system.words":   func(th *Thread, a []Value) Value { return texts(th.program.words) },
+		"system.ask":     func(th *Thread, a []Value) Value { return ask(th, said(a, 0)) },
 		"system.setting": func(th *Thread, a []Value) Value { return text(os.Getenv(said(a, 0))) },
 
 		"time.now": func(th *Thread, a []Value) Value { return number(float64(time.Now().UnixMicro()) / 1e6) },

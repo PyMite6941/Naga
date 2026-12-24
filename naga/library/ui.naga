@@ -319,6 +319,7 @@ client class Slider extends Control {
         self.box.type = "range"
         self.box.min = str(least)
         self.box.max = str(most)
+        self.box.value = str(least)
     }
 
     fn value() { return self.box.valueAsNumber }

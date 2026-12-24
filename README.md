@@ -84,6 +84,7 @@ It's made of objects, like in Java: `self.table.rows = newest` changes the table
 - **The same answer on both sides.** Python and JavaScript disagree on `[]`, `-1 % 5` and more. Naga gives one answer, and the tests run every rule in both.
 - **Light.** A waiting program uses about 10 MB of memory and no measurable processor time.
 - **Starts almost instantly.** Compiling and starting a small program takes about 20 ms, where starting Python or Node.js takes about 60 to 80.
+- **Short when it can be.** `print(f"Hi {name}")` is a whole program. So are `[x * 2 for x in xs]`, `1 if x else 2` and `a, b = b, a`, if you know Python.
 - **Errors that help.** Type `&&`, `const`, `def` or `None` and Naga tells you its word for it.
 - **Converts your old code.** The converter is tested by running programs before and after, and comparing the answers.
 

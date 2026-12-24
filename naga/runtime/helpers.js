@@ -192,6 +192,8 @@ function _set(box, key, value) {
 }
 function _attr(box, name) {
     if (_own(box) && !Object.hasOwn(box, name) && box.constructor.prototype[name] !== undefined) return _method(box, name);
+    const own = _dict(box) && Object.hasOwn(box, name) ? null : _method_for(box, name);
+    if (own !== null) return (...given) => _run(box, name, given);
     const value = box?.[name];
     if (value === undefined) throw new Error("." + name + " doesn't exist here");
     return value;
@@ -236,6 +238,268 @@ function _push(box, x) {
     box.push(x);
     _touch();
     return null;
+}
+
+function _parts(x, amount) {
+    if (!_text(x) && !x?.[Symbol.iterator] && !_dict(x)) throw new Error(`only a list can be split into ${amount} names`);
+    const parts = [..._iter(x)];
+    if (parts.length !== amount) throw new Error(`there are ${amount} names, but ${parts.length} value${parts.length === 1 ? "" : "s"}`);
+    return parts;
+}
+const _apart = (x, amount) => Array.from(_iter(x), item => _parts(item, amount));
+// [value for x in items if test]. work gives the value in a list, or null to leave it out
+async function _gather(items, work) {
+    const result = [];
+    for (const item of items) {
+        const found = await work(item);
+        if (found !== null) result.push(found[0]);
+    }
+    return result;
+}
+
+// The other built-in functions
+function _best(word, given, better) {
+    if (given.length === 1) {
+        if (!_text(given[0]) && !given[0]?.[Symbol.iterator] && !_dict(given[0])) throw new Error(word + " needs a list, or more than one value");
+        given = [..._iter(given[0])];
+    }
+    if (given.length === 0) throw new Error(word + " needs at least one value");
+    return given.reduce((best, x) => (better(x, best) ? x : best));
+}
+const _max = (...given) => _best("max", given, (x, best) => _before(best, x));
+const _min = (...given) => _best("min", given, _before);
+function _sum(x) {
+    let total = 0;
+    for (const item of _iter(x)) {
+        if (!_num(item)) throw new Error("sum needs a list of numbers");
+        total += item;
+    }
+    return total;
+}
+function _abs(x) {
+    if (!_num(x)) throw new Error("abs needs a number");
+    return Math.abs(x);
+}
+function _round(x, digits = 0) {
+    if (!Number.isInteger(digits) || digits < -15 || digits > 15) throw new Error("round needs a whole number from -15 to 15 for the digits");
+    if (!_num(x)) throw new Error("round needs a number");
+    if (digits < 0 && Number.isFinite(x)) {
+        const step = 10 ** -digits, rest = Math.abs(x) % step, below = Math.abs(x) - rest;
+        const up = rest > step / 2 || (rest === step / 2 && (below / step) % 2 === 1);
+        const near = up ? below + step : below;
+        return x < 0 ? 0 - near : near;
+    }
+    if (!(Math.abs(x) < 2 ** 52)) return x;
+    // Exactly in the middle goes to the even one, like in Python. toFixed takes the one further from 0
+    const near = Math.abs(x).toFixed(digits), all = Math.abs(x).toFixed(digits + 60);
+    const middle = /^50*$/.test(all.slice(all.length - 60)), odd = Number(near.at(-1)) % 2 === 1;
+    const result = middle && odd ? Number(all.slice(0, all.length - 60)) : Number(near);
+    return x < 0 ? 0 - result : result;
+}
+// Like <, but lists work too: the first items that differ decide
+function _before(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return _less(a, b);
+    for (let i = 0; i < a.length && i < b.length; i++) if (!_eq(a[i], b[i])) return _before(a[i], b[i]);
+    return a.length < b.length;
+}
+const _in_order = (a, b) => (_before(a, b) ? -1 : _before(b, a) ? 1 : 0);
+const _sorted = x => [..._iter(x)].sort(_in_order);
+const _reversed = x => [..._iter(x)].reverse();
+function _enumerate(x, start = 0) {
+    if (!Number.isInteger(start)) throw new Error("enumerate needs a whole number to start at");
+    return Array.from(_iter(x), (item, i) => [start + i, item]);
+}
+function _zip(...lists) {
+    const all = lists.map(x => [..._iter(x)]);
+    return Array.from({ length: Math.min(...all.map(x => x.length)) }, (_, i) => all.map(x => x[i]));
+}
+const _list = x => [..._iter(x)];
+const _any = x => [..._iter(x)].some(_true);
+const _all = x => [..._iter(x)].every(_true);
+function _int(x) {
+    if (_text(x)) {
+        if (!/^[+-]?[0-9]+$/.test(_strip(x))) throw new Error(_inside(x) + " isn't a whole number");
+        x = Number(_strip(x));
+    } else if (!_num(x)) throw new Error("int needs text or a number");
+    if (!Number.isFinite(x)) throw new Error("this number is too big for int");
+    return Math.trunc(x) + 0;
+}
+function _float(x) {
+    if (_text(x)) {
+        if (!/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(_strip(x))) throw new Error(_inside(x) + " isn't a number");
+        return Number(_strip(x));
+    }
+    if (!_num(x)) throw new Error("float needs text or a number");
+    return x;
+}
+
+// Text, lists and dictionaries have Python's functions on the page too, with the same answers. See methods.go
+const _strip = (x, characters = null, left = true, right = true) => {
+    const all = Array.from(x), fits = characters === null ? c => /[\s\x1c-\x1f\x85]/.test(c) : c => _wanted(characters).includes(c);
+    let start = 0, stop = all.length;
+    while (left && start < stop && fits(all[start])) start++;
+    while (right && start < stop && fits(all[stop - 1])) stop--;
+    return all.slice(start, stop).join("");
+};
+function _wanted(x) {
+    if (!_text(x)) throw new Error("this needs text");
+    return x;
+}
+function _whole_number(x) {
+    if (!Number.isInteger(x)) throw new Error("this needs a whole number");
+    return x;
+}
+function _separator(x) {
+    if (_wanted(x) === "") throw new Error("empty separator");
+    return x;
+}
+const _size = x => Array.from(x).length;
+const _place_of = (x, i) => (i < 0 ? -1 : _size(x.slice(0, i)));
+function _found(i, message) {
+    if (i < 0) throw new Error(message);
+    return i;
+}
+const _every_letter = (x, test) => x !== "" && Array.from(x).every(c => test.test(c));
+function _fill(x, width, fill, left, right) {
+    if (_size(_wanted(fill)) !== 1) throw new Error("the character to fill with has to be one character");
+    const missing = Math.max(_whole_number(width) - _size(x), 0);
+    const before = left && right ? Math.floor(missing / 2) + (missing & width & 1) : left ? missing : 0;
+    return fill.repeat(before) + x + fill.repeat(missing - before);
+}
+function _split(x, by = null, most = -1, from_right = false) {
+    _whole_number(most);
+    let parts = by === null ? x.split(/[\s\x1c-\x1f\x85]+/).filter(part => part !== "") : x.split(_separator(by));
+    if (most < 0 || parts.length <= most + 1) return parts;
+    if (by !== null) {
+        return from_right ? [parts.slice(0, parts.length - most).join(by), ...parts.slice(parts.length - most)]
+            : [...parts.slice(0, most), parts.slice(most).join(by)];
+    }
+    // The rest stays as it was, with its own spaces
+    let rest = _strip(x, null, !from_right, from_right);
+    parts = [];
+    while (parts.length < most) {
+        const at = from_right ? rest.search(/[\s\x1c-\x1f\x85][^\s\x1c-\x1f\x85]*$/) : rest.search(/[\s\x1c-\x1f\x85]/);
+        parts.push(from_right ? rest.slice(at + 1) : rest.slice(0, at));
+        rest = _strip(from_right ? rest.slice(0, at) : rest.slice(at), null, !from_right, from_right);
+    }
+    return from_right ? [rest, ...parts.reverse()] : [...parts, rest];
+}
+const _text_methods = {
+    lower: x => x.toLowerCase(), upper: x => x.toUpperCase(),
+    title: x => x.replace(/\p{L}+/gu, word => _capital(word)),
+    capitalize: x => _capital(x),
+    strip: (x, c) => _strip(x, c), lstrip: (x, c) => _strip(x, c, true, false), rstrip: (x, c) => _strip(x, c, false, true),
+    startswith: (x, part) => x.startsWith(_wanted(part)), endswith: (x, part) => x.endsWith(_wanted(part)),
+    find: (x, part) => _place_of(x, x.indexOf(_wanted(part))), rfind: (x, part) => _place_of(x, x.lastIndexOf(_wanted(part))),
+    index: (x, part) => _found(_place_of(x, x.indexOf(_wanted(part))), "substring not found"),
+    rindex: (x, part) => _found(_place_of(x, x.lastIndexOf(_wanted(part))), "substring not found"),
+    isdigit: x => _every_letter(x, /\p{Nd}/u), isalpha: x => _every_letter(x, /\p{L}/u), isalnum: x => _every_letter(x, /[\p{L}\p{N}]/u),
+    isspace: x => _every_letter(x, /[\s\x1c-\x1f\x85]/),
+    isupper: x => x.toUpperCase() === x && x.toLowerCase() !== x, islower: x => x.toLowerCase() === x && x.toUpperCase() !== x,
+    center: (x, width, fill = " ") => _fill(x, width, fill, true, true),
+    ljust: (x, width, fill = " ") => _fill(x, width, fill, false, true), rjust: (x, width, fill = " ") => _fill(x, width, fill, true, false),
+    splitlines: x => x.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").slice(x === "" ? 1 : 0),
+    split: (x, by, most) => _split(x, by, most), rsplit: (x, by, most) => _split(x, by, most, true),
+    count: (x, part) => (_wanted(part) === "" ? _size(x) + 1 : x.split(part).length - 1),
+    join: (x, items) => [..._iter(items)].map(part => {
+        if (!_text(part)) throw new Error("join needs a list with only text in it");
+        return part;
+    }).join(x),
+    replace: (x, old, by, most = -1) => {
+        const parts = _wanted(old) === "" ? ["", ...Array.from(x), ""] : x.split(old);
+        _wanted(by);
+        const amount = _whole_number(most) < 0 ? parts.length - 1 : Math.min(most, parts.length - 1);
+        return parts.slice(0, amount + 1).join(by) + parts.slice(amount + 1).map(part => old + part).join("");
+    },
+    removeprefix: (x, part) => (x.startsWith(_wanted(part)) ? x.slice(part.length) : x),
+    removesuffix: (x, part) => (part !== "" && x.endsWith(_wanted(part)) ? x.slice(0, x.length - part.length) : x),
+    partition: (x, by) => {
+        const at = x.indexOf(_separator(by));
+        return at < 0 ? [x, "", ""] : [x.slice(0, at), by, x.slice(at + by.length)];
+    },
+    rpartition: (x, by) => {
+        const at = x.lastIndexOf(_separator(by));
+        return at < 0 ? ["", "", x] : [x.slice(0, at), by, x.slice(at + by.length)];
+    },
+    zfill: (x, width) => {
+        const missing = "0".repeat(Math.max(_whole_number(width) - _size(x), 0));
+        return missing !== "" && /^[+-]/.test(x) ? x[0] + missing + x.slice(1) : missing + x;
+    },
+};
+function _capital(x) {
+    const [first = "", ...rest] = x;
+    return first.toUpperCase() + rest.join("").toLowerCase();
+}
+const _place_in = (x, item) => x.findIndex(other => _eq(other, item));
+const _list_methods = {
+    append: (x, item) => { x.push(item); },
+    extend: (x, more) => { x.push(...[..._iter(more)]); },
+    insert: (x, i, item) => { x.splice(_whole_number(i), 0, item); },
+    remove: (x, item) => { x.splice(_found(_place_in(x, item), "list.remove(x): x not in list"), 1); },
+    pop: (x, i = -1) => {
+        if (x.length === 0) throw new Error("pop from empty list");
+        return x.splice(_place(x.length, i), 1)[0];
+    },
+    index: (x, item) => _found(_place_in(x, item), _str(item) + " is not in list"),
+    count: (x, item) => x.filter(other => _eq(other, item)).length,
+    sort: x => { x.sort(_in_order); },
+    reverse: x => { x.reverse(); },
+    copy: x => [...x],
+    clear: x => { x.length = 0; },
+};
+function _key(x) {
+    if (!_text(x)) throw new Error("dictionary keys must be strings");
+    return x;
+}
+const _dict_methods = {
+    get: (x, key, other = null) => (Object.hasOwn(x, _key(key)) ? x[key] : other),
+    setdefault: (x, key, other = null) => {
+        if (!Object.hasOwn(x, _key(key))) _set(x, key, other);
+        return x[key];
+    },
+    pop: (x, key, ...other) => {
+        if (Object.hasOwn(x, _key(key))) {
+            const value = x[key];
+            delete x[key];
+            return value;
+        }
+        if (other.length === 0) throw new Error("key not found: " + key);
+        return other[0];
+    },
+    keys: x => Object.keys(x), values: x => Object.values(x), items: x => Object.entries(x),
+    update: (x, more) => {
+        if (!_dict(more)) throw new Error("update needs a dictionary");
+        for (const key of Object.keys(more)) _set(x, key, more[key]);
+    },
+    copy: x => Object.fromEntries(Object.entries(x)),
+    clear: x => { for (const key of Object.keys(x)) delete x[key]; },
+};
+const _changes = new Set(["append", "extend", "insert", "remove", "pop", "sort", "reverse", "clear", "setdefault", "update"]);
+// How many values the ones with a choice can get. The others need what they have
+const _amounts = {
+    strip: [0, 1], lstrip: [0, 1], rstrip: [0, 1], split: [0, 2], rsplit: [0, 2], center: [1, 2], ljust: [1, 2], rjust: [1, 2],
+    replace: [2, 3], get: [1, 2], setdefault: [1, 2],
+};
+function _method_for(box, name) {
+    const all = _text(box) ? _text_methods : Array.isArray(box) ? _list_methods : _dict(box) ? _dict_methods : null;
+    return all && Object.hasOwn(all, name) ? all[name] : null;
+}
+function _run(box, name, given) {
+    const own = _dict(box) && Object.hasOwn(box, name) && typeof box[name] === "function" ? null : _method_for(box, name);
+    // Something that Python can't have, like a function that compares or a pattern, is for JavaScript's own
+    if (own === null || !_dict(box) && given.some(_foreign) && typeof box[name] === "function") {
+        if (typeof box?.[name] !== "function") throw new Error(`.${name} doesn't exist here`);
+        const answer = box[name](...given);
+        if (Array.isArray(box)) _touch();
+        return answer;
+    }
+    const [least, most] = name === "pop" ? (_dict(box) ? [1, 2] : [0, 1]) : _amounts[name] ?? [own.length - 1, own.length - 1];
+    if (given.length < least || given.length > most) throw new Error(`this needs ${least} argument${least === 1 ? "" : "s"}`);
+    if (_changes.has(name)) {
+        _changeable(box);
+        _touch();
+    }
+    return own(box, ...given) ?? null;
 }
 
 const _str = x => (_text(x) ? x : _inside(x));

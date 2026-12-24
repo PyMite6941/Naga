@@ -60,7 +60,7 @@ class Linker:
         self.loading.append(path)
         try:
             data, text = read(path)
-            parsed = parse(lex(text))
+            parsed = parse(lex(text), library=True)
             if self.private and os.path.dirname(path) != OWN:
                 self.keep_private(parsed)
             tree = self.link(parsed, name)
@@ -204,6 +204,9 @@ def step_aside(item, taken):
     if not isinstance(item, tuple):
         return item
     place = {"name": 2, "let": 2, "for": 2, "type": 2, "try": 3}.get(item[0]) if type(item[1]) is int else None
+    if item[0] == "comp" and type(item[1]) is int:
+        item = Node((*item[:3], " ".join(name + "." if name in taken else name for name in item[3].split(" ")), *item[4:]))
+        item.depth = 1
     result = [
         part + "." if i == place and type(part) is str and part in taken else step_aside(part, taken) for i, part in enumerate(item)
     ]
@@ -276,6 +279,9 @@ class Renamer:
             return self.member(item)
         if kind in ("let", "for", "try"):
             self.check_new(item[3] if kind == "try" else item[2], item[1], [*self.names, *self.own])
+        if kind == "comp":
+            for name in item[3].split(" "):
+                self.check_new(name, item[1], [*self.names, *self.own])
         rebuilt = [self.visit(part) for part in item[2:]]
         if hasattr(item, "depth"):
             result = type(item)((kind, item[1], *rebuilt))
