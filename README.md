@@ -25,7 +25,9 @@ func frontend() {
 }
 ```
 
-`guess` runs in the browser. `mood` runs in Python on the server, where your AI key stays. Naga writes the request between them.
+`guess` runs in the browser. `mood` runs in Python on the server, where your AI key stays. The page just calls it, like any other func. No routes, no `fetch`, no JSON.
+
+**[Why Naga?](https://pymite6941.github.io/Naga/why.html)** The same live app takes 62 lines with Flask and JavaScript, and 10 with Naga.
 
 **[Read the docs](https://pymite6941.github.io/Naga/)**, or [learn Naga in 10 minutes](https://pymite6941.github.io/Naga/learn.html) with Python and JavaScript side by side.
 

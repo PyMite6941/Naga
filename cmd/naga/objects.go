@@ -353,7 +353,8 @@ func (c *Checker) shape(item *Item) {
 }
 
 func (c *Checker) class(item *Item) {
-	c.side, c.inside = item.side, item
+	c.enter(item.side)
+	c.inside = item
 	for _, field := range item.fields {
 		c.scopes = []map[string]int{{}}
 		if field.a != nil {

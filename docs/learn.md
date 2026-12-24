@@ -54,7 +54,9 @@ func frontend() {
 }
 ```
 
-You don't write routes, `fetch`, JSON or `await`.
+You don't write routes, `fetch`, JSON or `await`. A backend func also works as a value, so `button("Roll", roll, 6)` runs it on the server at each click.
+
+Each part has its own names, so both can have a `total`. The frontend only sees the backend's funcs and its [live variables](#8-live-variables).
 
 What happens when:
 

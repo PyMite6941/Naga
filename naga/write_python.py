@@ -57,16 +57,6 @@ def number(text):
     return text.lstrip("0") or "0" if "." not in text else repr(float(text))
 
 
-def calls_in(item, found):
-    # Collects the name of every function called anywhere inside item
-    if isinstance(item, (tuple, list)):
-        if len(item) == 4 and item[0] == "call" and item[2][0] == "name":
-            found.add(item[2][2])
-        for part in item:
-            calls_in(part, found)
-    return found
-
-
 def is_terminal(functions):
     return "frontend" not in [item[3] for item in functions]
 
@@ -83,13 +73,15 @@ def write_python(tree):
             lines += ["", "", *function(item, changeable)]
     for item in in_order(classes):
         if item[2] != "client":
-            lines += ["", "", *class_(item, changeable)]
+            # A class for both sides has no shared variables, so a name that's also one of those is its own
+            lines += ["", "", *class_(item, changeable if item[2] == "server" else set())]
     lines += [""] + [first_value(item) for item in shared if item[2] != "client"]
     if saved := [item[3] for item in shared if item[2] == "saved"]:
         lines += ["", "_saved = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in saved), "}"]
 
-    # Only functions that the frontend calls can be reached over the network
-    called = calls_in([item[5:] for item in [*functions, *classes] if item[2] == "client"], set())
+    # Only functions that the frontend uses can be reached over the network
+    called = set()
+    names_in([[item[5:] for item in [*functions, *classes] if item[2] == "client"], [item[4] for item in shared if item[2] == "client"]], called)
     table = [
         f"    {json.dumps(item[3])}: ({mangle(item[3])}, {len(item[4])}),"
         for item in functions

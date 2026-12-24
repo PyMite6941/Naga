@@ -272,6 +272,15 @@ async function _call_server(name, values) {
     if ("error" in answer) throw new Error(answer.error);
     return _receive(answer.result);
 }
+// A func in the backend as a value, like in button("Go", save). It's the same one each time, so it can be compared
+const _backends = new Map();
+function _backend(name, needs) {
+    if (!_backends.has(name)) {
+        const run = async (...values) => _call_server(name, values.slice(0, needs));
+        _backends.set(name, Object.assign(run, { _needs: needs, _word: name }));
+    }
+    return _backends.get(name);
+}
 // For a func in the backend with yield. Every line of the answer is JSON, and the last one has no value in it
 async function* _stream_server(name, values) {
     const reader = (await _ask_server(name, values)).body.getReader();

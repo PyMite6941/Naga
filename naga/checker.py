@@ -31,6 +31,22 @@ def yields(body):
     return any(item[0] == "yield" or any(type(part) is list and yields(part) for part in item[2:]) for item in body if type(item) is tuple)
 
 
+def home(item):
+    """The only side that something at the top belongs to, or None."""
+    if item[0] in ("import_python", "import_js"):
+        return "server" if item[0] == "import_python" else "client"
+    return item[2] if item[0] in ("fn", "shared") and item[2] in ("client", "server") else None
+
+
+def is_backend_func(item):
+    return item[0] == "fn" and item[2] == "server"
+
+
+def hidden(item, side):
+    """Can't code on this side use this at all? Then its name is free there. The frontend sees the backend's funcs."""
+    return home(item) is not None and home(item) != side and not (is_backend_func(item) and side != "server")
+
+
 def check(tree, needs_main=True):
     return Checker(tree, needs_main).check()
 
@@ -39,7 +55,7 @@ class Checker:
     def __init__(self, tree, needs_main=True):
         self.needs_main = needs_main
         self.tree = tree
-        self.top = {}  # name -> import, function or shared variable
+        self.views = {"client": {}, "server": {}}  # what each side sees: name -> import, function or shared variable
         self.scopes = []
         self.side = None
         self.loops = 0
@@ -49,6 +65,14 @@ class Checker:
         self.streams = {}  # name -> is it a function with yield?
         self.inside = None  # the class that this code is in
         self.drawing = False  # in the draw of a client class?
+
+    @property
+    def top(self):
+        return self.views["server" if self.side == "server" else "client"]
+
+    @top.setter
+    def top(self, names):
+        self.views = {"client": names, "server": names}
 
     def check(self):
         _, _, imports, functions, shared, classes = self.tree
@@ -106,9 +130,15 @@ class Checker:
     def add_top(self, name, item):
         if name in BUILTINS:
             raise NagaError(item[1], f"'{name}' is a built-in function. Pick another name.")
-        if name in self.top:
-            raise NagaError(item[1], f"'{name}' was already created on line {self.top[name][1]}. Pick another name.")
-        self.top[name] = item
+        side = home(item)
+        for view in self.views.values():
+            older = view.get(name)
+            # The two parts can use the same name, when neither of them sees the other one
+            if older and not (side and home(older) and side != home(older) and not is_backend_func(item) and not is_backend_func(older)):
+                raise NagaError(item[1], f"'{name}' was already created on line {older[1]}. Pick another name.")
+        for where, view in self.views.items():
+            if where == side or name not in view:
+                view[name] = item
 
     def function(self, item):
         _, line, self.side, _, parameters, body = item
@@ -245,7 +275,7 @@ class Checker:
             raise NagaError(line, f"'{name}' is a built-in function. Pick another name.")
         if self.inside is not None and name in ("self", "super"):
             raise NagaError(line, f"'{name}' means something else in a class. Pick another name.")
-        older = self.top[name][1] if name in self.top else self.find(name)
+        older = self.top[name][1] if name in self.top and not hidden(self.top[name], self.side) else self.find(name)
         if older is not None:
             raise NagaError(line, f"'{name}' was already created on line {older}. Pick another name, or drop the 'let'.")
         self.scopes[-1][name] = line
@@ -556,9 +586,8 @@ class Checker:
         if item[0] == "shared" and item[2] != self.side:
             fix = "Return it from a func in the backend instead." if self.side == "client" else "Pass the value in instead."
             raise NagaError(line, f"'{name}' belongs to {PLACES[item[2]]}, so {PLACES[self.side]} can't use it. {fix}")
-        if item[0] == "fn" and item[2] != self.side:
-            fix = "Wrap it in a func in the frontend first." if self.side == "client" else "Return a value to the frontend instead."
-            raise NagaError(line, f"'{name}' is in {PLACES[item[2]]}, so {PLACES[self.side]} can't pass it around. {fix}")
+        if item[0] == "fn" and item[2] == "client" and self.side == "server":
+            raise NagaError(line, f"'{name}' is in the frontend, so the backend can't pass it around. Return a value to the frontend instead.")
         if item[0] == "import_python" and self.side == "client":
             raise NagaError(
                 line,

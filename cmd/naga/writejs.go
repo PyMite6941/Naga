@@ -396,6 +396,9 @@ func (w *jsWriter) expr(n *Node) string {
 		if w.live[n.text] {
 			return "_live_get(" + quoteJS(n.text) + ")"
 		}
+		if item := w.servers[n.text]; item != nil {
+			return fmt.Sprintf("_backend(%s, %d)", quoteJS(n.text), len(item.parameters))
+		}
 		return mangle(n.text)
 	case nBool:
 		return strconv.FormatBool(n.yes)

@@ -484,11 +484,55 @@ function _method_for(box, name) {
     const all = _text(box) ? _text_methods : Array.isArray(box) ? _list_methods : _dict(box) ? _dict_methods : null;
     return all && Object.hasOwn(all, name) ? all[name] : null;
 }
+// JavaScript's list functions that take a func. Naga's funcs can wait for the backend, so these wait for each answer
+const _lists = {
+    async map(xs, f) {
+        const result = [];
+        for (let i = 0; i < xs.length; i++) result.push(await f(xs[i], i, xs));
+        return result;
+    },
+    async forEach(xs, f) { await _lists.map(xs, f); return null; },
+    async flatMap(xs, f) { return (await _lists.map(xs, f)).flat(); },
+    async filter(xs, f) {
+        const result = [];
+        for (let i = 0; i < xs.length; i++) if (_true(await f(xs[i], i, xs))) result.push(xs[i]);
+        return result;
+    },
+    async findIndex(xs, f) {
+        for (let i = 0; i < xs.length; i++) if (_true(await f(xs[i], i, xs))) return i;
+        return -1;
+    },
+    async find(xs, f) { return xs[await _lists.findIndex(xs, f)] ?? null; },
+    async some(xs, f) { return await _lists.findIndex(xs, f) >= 0; },
+    async every(xs, f) { return await _lists.findIndex(xs, async (...x) => !_true(await f(...x))) < 0; },
+    async reduce(xs, f, ...first) {
+        if (!xs.length && !first.length) throw new Error("reduce needs a first value for an empty list");
+        let result = first.length ? first[0] : xs[0];
+        for (let i = first.length ? 0 : 1; i < xs.length; i++) result = await f(result, xs[i], i, xs);
+        return result;
+    },
+    async sort(xs, f) {
+        const merged = async list => {
+            if (list.length < 2) return list;
+            const middle = list.length >> 1, a = await merged(list.slice(0, middle)), b = await merged(list.slice(middle)), result = [];
+            while (a.length && b.length) result.push(await f(a[0], b[0]) <= 0 ? a.shift() : b.shift());
+            return [...result, ...a, ...b];
+        };
+        xs.splice(0, xs.length, ...await merged([...xs]));
+        _touch();
+        return xs;
+    },
+};
 function _run(box, name, given) {
     const own = _dict(box) && Object.hasOwn(box, name) && typeof box[name] === "function" ? null : _method_for(box, name);
     // Something that Python can't have, like a function that compares or a pattern, is for JavaScript's own
     if (own === null || !_dict(box) && given.some(_foreign) && typeof box[name] === "function") {
         if (typeof box?.[name] !== "function") throw new Error(`.${name} doesn't exist here`);
+        if (Array.isArray(box) && Object.hasOwn(_lists, name) && typeof given[0] === "function") {
+            if (name === "sort") _changeable(box);
+            const [run, ...more] = given;
+            return _lists[name](box, run._needs === undefined ? run : (...values) => run(...values.slice(0, run._needs)), ...more);
+        }
         const answer = box[name](...given);
         if (Array.isArray(box)) _touch();
         return answer;

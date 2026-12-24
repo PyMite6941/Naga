@@ -131,6 +131,7 @@ func (s *Shell) one(part typed) {
 		panic(problems[0])
 	}
 	checker := newChecker()
+	checker.views[1] = checker.top // there's no page here
 	var libraries []*Item
 	for _, library := range s.program.linker.libraries {
 		for _, items := range library.tree.all() {
