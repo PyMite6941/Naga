@@ -44,7 +44,7 @@ def node(script):
 
 def client_script(text, after):
     # Leaves out the last line, which starts main
-    return PAGE + text.replace("\nmain_().catch(_report);", "").replace("\n_start_live().then(main_)", "\nPromise.resolve()") + after
+    return PAGE + text.replace("\nfrontend_().catch(_report);", "").replace("\n_start_live().then(frontend_)", "\nPromise.resolve()") + after
 
 
 def call_client(text, calls):
@@ -73,5 +73,5 @@ def call_server(text, calls):
 def shown(source):
     # What a program with only client code writes on the page
     text = compile_source(source)[1]
-    after = "\nawait main_().catch(_report);\nconsole.log(JSON.stringify(_lines()));"
+    after = "\nawait frontend_().catch(_report);\nconsole.log(JSON.stringify(_lines()));"
     return node(client_script(text, after))

@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -15,6 +14,8 @@ import (
 type Frame struct {
 	v      []Value
 	th     *Thread
+	fn     *Func
+	at     int // the place of what it's doing now
 	result Value
 	each   func(x Value) bool // gets what yield gives. False means that nobody wants more
 }
@@ -32,16 +33,32 @@ type Expr func(f *Frame) Value
 type Test func(f *Frame) bool
 type Stmt func(f *Frame) flow
 
+// Step is one statement, and its place in the file
+type Step struct {
+	run Stmt
+	at  int
+}
+
 type Func struct {
 	name       string
-	parameters int // -1 for any amount
+	word       string // for a method, its name without the class
+	file       string // the library that it's from, or nothing
+	parameters int    // -1 for any amount
 	slots      int
-	body       []Stmt
+	names      map[string]int // variable -> its slot
+	body       []Step
 	native     func(th *Thread, a []Value) Value
 	id         int // for python
 
 	self   *Object // for a method that was taken from its object
 	method *Func
+}
+
+func (fn *Func) said() string {
+	if fn.word != "" {
+		return fn.word
+	}
+	return fn.name
 }
 
 type Global struct{ v Value }
@@ -59,6 +76,9 @@ type Program struct {
 	globals     map[string]*Global
 	classes     map[string]*Class
 	linker      *Linker
+	name        string // of the file
+	source      string
+	values      bool // can a mistake show what's in the variables?
 	folder      string
 	words       []string
 	bridge      Bridge
@@ -94,6 +114,7 @@ type Thread struct {
 	line    *Line           // the connection to python, if it was used
 	context context.Context // ends when the visitor leaves, or nil
 	saving  bool            // is this for the file with saved variables?
+	failure *Fail           // the last mistake that attempt found
 }
 
 const maxCalls = 10_000
@@ -111,6 +132,7 @@ func (th *Thread) enter(slots int) *Frame {
 		f.v = make([]Value, slots)
 	}
 	f.v = f.v[:slots]
+	f.at = 0
 	return f
 }
 
@@ -149,12 +171,23 @@ func (th *Thread) wait(work func()) {
 
 // Runs work, and gives back the error message if there was one
 func (th *Thread) attempt(work func()) (message string, failed bool) {
+	return th.try(work, true)
+}
+
+// With explain, it also remembers where the mistake was
+func (th *Thread) try(work func(), explain bool) (message string, failed bool) {
 	depth := th.depth
 	defer func() {
 		if problem := recover(); problem != nil {
 			found, ok := problem.(*Fail)
 			if !ok {
 				panic(problem)
+			}
+			if explain {
+				if found.calls == nil {
+					found.calls = th.trace(0)
+				}
+				th.failure = found
 			}
 			th.depth = depth
 			message, failed = found.message, true
@@ -167,8 +200,11 @@ func (th *Thread) attempt(work func()) (message string, failed bool) {
 func (fn *Func) run(f *Frame) Value {
 	f.th.tick()
 	result := null
-	for _, s := range fn.body {
-		if s(f) == goReturn {
+	f.fn = fn
+	for i := range fn.body {
+		s := &fn.body[i]
+		f.at = s.at
+		if s.run(f) == goReturn {
 			result = f.result
 			break
 		}
@@ -181,7 +217,7 @@ func (th *Thread) call(function Value, a []Value) Value {
 	switch fn := function.p.(type) {
 	case *Func:
 		if fn.parameters >= 0 && fn.parameters != len(a) {
-			fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+			fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
 		}
 		if fn.native != nil {
 			return fn.native(th, a)
@@ -210,6 +246,9 @@ func (th *Thread) stream(fn *Func, a []Value, work func(x Value) bool) {
 	fn.run(f)
 	f.each = nil
 	if failed {
+		if th.failure != nil && th.failure.message == problem {
+			panic(th.failure) // it still knows where it was
+		}
 		fail(problem)
 	}
 }
@@ -246,7 +285,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 			if old := p.saved.old; item.side == "saved" && old != nil && old.find(item.name) >= 0 {
 				p.globals[item.name].v = th.revive(old.values[old.find(item.name)], true)
 			} else {
-				p.globals[item.name].v = p.evaluate(th, item.value)
+				p.globals[item.name].v = p.evaluate(th, item.value, item.file)
 			}
 		}
 	}
@@ -269,7 +308,7 @@ func (p *Program) startTimers(tree *Tree) {
 				}
 				p.release()
 				if failed {
-					fmt.Fprintln(os.Stderr, "error in 'every':", message)
+					p.complain(th, "error in 'every'", message)
 				}
 			}
 		}()
@@ -285,28 +324,29 @@ func (p *Program) define(item *Item) {
 	fn.parameters = len(item.parameters)
 	if native := nativeStreams[item.name]; native != nil && p.linker.hasNative(item.name) {
 		amount := len(item.parameters)
-		fn.body = []Stmt{func(f *Frame) flow { native(f.th, f.v[:amount], f.each); return goReturn }}
+		fn.body = []Step{{run: func(f *Frame) flow { native(f.th, f.v[:amount], f.each); return goReturn }}}
 	} else if native := natives[item.name]; native != nil && p.linker.hasNative(item.name) {
 		amount := len(item.parameters)
 		for _, n := range item.body {
 			if n.kind == nType {
-				fn.body = append(fn.body, c.statement(n))
+				fn.body = append(fn.body, Step{run: c.statement(n)})
 			}
 		}
-		fn.body = append(fn.body, func(f *Frame) flow {
+		fn.body = append(fn.body, Step{run: func(f *Frame) flow {
 			f.result = native(f.th, f.v[:amount])
 			return goReturn
-		})
+		}})
 	} else {
 		fn.body = c.block(item.body)
 	}
-	fn.slots = len(c.slots)
+	fn.slots, fn.names, fn.file = len(c.slots), c.slots, item.file
 }
 
-func (p *Program) evaluate(th *Thread, n *Node) Value {
+func (p *Program) evaluate(th *Thread, n *Node, file string) Value {
 	c := &compiler{program: p, slots: map[string]int{}}
 	work := c.expr(n)
 	f := th.enter(len(c.slots))
+	f.fn, f.at = &Func{file: file, names: c.slots}, n.line
 	result := work(f)
 	th.leave(f)
 	return result
@@ -329,17 +369,19 @@ func (c *compiler) slot(name string) int {
 	return i
 }
 
-func (c *compiler) block(body []*Node) []Stmt {
-	result := make([]Stmt, len(body))
+func (c *compiler) block(body []*Node) []Step {
+	result := make([]Step, len(body))
 	for i, n := range body {
-		result[i] = c.statement(n)
+		result[i] = Step{c.statement(n), n.line}
 	}
 	return result
 }
 
-func runAll(body []Stmt, f *Frame) flow {
-	for _, s := range body {
-		if next := s(f); next != goOn {
+func runAll(body []Step, f *Frame) flow {
+	for i := range body {
+		s := &body[i]
+		f.at = s.at
+		if next := s.run(f); next != goOn {
 			return next
 		}
 	}
@@ -374,9 +416,9 @@ func (c *compiler) statement(n *Node) Stmt {
 			return runAll(other, f)
 		}
 	case nWhile:
-		test, body := c.test(n.a), c.block(n.items)
+		test, body, at := c.test(n.a), c.block(n.items), n.a.line
 		return func(f *Frame) flow {
-			for test(f) {
+			for ; test(f); f.at = at {
 				f.th.tick()
 				if next := runAll(body, f); next == goBreak {
 					break
@@ -399,7 +441,7 @@ func (c *compiler) statement(n *Node) Stmt {
 		caught := c.block(n.other)
 		return func(f *Frame) flow {
 			next := goOn
-			message, failed := f.th.attempt(func() { next = runAll(body, f) })
+			message, failed := f.th.try(func() { next = runAll(body, f) }, false)
 			if !failed {
 				return next
 			}
@@ -453,12 +495,13 @@ func (c *compiler) loop(n *Node) Stmt {
 	} else {
 		over = c.expr(n.a)
 	}
-	slot, body := c.slot(n.text), c.block(n.items)
+	slot, body, at := c.slot(n.text), c.block(n.items), n.a.line
 	return func(f *Frame) flow {
 		result := goOn
 		work := func(x Value) bool {
 			f.v[slot] = x
 			next := runAll(body, f)
+			f.at = at
 			if next == goReturn {
 				result = next
 			}
@@ -572,6 +615,7 @@ func (c *compiler) all(items []*Node) []Expr {
 }
 
 func (c *compiler) test(n *Node) Test {
+	at := n.line
 	switch n.kind {
 	case nNot:
 		inner := c.test(n.a)
@@ -586,7 +630,7 @@ func (c *compiler) test(n *Node) Test {
 			return func(f *Frame) bool { return a(f) || b(f) }
 		case "in":
 			a, b := c.expr(n.a), c.expr(n.b)
-			return func(f *Frame) bool { x := a(f); return has(f.th, x, b(f)) }
+			return func(f *Frame) bool { x, y := a(f), b(f); f.at = at; return has(f.th, x, y) }
 		case "==", "!=":
 			a, b, same := c.expr(n.a), c.expr(n.b), n.text == "=="
 			return func(f *Frame) bool {
@@ -606,11 +650,12 @@ func (c *compiler) test(n *Node) Test {
 				if x.p == nil && y.p == nil {
 					return x.n < y.n
 				}
+				f.at = at
 				return compare(f.th, "<", x, y)
 			}
 		case ">", "<=", ">=":
 			a, b, symbol := c.expr(n.a), c.expr(n.b), n.text
-			return func(f *Frame) bool { x := a(f); return compare(f.th, symbol, x, b(f)) }
+			return func(f *Frame) bool { x, y := a(f), b(f); f.at = at; return compare(f.th, symbol, x, y) }
 		}
 	}
 	value := c.expr(n)
@@ -626,6 +671,7 @@ func (c *compiler) test(n *Node) Test {
 func constant(v Value) Expr { return func(*Frame) Value { return v } }
 
 func (c *compiler) expr(n *Node) Expr {
+	at := n.line
 	switch n.kind {
 	case nNum:
 		return constant(numberOf(n.text))
@@ -667,10 +713,10 @@ func (c *compiler) expr(n *Node) Expr {
 		return func(f *Frame) Value { return truth(!test(f)) }
 	case nNeg:
 		value := c.expr(n.a)
-		return func(f *Frame) Value { return neg(f.th, value(f)) }
+		return func(f *Frame) Value { v := value(f); f.at = at; return neg(f.th, v) }
 	case nIndex:
 		box, key := c.expr(n.a), c.expr(n.b)
-		return func(f *Frame) Value { b := box(f); return get(f.th, b, key(f)) }
+		return func(f *Frame) Value { b, k := box(f), key(f); f.at = at; return get(f.th, b, k) }
 	case nSlice:
 		box, start, stop := c.expr(n.a), constant(null), constant(null)
 		if n.b != nil {
@@ -679,7 +725,11 @@ func (c *compiler) expr(n *Node) Expr {
 		if n.c != nil {
 			stop = c.expr(n.c)
 		}
-		return func(f *Frame) Value { b, from := box(f), start(f); return slice(f.th, b, from, stop(f)) }
+		return func(f *Frame) Value {
+			b, from, to := box(f), start(f), stop(f)
+			f.at = at
+			return slice(f.th, b, from, to)
+		}
 	case nMine, nNamed:
 		return c.expr(n.a)
 	case nPick:
@@ -697,7 +747,7 @@ func (c *compiler) expr(n *Node) Expr {
 			return func(f *Frame) Value { return f.v[0].p.(*Object).fields[i] }
 		}
 		box, name := c.expr(n.a), n.text
-		return func(f *Frame) Value { return attribute(f.th, box(f), name) }
+		return func(f *Frame) Value { b := box(f); f.at = at; return attribute(f.th, b, name) }
 	case nCall:
 		return c.call(n)
 	}
@@ -743,6 +793,7 @@ func (c *compiler) listOf(n *Node) Expr {
 }
 
 func (c *compiler) binary(n *Node) Expr {
+	at := n.line
 	switch n.text {
 	case "and":
 		a, b := c.expr(n.a), c.expr(n.b)
@@ -770,6 +821,7 @@ func (c *compiler) binary(n *Node) Expr {
 		symbol := n.text
 		return func(f *Frame) Value {
 			x, y := a(f), b(f)
+			f.at = at
 			if isPython(x) || isPython(y) {
 				return compareInPython(f.th, symbol, x, y)
 			}
@@ -787,6 +839,7 @@ func (c *compiler) binary(n *Node) Expr {
 			if x.p == nil && y.p == nil {
 				return Value{n: x.n + y.n}
 			}
+			f.at = at
 			return add(f.th, x, y)
 		}
 	case "+=":
@@ -795,6 +848,7 @@ func (c *compiler) binary(n *Node) Expr {
 			if x.p == nil && y.p == nil {
 				return Value{n: x.n + y.n}
 			}
+			f.at = at
 			return grow(f.th, x, y)
 		}
 	case "-":
@@ -803,43 +857,51 @@ func (c *compiler) binary(n *Node) Expr {
 			if x.p == nil && y.p == nil {
 				return Value{n: x.n - y.n}
 			}
+			f.at = at
 			return sub(f.th, x, y)
 		}
 	}
 	work := map[string]func(th *Thread, a, b Value) Value{"*": mul, "/": div, "%": mod, "//": floor}[n.text]
-	return func(f *Frame) Value { x := a(f); return work(f.th, x, b(f)) }
+	return func(f *Frame) Value { x, y := a(f), b(f); f.at = at; return work(f.th, x, y) }
 }
 
 func (c *compiler) call(n *Node) Expr {
-	arguments := c.all(n.items)
+	arguments, at := c.all(n.items), n.line
 	if n.a.kind == nAttr {
 		return c.callMethod(n, arguments)
 	}
 	if n.a.kind == nName {
 		if _, found := builtins[n.a.text]; found {
-			return callBuiltin(n.a.text, arguments)
+			work := callBuiltin(n.a.text, arguments, at)
+			return work
 		}
 		if c.program.classes[n.a.text] != nil {
 			name := n.a.text // looked up each time, because the shell can replace it
-			return func(f *Frame) Value { return f.th.make(f.th.program.classes[name], collect(f, arguments)) }
+			return func(f *Frame) Value {
+				values := collect(f, arguments)
+				f.at = at
+				return f.th.make(f.th.program.classes[name], values)
+			}
 		}
 		if fn := c.program.functions[n.a.text]; fn != nil {
 			return func(f *Frame) Value {
 				if fn.parameters != len(arguments) {
-					fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+					fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
 				}
 				inner := f.th.enter(max(fn.slots, len(arguments)))
 				for i, argument := range arguments {
 					inner.v[i] = argument(f)
 				}
+				f.at = at
 				return fn.run(inner)
 			}
 		}
 	}
 	function := c.expr(n.a)
 	return func(f *Frame) Value {
-		fn := function(f)
-		return f.th.call(fn, collect(f, arguments))
+		fn, values := function(f), collect(f, arguments)
+		f.at = at
+		return f.th.call(fn, values)
 	}
 }
 
@@ -852,9 +914,14 @@ func collect(f *Frame, arguments []Expr) []Value {
 }
 
 func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
+	at := n.line
 	if n.a.a.kind == nName && n.a.a.text == "super" {
 		above, name := c.class.above, n.a.text
-		return func(f *Frame) Value { return f.th.callOn(f.v[0], above.method(name), collect(f, arguments)) }
+		return func(f *Frame) Value {
+			values := collect(f, arguments)
+			f.at = at
+			return f.th.callOn(f.v[0], above.method(name), values)
+		}
 	}
 	box, name := c.expr(n.a.a), n.a.text
 	var named Expr
@@ -876,30 +943,40 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 		if isPython(b) {
 			if named != nil {
 				values := collect(f, arguments)
-				return f.th.python("named", name, append([]Value{b, named(f)}, values...)...)
+				values = append([]Value{b, named(f)}, values...)
+				f.at = at
+				return f.th.python("named", name, values...)
 			}
-			return f.th.python("method", name, append([]Value{b}, collect(f, arguments)...)...)
+			values := append([]Value{b}, collect(f, arguments)...)
+			f.at = at
+			return f.th.python("method", name, values...)
 		}
 		if object, is := b.p.(*Object); is {
 			if fn := object.class.method(name); fn != nil {
 				if fn.parameters != len(arguments) {
-					fail("'" + fn.name + "' needs " + count(fn.parameters, "argument"))
+					fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
 				}
 				inner := f.th.enter(fn.slots)
 				inner.v[0] = b
 				for i, argument := range arguments {
 					inner.v[i+1] = argument(f)
 				}
+				f.at = at
 				return fn.run(inner)
 			}
-			return f.th.call(object.get(name), collect(f, arguments))
+			f.at = at
+			function, values := object.get(name), collect(f, arguments)
+			f.at = at
+			return f.th.call(function, values)
 		}
 		method := findMethod(b, name)
-		return method(f.th, b, collect(f, arguments))
+		values := collect(f, arguments)
+		f.at = at
+		return method(f.th, b, values)
 	}
 }
 
-func callBuiltin(name string, arguments []Expr) Expr {
+func callBuiltin(name string, arguments []Expr, at int) Expr {
 	switch name {
 	case "print":
 		return func(f *Frame) Value {
@@ -920,19 +997,19 @@ func callBuiltin(name string, arguments []Expr) Expr {
 		}
 	}
 	if work := spares[name]; work != nil {
-		return func(f *Frame) Value { return work(f.th, collect(f, arguments)) }
+		return func(f *Frame) Value { values := collect(f, arguments); f.at = at; return work(f.th, values) }
 	}
 	first := arguments[0]
 	switch name {
 	case "len":
-		return func(f *Frame) Value { return length(f.th, first(f)) }
+		return func(f *Frame) Value { v := first(f); f.at = at; return length(f.th, v) }
 	case "str":
-		return func(f *Frame) Value { return text(str(f.th, first(f))) }
+		return func(f *Frame) Value { v := first(f); f.at = at; return text(str(f.th, v)) }
 	case "push":
 		second := arguments[1]
-		return func(f *Frame) Value { b := first(f); return push(f.th, b, second(f)) }
+		return func(f *Frame) Value { b, v := first(f), second(f); f.at = at; return push(f.th, b, v) }
 	case "fail":
-		return func(f *Frame) Value { fail(str(f.th, first(f))); return null }
+		return func(f *Frame) Value { v := first(f); f.at = at; fail(str(f.th, v)); return null }
 	}
-	return func(f *Frame) Value { return makeRange(f.th, collect(f, arguments)) }
+	return func(f *Frame) Value { values := collect(f, arguments); f.at = at; return makeRange(f.th, values) }
 }

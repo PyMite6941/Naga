@@ -2,7 +2,7 @@
 import keyword
 import re
 
-from naga.builtins import BUILTINS, JS_GLOBALS, SPARE
+from naga.builtins import BUILTINS, JS_GLOBALS, PLACES, SPARE, START
 from naga.errors import NagaError
 
 PACKAGE = re.compile(r"(@[\w.-]+/)?[\w][\w.-]*(@[\w.^~-]+)?(/[\w.-]+)*", re.ASCII)
@@ -69,7 +69,7 @@ class Checker:
             self.expr(value)
             self.at_top = False
             if self.side == "client" and self.calls_server(value):
-                raise NagaError(line, "a client let can't call a server fn. Set it to null, and load it in main.")
+                raise NagaError(line, "a client let can't call the backend. Set it to null, and load it in func frontend().")
             self.add_top(name, item)
         for item in functions:
             self.function(item)
@@ -77,11 +77,8 @@ class Checker:
             self.class_(item)
         if not self.needs_main:
             return self.tree
-        main = self.top.get("main")
-        if main is None or main[0] != "fn":
-            raise NagaError(1, "this program never starts anything. Write some code outside the functions, like print(\"hi\"), or add a 'fn main()'.")
-        if main[4]:
-            raise NagaError(main[1], "main can't have parameters, because nothing calls it with values.")
+        if not any(item[3] in START for item in functions):
+            raise NagaError(1, "this program never starts anything. Write func frontend() { } for a page, or func backend() { } for the terminal.")
         return self.tree
 
     def calls_server(self, item):
@@ -119,7 +116,7 @@ class Checker:
         for name in parameters:
             self.create(name, line)
         self.yields = yields(body)
-        if self.yields and self.side == "server" and (item[3] == "main" or item[3].startswith("every.")):
+        if self.yields and self.side == "server" and (item[3] in START or item[3].startswith("every.")):
             raise NagaError(line, "nothing is waiting for the values here, so it can't use yield.")
         self.block(body)
         self.yields = False
@@ -156,7 +153,7 @@ class Checker:
                 seen.add(wanted)
             above = self.top[base[2]]
             if above[2] not in ("both", side):
-                raise NagaError(base[1], f"'{base[2]}' is a {above[2]} class, so write: {above[2]} class {name}")
+                raise NagaError(base[1], f"'{base[2]}' belongs to {PLACES[above[2]]}, so '{name}' has to be in {PLACES[above[2]]} too.")
         seen = {}
         for part in [*fields, *methods]:
             word = part[2] if part[0] == "field" else part[3]
@@ -220,7 +217,7 @@ class Checker:
             item = self.top[item[4][2]] if item[4] is not None else None
             found = self.member(item, name)
             if found is None or found[0] != "fn":
-                raise NagaError(line, f"'{self.inside[3]}' doesn't extend a class with a fn called '{name}'.")
+                raise NagaError(line, f"'{self.inside[3]}' doesn't extend a class with a func called '{name}'.")
         else:
             found = self.member(item, name)
         if found is not None and found[0] == "fn" and len(found[4]) != amount:
@@ -231,7 +228,7 @@ class Checker:
 
     def cannot_share(self, name, line):
         raise NagaError(line, f"a class for both sides can't use '{name}', because it can only use its own values and other classes "
-                              "for both sides. Pass the value in, or write 'server class' or 'client class'.")
+                              "for both sides. Pass the value in, or move the class into func frontend() or func backend().")
 
     def is_stream(self, name):
         item = self.top.get(name)
@@ -281,7 +278,7 @@ class Checker:
             self.create(item[2], line)
         elif kind == "live":
             if self.side != "client":
-                raise NagaError(line, "a live block only works in a client fn.")
+                raise NagaError(line, "a live block only works in the frontend.")
             if self.live:
                 raise NagaError(line, "a live block can't be inside another one.")
             if self.drawing:
@@ -298,9 +295,9 @@ class Checker:
                 self.expr(item[2])
         elif kind == "yield":
             if self.inside is not None:
-                raise NagaError(line, "yield doesn't work in a class. Use a server fn.")
+                raise NagaError(line, "yield doesn't work in a class. Use a func in the backend.")
             if self.side != "server":
-                raise NagaError(line, "yield only works in a server fn. Use show(x) here.")
+                raise NagaError(line, "yield only works in the backend. Use show(x) here.")
             self.expr(item[2])
         elif kind == "if":
             self.expr(item[2])
@@ -325,7 +322,7 @@ class Checker:
                 box = box[2]
             if box[0] == "name" and self.side == "client" and self.find(box[2]) is None:
                 if box[2] in self.top and self.top[box[2]][2] in LIVE:
-                    raise NagaError(line, f"'{box[2]}' is a {self.top[box[2]][2]} let, so only a server fn can change it.")
+                    raise NagaError(line, f"'{box[2]}' is a {self.top[box[2]][2]} let, so only the backend can change it.")
             if target[0] == "name" and self.find(target[2]) is None:
                 name = target[2]
                 if name in self.top and self.top[name][0] == "shared":
@@ -337,10 +334,10 @@ class Checker:
                 raise NagaError(line, f"'{name}' doesn't exist here. Create it first: let {name} = ...")
             if self.is_self(target, "self"):
                 if self.drawing:
-                    raise NagaError(line, "draw can't change the object, because every change draws it again. Do it in another fn.")
+                    raise NagaError(line, "draw can't change the object, because every change draws it again. Do it in another func.")
                 found = self.member(self.inside, target[3])
                 if found is not None and found[0] == "fn":
-                    raise NagaError(line, f"'{target[3]}' is a fn, so it can't be changed.")
+                    raise NagaError(line, f"'{target[3]}' is a func, so it can't be changed.")
             self.expr(target)
             self.expr(item[3])
         elif kind == "expr":
@@ -405,7 +402,7 @@ class Checker:
     def tag(self, item):
         _, line, what, attributes, children = item
         if self.side != "client":
-            raise NagaError(line, "a tag makes a part of the page, so it only works in a client fn or a client class.")
+            raise NagaError(line, "a tag makes a part of the page, so it only works in the frontend.")
         seen = set()
         for _, at, name, value in attributes:
             if name in seen:
@@ -440,7 +437,7 @@ class Checker:
         if children:
             add = self.member(item, "add")
             if add is None or add[0] != "fn" or len(add[4]) != 1:
-                raise NagaError(line, f"'{name}' can't have anything inside it, because it has no fn add(thing).")
+                raise NagaError(line, f"'{name}' can't have anything inside it, because it has no func add(thing).")
 
     def handler(self, item, line, name):
         # This code runs later, when someone clicks. So it can do what draw and live can't
@@ -470,30 +467,32 @@ class Checker:
             sides, least, most = BUILTINS[name]
             shown = name.lstrip(".")
             if self.side == "both" and len(sides) == 1:
-                raise NagaError(line, f"'{name}' doesn't work in a class for both sides. Write '{sides[0]} class' to use it.")
+                raise NagaError(line, f"'{name}' doesn't work in a class for both sides. Move the class into {PLACES[sides[0]]} to use it.")
             if self.side != "both" and self.side not in sides:
                 other = {"show": "print(x)", "print": "show(x)"}.get(name)
-                fix = f"Use {other} here." if other else f"Only a {sides[0]} fn can use it."
-                raise NagaError(line, f"'{name}' doesn't work in a {self.side} fn. {fix}")
-            if name == "input" and self.side != "client" and self.top.get("main", " " * 3)[2] == "client":
-                raise NagaError(line, "'input' makes a box on the page, so only a client fn can use it in a program with a page.")
+                fix = f"Use {other} here." if other else f"Only {PLACES[sides[0]]} can use it."
+                raise NagaError(line, f"'{name}' doesn't work in {PLACES[self.side]}. {fix}")
+            if name == "input" and self.side != "client" and "frontend" in self.top:
+                raise NagaError(line, "'input' makes a box on the page, so only the frontend can use it in a program with a page.")
             if not least <= len(arguments) <= most:
                 amount = count(least, "argument") if least == most else f"{least} to {most} arguments"
                 amount = "at least " + count(least, "argument") if most == 99 else amount
                 raise NagaError(line, f"'{shown}' needs {amount}, but got {len(arguments)}.")
         elif name in self.top and self.top[name][0] == "fn":
             target = self.top[name]
+            if name in START:
+                raise NagaError(line, f"{name} runs by itself when the program starts, so nothing can call it.")
             if self.side == "both":
                 self.cannot_share(name, line)
             if self.drawing and target[2] == "server":
-                raise NagaError(line, "draw can't call a server fn, because it runs again and again. "
-                                      "Call it in another fn, and keep the answer in a variable of the class.")
+                raise NagaError(line, "draw can't call the backend, because it runs again and again. "
+                                      "Call it in another func, and keep the answer in a variable of the class.")
             if self.side == "server" and target[2] == "client":
                 raise NagaError(
-                    line, f"'{name}' is a client fn, so a server fn can't call it. Return a value to the client instead."
+                    line, f"'{name}' is in the frontend, so the backend can't call it. Return a value to the frontend instead."
                 )
             if self.live and target[2] == "server":
-                raise NagaError(line, "a live block can't call a server fn, because it runs again and again. Use a live let instead.")
+                raise NagaError(line, "a live block can't call the backend, because it runs again and again. Use a live let instead.")
             if len(arguments) != len(target[4]):
                 raise NagaError(line, f"'{name}' needs {count(len(target[4]), 'argument')}, but got {len(arguments)}.")
             if not in_for and self.is_stream(name):
@@ -515,7 +514,7 @@ class Checker:
             if target[0] == "fn" and given != len(target[4]):
                 wanted = count(len(target[4]), "value")
                 raise NagaError(line, f"'{target[3]}' needs {wanted}, but this button gives it {given}. "
-                                      f'Add them after the function: button("Go", {", ".join([target[3], *target[4]])})')
+                                      f'Write it like this: button("Go", {", ".join([target[3], *target[4]])})')
         elif name == "button" and self.is_self(self.bare(arguments[1]), "self"):
             self.own_method(self.bare(arguments[1]), line, len(arguments) - 2, "value")
 
@@ -537,37 +536,40 @@ class Checker:
             if name in HABITS:
                 raise NagaError(line, f"'{name}' doesn't exist in Naga. Use {HABITS[name]}.")
             raise NagaError(line, f"'{name}' doesn't exist here. Check the spelling, or create it with let.")
+        if name in START:
+            raise NagaError(line, f"{name} runs by itself when the program starts, so nothing can call it.")
         if item[0] == "class":
             if not making:
                 raise NagaError(line, f"'{name}' is a class, so make an object with it: {name}(...)")
             if item[2] not in ("both", self.side):
                 if self.side == "both":
                     self.cannot_share(name, line)
-                raise NagaError(line, f"'{name}' is a {item[2]} class, so a {self.side} fn can't use it. "
-                                      f"Without the word '{item[2]}', a class works on both sides.")
+                raise NagaError(line, f"'{name}' belongs to {PLACES[item[2]]}, so {PLACES[self.side]} can't use it. "
+                                      "A class outside func frontend() and func backend() works on both sides.")
             return
         if self.side == "both":
             self.cannot_share(name, line)
         if item[0] == "shared" and item[2] in LIVE:
             if self.at_top and self.side == "client":
-                raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in main.")
+                raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in func frontend().")
             return
         if item[0] == "shared" and item[2] != self.side:
-            raise NagaError(line, f"'{name}' is a {item[2]} let, so a {self.side} fn can't use it. Pass the value in instead.")
+            fix = "Return it from a func in the backend instead." if self.side == "client" else "Pass the value in instead."
+            raise NagaError(line, f"'{name}' belongs to {PLACES[item[2]]}, so {PLACES[self.side]} can't use it. {fix}")
         if item[0] == "fn" and item[2] != self.side:
-            fix = "Wrap it in a client fn first." if self.side == "client" else "Return a value to the client instead."
-            raise NagaError(line, f"'{name}' is a {item[2]} fn, so a {self.side} fn can't pass it around. {fix}")
+            fix = "Wrap it in a func in the frontend first." if self.side == "client" else "Return a value to the frontend instead."
+            raise NagaError(line, f"'{name}' is in {PLACES[item[2]]}, so {PLACES[self.side]} can't pass it around. {fix}")
         if item[0] == "import_python" and self.side == "client":
             raise NagaError(
                 line,
-                f"'{name}' is a python import, so a client fn can't use it.\n"
-                "Put that code in a server fn and call it from here.",
+                f"'{name}' is a python import, so the frontend can't use it.\n"
+                "Put that code in a func in the backend, and call it from here.",
             )
         if item[0] == "import_js" and self.side == "server":
             raise NagaError(
                 line,
-                f"'{name}' is a js import, so a server fn can't use it.\n"
-                "Put that code in a client fn, and give it the values it needs.",
+                f"'{name}' is a js import, so the backend can't use it.\n"
+                "Put that code in a func in the frontend, and give it the values it needs.",
             )
         if self.is_stream(name):
             raise NagaError(line, f"'{name}' gives its values one at a time, so use it in a loop: for x in {name}(...)")

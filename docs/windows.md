@@ -11,9 +11,11 @@ This page is about the window itself. To fill it with tables, charts and forms, 
 import naga window
 import python platform
 
-server fn computer() { return platform.system() + " " + platform.release() }
+func backend() {
+    func computer() { return platform.system() + " " + platform.release() }
+}
 
-client fn main() {
+func frontend() {
     window.title("About this computer")
     window.size(500, 300)
     show(computer())
@@ -34,8 +36,8 @@ To try it without building, use `naga about.naga --window`.
 
 | Part | Runs in | Can use |
 |---|---|---|
-| `client fn` | the window, as JavaScript | npm packages, and everything a browser can do |
-| `server fn` | Naga's own engine, with Python's rules | Python packages, files, the internet and AI |
+| `func frontend()` | the window, as JavaScript | npm packages, and everything a browser can do |
+| `func backend()` | Naga's own engine, with Python's rules | Python packages, files, the internet and AI |
 
 You write both in Naga. When you need something that already exists, `import js` brings it from JavaScript, and `import python` brings it from Python.
 

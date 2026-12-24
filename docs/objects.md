@@ -10,19 +10,19 @@ class Dog {
     let name
     let tricks = []
 
-    fn learn(trick) { push(self.tricks, trick) }
+    func learn(trick) { push(self.tricks, trick) }
 
-    fn say() { return self.name + " knows " + str(len(self.tricks)) + " tricks" }
+    func say() { return self.name + " knows " + str(len(self.tricks)) + " tricks" }
 }
 
-server fn main() {
+func backend() {
     let rex = Dog("Rex")
     rex.learn("sit")
     print(rex.say())
 }
 ```
 
-- `let` makes a variable that every object has its own copy of. `fn` makes a function that belongs to the object.
+- `let` makes a variable that every object has its own copy of. `func` makes a function that belongs to the object.
 - `self` is the object itself, like in Python. You don't list it as a parameter.
 - `Dog("Rex")` makes an object. The values fill the variables from top to bottom, and the ones with a first value can be left out. There's no `new`.
 
@@ -34,7 +34,7 @@ server fn main() {
 | Build on another | `class Dog(Animal):` | `class Dog extends Animal` | `class Dog extends Animal` | `class Dog extends Animal` |
 | A variable | `self.name = name` | `String name;` | `name;` | `let name` |
 | The object itself | `self` | `this` | `this` | `self` |
-| When it's made | `def __init__(self, x):` | `Dog(String x) { }` | `constructor(x) { }` | `fn init(x) { }`, only if you need it |
+| When it's made | `def __init__(self, x):` | `Dog(String x) { }` | `constructor(x) { }` | `func init(x) { }`, only if you need it |
 | The one above | `super().say()` | `super.say()` | `super.say()` | `super.say()` |
 | Make an object | `Dog("Rex")` | `new Dog("Rex")` | `new Dog("Rex")` | `Dog("Rex")` |
 
@@ -51,23 +51,25 @@ Write `init` when something has to happen while the object is made:
 ```naga
 class Animal {
     let name
-    fn sound() { return "..." }
-    fn say() { return self.name + " says " + self.sound() }
+    func sound() { return "..." }
+    func say() { return self.name + " says " + self.sound() }
 }
 
 class Puppy extends Animal {
-    fn init(name) { self.name = name + " junior" }
-    fn sound() { return "woof" }
+    func init(name) { self.name = name + " junior" }
+    func sound() { return "woof" }
 }
 
-server fn main() { print(Puppy("Rex").say()) }
+func backend() {
+    print(Puppy("Rex").say())
+}
 ```
 
 This prints `Rex junior says woof`: `say` comes from `Animal`, and uses the `sound` of `Puppy`.
 
 ## Objects on both sides
 
-A class without `server` or `client` in front works on both sides. Its objects can go to the server and back, and they still have their functions when they arrive:
+A class outside `func frontend()` and `func backend()` works on both sides. Its objects can go to the server and back, and they still have their functions when they arrive:
 
 ```naga
 class Order {
@@ -75,18 +77,20 @@ class Order {
     let amount = 1
     let price = 0
 
-    fn total() { return self.amount * self.price }
+    func total() { return self.amount * self.price }
 }
 
-saved let orders = []
+func backend() {
+    saved let orders = []
 
-server fn buy(thing: str, amount: num) {
-    let order = Order(thing, amount, 3)
-    push(orders, order)
-    return order
+    func buy(thing: str, amount: num) {
+        let order = Order(thing, amount, 3)
+        push(orders, order)
+        return order
+    }
 }
 
-client fn main() {
+func frontend() {
     let order = buy("Tea", 4)
     show("That's " + str(order.total()))
     live { show(str(len(orders)) + " orders so far") }
@@ -95,26 +99,26 @@ client fn main() {
 
 - What arrives is a copy.
 - A `saved let` can hold objects too, and they're still there tomorrow.
-- A class for both sides can only use its own values and other classes for both sides. Write `server class` if it needs files or Python, and `client class` if it needs the page.
-- Visitors can change what they send. So make the object in a server fn, like `buy` does, or check every value.
+- A class for both sides can only use its own values and other classes for both sides. If it needs files or Python, put it in `func backend()`. If it needs the page, put it in `func frontend()`.
+- Visitors can change what they send. So make the object in the backend, like `buy` does, or check every value.
 
 ## Objects that draw themselves
 
-Give a `client class` a function called `draw`, and `show` the object. Whenever one of its variables changes, it's drawn again:
+Give a class in the frontend a function called `draw`, and `show` the object. Whenever one of its variables changes, it's drawn again:
 
 ```naga
-client class Counter {
-    let count = 0
+func frontend() {
+    class Counter {
+        let count = 0
 
-    fn draw() {
-        show("Clicked " + str(self.count) + " times")
-        button("Click", self.more)
+        func draw() {
+            show("Clicked " + str(self.count) + " times")
+            button("Click", self.more)
+        }
+
+        func more() { self.count += 1 }
     }
 
-    fn more() { self.count += 1 }
-}
-
-client fn main() {
     show(Counter())
     show(Counter())
 }
@@ -122,7 +126,7 @@ client fn main() {
 
 These are two counters, and each one counts for itself. Many changes right after each other are drawn once, and only the objects that changed are drawn. Text that someone is typing stays where it is.
 
-`draw` can't change its own object or call a server fn, because it runs again and again.
+`draw` can't change its own object or call the backend, because it runs again and again.
 
 Changes inside a list or a dictionary count too: `self.items.append(x)`, `self.items[0] = x` and `self.items.sort()` all draw it again.
 

@@ -45,7 +45,7 @@ const (
 
 type Server struct {
 	program  *Program
-	calls    map[string]*Func // only what a client fn calls can be reached over the network
+	calls    map[string]*Func // only what the frontend calls can be reached over the network
 	client   string
 	packages func(name string) []byte
 	hosts    []string
@@ -165,7 +165,7 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 	defer func() {
 		// A mistake in Naga itself, or sys.exit in Python. It stops this request, but not the server
 		if problem := recover(); problem != nil {
-			fmt.Fprintf(os.Stderr, "error in a server fn: %v\n", problem)
+			fmt.Fprintf(os.Stderr, "error in the backend: %v\n", problem)
 			answer, no = nil, &refusal{500, "something went wrong on the server"}
 		}
 	}()
@@ -184,7 +184,7 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 		message, failed = problem, true
 	}
 	if failed {
-		fmt.Fprintln(os.Stderr, "error in a server fn:", message)
+		s.program.complain(th, "error in the backend", message)
 		return nil, &refusal{500, message}
 	}
 	return answer, nil
@@ -208,7 +208,7 @@ func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, va
 	last := []byte("{")
 	defer func() {
 		if problem := recover(); problem != nil {
-			fmt.Fprintf(os.Stderr, "error in a server fn: %v\n", problem)
+			fmt.Fprintf(os.Stderr, "error in the backend: %v\n", problem)
 			send([]byte(`{"error": "something went wrong on the server"`))
 		}
 	}()
@@ -230,7 +230,7 @@ func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, va
 		return // the visitor left, which isn't a mistake
 	}
 	if failed {
-		fmt.Fprintln(os.Stderr, "error in a server fn:", message)
+		s.program.complain(th, "error in the backend", message)
 		last = append([]byte(`{"error": `), quoteJS(message)...)
 	}
 	send(last)
@@ -283,7 +283,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		s.program.lock.Unlock()
 		if failed && message != sent {
-			fmt.Fprintln(os.Stderr, "error in a live let:", message)
+			s.program.complain(th, "error in a live let", message)
 			sent = message
 		}
 		control.SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))

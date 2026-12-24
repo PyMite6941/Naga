@@ -5,7 +5,7 @@ description: AI, accounts, files, internet and more for Naga, and how to write y
 
 # Libraries
 
-A Naga library can hold server code and page code together. That's the part neither PyPI nor npm can do: `import naga ai` gives you a chat box for the page *and* the server code that talks to the AI.
+A Naga library can hold backend and frontend code together. That's the part neither PyPI nor npm can do: `import naga ai` gives you a chat box for the page *and* the server code that talks to the AI.
 
 Only the parts you use end up in your program. A library's server functions can't be reached from the internet unless your page really calls them.
 
@@ -14,7 +14,7 @@ Only the parts you use end up in your program. A library's server functions can'
 ```naga
 import naga ai
 
-client fn main() {
+func frontend() {
     ai.chat("You are a friendly helper. Keep it short.")
 }
 ```
@@ -23,7 +23,7 @@ That's a whole chat app.
 
 | Function | Where | Does |
 |---|---|---|
-| `ai.chat(instructions)` | client | puts a chat on the page |
+| `ai.chat(instructions)` | frontend | puts a chat on the page |
 | `ai.stream(question)` | both | gives the answer piece by piece, for a `for` loop |
 | `ai.stream_as(instructions, question)` | both | the same, and tells the AI how to behave |
 | `ai.stream_from(texts, question)` | both | the same, but answers from your own texts |
@@ -50,7 +50,7 @@ GROQ_API_KEY=your-key-here
 
 `NAGA_AI_MODEL` picks another model. Without it, Naga takes the Ollama model that's already in memory, or the biggest one that fits a normal laptop (up to 3 GB). It asks Ollama to free that memory 2 minutes after the last question. With Claude, if a request is declined for safety reasons, Naga lets the API try another Claude model.
 
-**Before you go online:** anyone who opens a page with `ai.chat` or `ai.ask` on it can use your AI and spend your money, and can change the instructions too. Put the call in your own `server fn`, and check who is asking with `accounts.who`.
+**Before you go online:** anyone who opens a page with `ai.chat` or `ai.ask` on it can use your AI and spend your money, and can change the instructions too. Put the call in your own func in the backend, and check who is asking with `accounts.who`.
 
 ## ui
 
@@ -59,7 +59,7 @@ Windows, tables, charts and forms, as objects. Only for the page. [Build an app]
 ```naga
 import naga ui
 
-client fn main() {
+func frontend() {
     let window = ui.Window("Tea")
     window.add(ui.Table([{"kind": "Green", "price": 3}, {"kind": "Black", "price": 2}]))
     window.open()
@@ -72,7 +72,7 @@ Finds the parts of your own files that fit a question. It doesn't need an AI.
 
 | Function | Where | Does |
 |---|---|---|
-| `search.find(folder, question)` | server | gives back the 5 best parts, as `{"file": name, "text": text}` |
+| `search.find(folder, question)` | backend | gives back the 5 best parts, as `{"file": name, "text": text}` |
 
 It reads every `.txt` and `.md` file in the folder and the folders in it, each time you ask, so nothing has to be prepared. It looks for the same words, not the same meaning: "dog" finds "dogs", but not "puppy". It works best for languages that put spaces between words.
 
@@ -83,26 +83,28 @@ Names and passwords, with a log in form.
 ```naga
 import naga accounts
 
-server fn secret(token: str) {
-    return "Only you can see this, " + accounts.who(token)
+func backend() {
+    func secret(token: str) {
+        return "Only you can see this, " + accounts.who(token)
+    }
 }
 
-client fn main() {
+func frontend() {
     accounts.start(home)
-}
 
-client fn home(token) {
-    show(secret(token))
-    button("Log out", accounts.leave)
+    func home(token) {
+        show(secret(token))
+        button("Log out", accounts.leave)
+    }
 }
 ```
 
-`accounts.start` shows the form, then calls your function with a **token**, which proves who someone is. Give it to every server fn that's private, and check it there with `accounts.who`. Checking on the page isn't enough, because visitors can change the page.
+`accounts.start` shows the form, then calls your function with a **token**, which proves who someone is. Give it to every func in the backend that's private, and check it there with `accounts.who`. Checking on the page isn't enough, because visitors can change the page.
 
 | Function | Where | Does |
 |---|---|---|
-| `accounts.start(fn)` | client | asks to log in or sign up, then calls `fn(token)` |
-| `accounts.leave()` | client | logs out |
+| `accounts.start(home)` | frontend | asks to log in or sign up, then calls `home(token)` |
+| `accounts.leave()` | frontend | logs out |
 | `accounts.who(token)` | both | gives the name, or stops with an error |
 | `accounts.sign_up(name, password)` | both | makes an account and gives a token |
 | `accounts.log_in(name, password)` | both | gives a token that lasts 30 days |
@@ -112,7 +114,7 @@ Everything is kept in `accounts.json`. Passwords and tokens are only stored scra
 
 ## files
 
-Only for server code.
+Only for the backend.
 
 | Function | Does |
 |---|---|
@@ -126,7 +128,7 @@ Only for server code.
 
 ## data
 
-Only for server code. It turns what Python's data packages make into values for Naga. [Data science](data.md) has examples.
+Only for the backend. It turns what Python's data packages make into values for Naga. [Data science](data.md) has examples.
 
 | | |
 |---|---|
@@ -135,7 +137,7 @@ Only for server code. It turns what Python's data packages make into values for 
 
 ## internet
 
-Only for server code.
+Only for the backend.
 
 | Function | Does |
 |---|---|
@@ -147,25 +149,27 @@ Only for server code.
 
 | Function | Where | Does |
 |---|---|---|
-| `math.floor(x)`, `ceil`, `round`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `log` | server | what they say |
-| `math.power(x, times)`, `math.pi()` | server | |
-| `math.min(list)`, `math.max(list)`, `math.sum(list)` | server | |
-| `random.number(1, 6)` | server | a whole number, where both ends can come up |
-| `random.pick(list)`, `random.mixed(list)` | server | one thing, or a new list in another order |
-| `time.now()` | server | seconds since 1970 |
-| `time.date()`, `time.clock()` | server | text like `2026-12-31` and `18:30` |
-| `time.sleep(seconds)` | server | waits |
-| `json.read(text)`, `json.write(data)` | server | between text and lists or dictionaries |
-| `system.words()` | server | what was typed after the program's name |
-| `system.ask(question)` | server | asks in the terminal |
-| `system.setting(name)` | server | an environment variable, or a line from `.env` |
+| `math.floor(x)`, `ceil`, `round`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `log` | backend | what they say |
+| `math.power(x, times)`, `math.pi()` | backend | |
+| `math.min(list)`, `math.max(list)`, `math.sum(list)` | backend | |
+| `random.number(1, 6)` | backend | a whole number, where both ends can come up |
+| `random.pick(list)`, `random.mixed(list)` | backend | one thing, or a new list in another order |
+| `time.now()` | backend | seconds since 1970 |
+| `time.date()`, `time.clock()` | backend | text like `2026-12-31` and `18:30` |
+| `time.sleep(seconds)` | backend | waits |
+| `json.read(text)`, `json.write(data)` | backend | between text and lists or dictionaries |
+| `system.words()` | backend | what was typed after the program's name |
+| `system.ask(question)` | backend | asks in the terminal |
+| `system.setting(name)` | backend | an environment variable, or a line from `.env` |
 
 A page can call `math`, `random` and `json` too, but each call goes to the server and back. In the page, the browser's own `Math` is quicker:
 
 ```naga
 import js "js:globals" as web
 
-client fn main() { show(web.Math.max(1, 5)) }
+func frontend() {
+    show(web.Math.max(1, 5))
+}
 ```
 
 ## Write your own
@@ -173,18 +177,20 @@ client fn main() { show(web.Math.max(1, 5)) }
 Any `.naga` file is a library. Put `greet.naga` next to your program:
 
 ```naga
-server let count = 0
+func backend() {
+    let count = 0
 
-server fn _next() {
-    count += 1
-    return count
+    func _next() {
+        count += 1
+        return count
+    }
 }
 
-client fn hello(name) {
-    show("Hi " + name + ", you are visitor " + str(_next()))
+func frontend() {
+    func hello(name) {
+        show("Hi " + name + ", you are visitor " + str(_next()))
+    }
 }
-
-client fn main() { hello("you") }
 ```
 
 Then use it:
@@ -192,12 +198,12 @@ Then use it:
 ```
 import naga greet
 
-client fn main() {
+func frontend() {
     greet.hello("Ana")
 }
 ```
 
-- A library doesn't need a `main`.
+- A library uses `func frontend()` and `func backend()` too, but it can't start anything. So there are only funcs, classes and variables in them.
 - Names that start with `_` are private.
 - Libraries can import packages and other libraries.
 - To use one in a project, put it next to the program or in `naga_env/libraries`.

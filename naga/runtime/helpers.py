@@ -52,7 +52,7 @@ def _pack(x, saving=False):
         return _plain(x)
     name, side, firsts = x.__naga__
     if side != "both" and not saving:
-        raise _Local(f"'{name}' is a {side} class, so its objects can't be sent. Without the word '{side}', a class works on both sides.")
+        raise _Local(f"'{name}' belongs to the {'frontend' if side == 'client' else 'backend'}, so its objects can't be sent. A class outside func frontend() and func backend() works on both sides.")
     return {_MARK: name, **{field: getattr(x, field) for field in firsts}}
 
 

@@ -1,8 +1,8 @@
 # Names and passwords. Everything is kept in accounts.json, and passwords are only kept scrambled
 #
-# client fn main() { accounts.start(home) }
-# client fn home(token) { show(secret(token)) }
-# server fn secret(token) { return "Hello " + accounts.who(token) }
+# func frontend() { accounts.start(home) }
+# client func home(token) { show(secret(token)) }
+# server func secret(token) { return "Hello " + accounts.who(token) }
 import naga files
 import naga time
 import python hashlib
@@ -17,38 +17,38 @@ server let _data = null
 server let _lock = threading.Lock()
 
 # Only one visitor at a time can change the accounts
-server fn _hold() { _lock.acquire() }
+server func _hold() { _lock.acquire() }
 
-server fn _free() { _lock.release() }
+server func _free() { _lock.release() }
 
-server fn _read() {
+server func _read() {
     if _data == null { _data = files.load(_FILE, {"people": {}, "tokens": {}, "tries": []}) }
     return _data
 }
 
-server fn _scramble(password, salt) {
+server func _scramble(password, salt) {
     return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 600000).hex()
 }
 
 # Only this is stored, so a stolen accounts.json can't be used to log in
-server fn _short(token) {
+server func _short(token) {
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 }
 
-server fn _secret() {
+server func _secret() {
     return secrets.token_hex(32)
 }
 
 # Takes just as long for a nearly right answer, so nobody can guess it bit by bit
-server fn _same(a, b) {
+server func _same(a, b) {
     return hmac.compare_digest(a, b)
 }
 
-server fn _clean(name) {
+server func _clean(name) {
     return name.strip().lower()
 }
 
-server fn sign_up(name: str, password: str) {
+server func sign_up(name: str, password: str) {
     name = _clean(name)
     if not name or len(name) > 50 { fail("pick a name with 1 to 50 letters") }
     if len(password) < 8 or len(password) > 200 { fail("pick a password with 8 to 200 letters") }
@@ -58,7 +58,7 @@ server fn sign_up(name: str, password: str) {
     return log_in(name, password)
 }
 
-server fn _add_person(name, person) {
+server func _add_person(name, person) {
     _hold()
     try {
         let people = _read()["people"]
@@ -73,7 +73,7 @@ server fn _add_person(name, person) {
 }
 
 # Written down before checking the password, so many tries at the same time all count
-server fn _count_try(name) {
+server func _count_try(name) {
     _hold()
     try {
         let data = _read()
@@ -96,7 +96,7 @@ server fn _count_try(name) {
     _free()
 }
 
-server fn _add_token(name, token) {
+server func _add_token(name, token) {
     _hold()
     try {
         let data = _read()
@@ -116,7 +116,7 @@ server fn _add_token(name, token) {
 }
 
 # Gives back a token, which proves who someone is for the next 30 days
-server fn log_in(name: str, password: str) {
+server func log_in(name: str, password: str) {
     name = _clean(name)
     if len(password) > 200 or len(name) > 50 { fail("wrong name or password") }
     _count_try(name)
@@ -129,13 +129,13 @@ server fn log_in(name: str, password: str) {
 }
 
 # The name that belongs to a token. Stops if the token is wrong or too old
-server fn who(token: str) {
+server func who(token: str) {
     let found = _read()["tokens"].get(_short(token), null)
     if not found or found["ends"] < time.now() { fail("log in first") }
     return found["name"]
 }
 
-server fn log_out(token: str) {
+server func log_out(token: str) {
     _hold()
     try {
         _read()["tokens"].pop(_short(token), null)
@@ -148,7 +148,7 @@ server fn log_out(token: str) {
 }
 
 # Shows boxes for logging in, then calls your function with the token
-client fn start(run) {
+client func start(run) {
     let token = web.sessionStorage.getItem("naga_token")
     if token {
         try { who(token) } catch { token = null }
@@ -156,7 +156,7 @@ client fn start(run) {
     if token { run(token) } else { _form(run) }
 }
 
-client fn _form(run) {
+client func _form(run) {
     let name = input("Name")
     let password = input("Password")
     password.type = "password"
@@ -164,7 +164,7 @@ client fn _form(run) {
     button("Sign up", _enter, run, name, password, true)
 }
 
-client fn _enter(run, name, password, is_new) {
+client func _enter(run, name, password, is_new) {
     let token = null
     if is_new { token = sign_up(value(name), value(password)) } else { token = log_in(value(name), value(password)) }
     web.sessionStorage.setItem("naga_token", token)
@@ -173,7 +173,7 @@ client fn _enter(run, name, password, is_new) {
 }
 
 # Logs out and starts the page again
-client fn leave() {
+client func leave() {
     let token = web.sessionStorage.getItem("naga_token")
     if token { log_out(token) }
     web.sessionStorage.removeItem("naga_token")

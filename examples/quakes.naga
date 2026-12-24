@@ -5,88 +5,90 @@ import naga files
 import naga ui
 import python statistics
 
-server fn quakes() { return files.rows("data/earthquakes.csv") }
+func backend() {
+    func quakes() { return files.rows("data/earthquakes.csv") }
 
-# Python's own statistics
-server fn middle(column: str) {
-    let numbers = []
-    for quake in quakes() { push(numbers, quake[column]) }
-    return statistics.median(numbers)
-}
-
-client class Quakes extends ui.Window {
-    let all = []
-    let search = ui.Input("Place")
-    let least = ui.Choice("Size", ["4.5 or more", "5 or more", "6 or more"])
-    let count = ui.Number("Earthquakes")
-    let strongest = ui.Number("Strongest")
-    let days = ui.LineChart("Each day", [])
-    let sizes = ui.BarChart("By size")
-    let table = ui.Table()
-
-    fn init() {
-        super.init("Earthquakes")
-        let top = self.add(ui.Row())
-        for part in [self.search, self.least] {
-            part.changed = self.update
-            top.add(part)
-        }
-        let numbers = self.add(ui.Row())
-        numbers.add(self.count)
-        numbers.add(self.strongest)
-        numbers.add(ui.Number("Middle depth", middle("depth"), "km, all of them"))
-
-        let tabs = self.add(ui.Tabs())
-        let charts = tabs.add("Charts", ui.Row())
-        charts.add(self.days)
-        charts.add(self.sizes)
-        tabs.add("Table", self.table)
-
-        self.all = quakes()
-        self.update()
-    }
-
-    # Runs again each time someone types or picks something
-    fn update() {
-        let words = self.search.value().toLowerCase()
-        let least = [4.5, 5, 6][self.least.box.selectedIndex]
-        let found = []
-        for quake in self.all {
-            # Some of them have no place
-            if quake["size"] >= least and words in (quake["place"] or "").toLowerCase() { push(found, quake) }
-        }
-
-        let days = {}
-        for quake in self.all { days[quake["day"][5:]] = 0 }
-        let sizes = {"4.5 to 4.9": 0, "5 to 5.9": 0, "6 to 6.9": 0, "7 or more": 0}
-        let strongest = null
-        for quake in found {
-            days[quake["day"][5:]] += 1
-            let size = quake["size"]
-            if size < 5 { sizes["4.5 to 4.9"] += 1 } elif size < 6 { sizes["5 to 5.9"] += 1 } elif size < 7 { sizes["6 to 6.9"] += 1 } else { sizes["7 or more"] += 1 }
-            if strongest == null or size > strongest["size"] { strongest = quake }
-        }
-
-        self.count.value = len(found)
-        self.strongest.value = null
-        self.strongest.note = ""
-        if strongest {
-            self.strongest.value = strongest["size"]
-            self.strongest.note = strongest["place"] or ""
-        }
-        self.days.rows = _oldest_first(days)
-        self.sizes.rows = sizes
-        self.table.rows = found
+    # Python's own statistics
+    func middle(column: str) {
+        let numbers = []
+        for quake in quakes() { push(numbers, quake[column]) }
+        return statistics.median(numbers)
     }
 }
 
-client fn _oldest_first(days) {
-    let result = []
-    for day in days { result.unshift({"day": day, "earthquakes": days[day]}) }
-    return result
-}
+func frontend() {
+    class Quakes extends ui.Window {
+        let all = []
+        let search = ui.Input("Place")
+        let least = ui.Choice("Size", ["4.5 or more", "5 or more", "6 or more"])
+        let count = ui.Number("Earthquakes")
+        let strongest = ui.Number("Strongest")
+        let days = ui.LineChart("Each day", [])
+        let sizes = ui.BarChart("By size")
+        let table = ui.Table()
 
-client fn main() {
+        func init() {
+            super.init("Earthquakes")
+            let top = self.add(ui.Row())
+            for part in [self.search, self.least] {
+                part.changed = self.update
+                top.add(part)
+            }
+            let numbers = self.add(ui.Row())
+            numbers.add(self.count)
+            numbers.add(self.strongest)
+            numbers.add(ui.Number("Middle depth", middle("depth"), "km, all of them"))
+
+            let tabs = self.add(ui.Tabs())
+            let charts = tabs.add("Charts", ui.Row())
+            charts.add(self.days)
+            charts.add(self.sizes)
+            tabs.add("Table", self.table)
+
+            self.all = quakes()
+            self.update()
+        }
+
+        # Runs again each time someone types or picks something
+        func update() {
+            let words = self.search.value().toLowerCase()
+            let least = [4.5, 5, 6][self.least.box.selectedIndex]
+            let found = []
+            for quake in self.all {
+                # Some of them have no place
+                if quake["size"] >= least and words in (quake["place"] or "").toLowerCase() { push(found, quake) }
+            }
+
+            let days = {}
+            for quake in self.all { days[quake["day"][5:]] = 0 }
+            let sizes = {"4.5 to 4.9": 0, "5 to 5.9": 0, "6 to 6.9": 0, "7 or more": 0}
+            let strongest = null
+            for quake in found {
+                days[quake["day"][5:]] += 1
+                let size = quake["size"]
+                if size < 5 { sizes["4.5 to 4.9"] += 1 } elif size < 6 { sizes["5 to 5.9"] += 1 } elif size < 7 { sizes["6 to 6.9"] += 1 } else { sizes["7 or more"] += 1 }
+                if strongest == null or size > strongest["size"] { strongest = quake }
+            }
+
+            self.count.value = len(found)
+            self.strongest.value = null
+            self.strongest.note = ""
+            if strongest {
+                self.strongest.value = strongest["size"]
+                self.strongest.note = strongest["place"] or ""
+            }
+            self.days.rows = _oldest_first(days)
+            self.sizes.rows = sizes
+            self.table.rows = found
+        }
+    }
+
+    func _oldest_first(days) {
+        let result = []
+        for day in days { result.unshift({"day": day, "earthquakes": days[day]}) }
+        return result
+    }
+
     let app = Quakes()
     app.open()
 }

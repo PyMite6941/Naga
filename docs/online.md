@@ -36,16 +36,20 @@ Block port 8000 in the firewall, so visitors can only come through Caddy.
 
 ## Before you share the link
 
-- [ ] **Every private `server fn` checks who is asking**, with [`accounts.who(token)`](libraries.md#accounts). Anyone can call any server fn that your page calls, with any values, without using your page.
+- [ ] **Every private func in the backend checks who is asking**, with [`accounts.who(token)`](libraries.md#accounts). Anyone can call any func in the backend that your page calls, with any values, without using your page.
 - [ ] **Every value has a type**, so the wrong kind is refused:
 
 ```naga
-server fn save(name: str, age: num) {
-    if age < 0 or age > 150 { fail("that isn't an age") }
-    print(name)
+func backend() {
+    func save(name: str, age: num) {
+        if age < 0 or age > 150 { fail("that isn't an age") }
+        print(name)
+    }
 }
 
-client fn main() { save("Ana", 12) }
+func frontend() {
+    save("Ana", 12)
+}
 ```
 
 - [ ] **AI is behind a log in**, or strangers can spend your money.
@@ -54,7 +58,7 @@ client fn main() { save("Ana", 12) }
 
 ## What Naga does for you
 
-- Visitors can only call the server fns that your page calls. Everything else gives "not found".
+- Visitors can only call the funcs in the backend that your page calls. Everything else gives "not found".
 - Requests over 1 MB are refused, and so is more than 120 requests a minute from one visitor.
 - Slow visitors are cut off after 30 seconds.
 - Text is always shown as text, so nobody can put code in your page through a message.

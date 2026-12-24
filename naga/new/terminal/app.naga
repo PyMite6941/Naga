@@ -6,7 +6,7 @@ class Visitor {
     let name
     let visits = 0
 
-    fn greet() {
+    func greet() {
         self.visits += 1
         return f"Hello {self.name}! You were here {self.visits} time{'' if self.visits == 1 else 's'}."
     }

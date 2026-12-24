@@ -34,29 +34,29 @@ If you've used Java's Swing, this will feel familiar. Make the parts, put them i
 ```naga
 import naga ui
 
-client class Shop extends ui.Window {
-    let total = ui.Number("Sold")
-    let table = ui.Table()
-    let what = ui.Input("What")
-    let sold = []
+func frontend() {
+    class Shop extends ui.Window {
+        let total = ui.Number("Sold")
+        let table = ui.Table()
+        let what = ui.Input("What")
+        let sold = []
 
-    fn init() {
-        super.init("My shop")
-        self.add(self.total)
-        self.add(self.what)
-        self.add(ui.Button("Sell", self.sell))
-        self.add(self.table)
+        func init() {
+            super.init("My shop")
+            self.add(self.total)
+            self.add(self.what)
+            self.add(ui.Button("Sell", self.sell))
+            self.add(self.table)
+        }
+
+        func sell() {
+            push(self.sold, {"thing": self.what.value(), "price": 3})
+            self.total.value = len(self.sold)
+            self.table.rows = self.sold
+            self.what.put("")
+        }
     }
 
-    fn sell() {
-        push(self.sold, {"thing": self.what.value(), "price": 3})
-        self.total.value = len(self.sold)
-        self.table.rows = self.sold
-        self.what.put("")
-    }
-}
-
-client fn main() {
     let shop = Shop()
     shop.open()
 }
@@ -69,7 +69,7 @@ You don't need a class for something small:
 ```naga
 import naga ui
 
-client fn main() {
+func frontend() {
     let window = ui.Window("Tea")
     window.add(ui.BarChart("Cups", {"Green": 3, "Black": 5}))
     window.open()
@@ -87,13 +87,15 @@ import naga files
 import naga ui
 import python statistics
 
-server fn summary() {
-    let result = []
-    for quake in files.rows("data/earthquakes.csv") { push(result, quake["size"]) }
-    return {"middle": statistics.median(result), "all": len(result)}
+func backend() {
+    func summary() {
+        let result = []
+        for quake in files.rows("data/earthquakes.csv") { push(result, quake["size"]) }
+        return {"middle": statistics.median(result), "all": len(result)}
+    }
 }
 
-client fn main() {
+func frontend() {
     let window = ui.Window("Earthquakes")
     let sizes = summary()
     window.add(ui.Number("Middle size", sizes["middle"], "of " + str(sizes["all"])))
@@ -132,14 +134,14 @@ All of them except `Tabs` also have `empty()`, which takes everything out.
 | `ui.Title(text)`, `ui.Text(text)` | `text` |
 | `ui.Number(label, value, note)` | `value`, `note` |
 | `ui.Progress(part, label)` | `part`, from 0 to 1 |
-| `ui.Table(rows)` | `rows`, a list of dictionaries or objects. Also `columns`, a list of the ones to show, and `picked`, a fn that gets the row someone clicks on |
+| `ui.Table(rows)` | `rows`, a list of dictionaries or objects. Also `columns`, a list of the ones to show, and `picked`, a func that gets the row someone clicks on |
 | `ui.BarChart(title, rows)` | `rows`, a list like for a table, or a dictionary like `{"Tea": 3}` |
 | `ui.Picture(source, about)` | `source`: a file next to the program, an address, or a [matplotlib picture](data.md). `about` says what's on it |
 | `ui.LineChart(title, rows)` | `rows`. Point at the line, or use the arrow keys, to see each value |
 
 A table sorts when you click on a column's name, and starts with 50 rows and a button for the rest. In a chart, the first column has the names, and each other column with numbers gets its own colour, up to 8. Every chart has its numbers in a table below it, for people who can't see the chart.
 
-**People use them.** All of them have `value()`, `put(x)`, and `changed`, a fn that runs when someone changes it.
+**People use them.** All of them have `value()`, `put(x)`, and `changed`, a func that runs when someone changes it.
 
 | Object | `value()` gives |
 |---|---|
@@ -148,30 +150,32 @@ A table sorts when you click on a column's name, and starts with 50 rows and a b
 | `ui.Choice(label, options)` | the chosen text. `offer(options)` replaces the options |
 | `ui.Check(label)` | `true` or `false` |
 | `ui.Slider(label, least, most)` | a number |
-| `ui.Button(text, fn)` | (no value) runs the fn. `off = true` turns it off |
+| `ui.Button(text, save)` | (no value) runs the func `save`. `off = true` turns it off |
 
 ## Make your own
 
-Extend one of these, or write a [client class with a `draw`](objects.md#objects-that-draw-themselves):
+Extend one of these, or write a [class with a `draw`](objects.md#objects-that-draw-themselves):
 
 ```naga
 import naga ui
 
-client class Stars extends ui.Card {
-    let amount = 0
+func frontend() {
+    class Stars extends ui.Card {
+        let amount = 0
 
-    fn draw() {
-        super.draw()
-        let text = ""
-        for i in range(5) { if i < self.amount { text += "★" } else { text += "☆" } }
-        show(text)
-        button("More", self.more)
+        func draw() {
+            super.draw()
+            let text = ""
+            for i in range(5) { if i < self.amount { text += "★" } else { text += "☆" } }
+            show(text)
+            button("More", self.more)
+        }
+
+        func more() { self.amount = (self.amount + 1) % 6 }
     }
 
-    fn more() { self.amount = (self.amount + 1) % 6 }
+    show(Stars("How was it?"))
 }
-
-client fn main() { show(Stars("How was it?")) }
 ```
 
 ## Give it to someone

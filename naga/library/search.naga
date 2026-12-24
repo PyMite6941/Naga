@@ -5,7 +5,7 @@ import python pathlib
 import python re as words
 
 # Every .txt and .md file in a folder and the folders in it, as [name, text]
-server fn _files(folder: str) {
+server func _files(folder: str) {
     let start = pathlib.Path(folder)
     if not start.is_dir() { fail("can't find a folder called " + folder) }
     let found = []
@@ -28,7 +28,7 @@ server fn _files(folder: str) {
 }
 
 # Cuts a text into parts of about 1,000 letters, between paragraphs where possible
-server fn _cut(text) {
+server func _cut(text) {
     let parts = []
     let now = ""
     for paragraph in text.split("\n\n") {
@@ -47,7 +47,7 @@ server fn _cut(text) {
     return parts
 }
 
-server fn _words(text) {
+server func _words(text) {
     let found = []
     for word in words.findall("[^\\W_]+", text.lower()) {
         # So that dog finds dogs too
@@ -58,7 +58,7 @@ server fn _words(text) {
 }
 
 # The places of the best texts, best first. A word that few texts have counts more (this is called BM25)
-server fn _best(texts: list, question: str, amount: num) {
+server func _best(texts: list, question: str, amount: num) {
     let wanted = []
     for word in _words(question) {
         if word not in wanted { push(wanted, word) }
@@ -98,7 +98,7 @@ server fn _best(texts: list, question: str, amount: num) {
 }
 
 # The 5 parts that fit the question best, as {"file": name, "text": text}
-server fn find(folder: str, question: str) {
+server func find(folder: str, question: str) {
     let parts = []
     let texts = []
     for file in _files(folder) {

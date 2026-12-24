@@ -82,9 +82,25 @@ type jsWriter struct {
 	live      map[string]bool
 	temporary int
 	out       strings.Builder
+	marks     [][2]int // a line in out -> the line in the program
+	kept      [][2]int // a line in the class or function -> the line in the program
+}
+
+// Adds what's before out to the lines in marks
+func (w *jsWriter) keepMarks(before int) {
+	for _, mark := range w.marks {
+		w.kept = append(w.kept, [2]int{mark[0] + before, mark[1]})
+	}
+	w.marks = nil
 }
 
 func writeJS(tree *Tree, packages []string) string {
+	text, _ := writeJSLines(tree, packages)
+	return text
+}
+
+// Also gives which line of the program each line is from, as [JavaScript line, Naga line]
+func writeJSLines(tree *Tree, packages []string) (string, [][2]int) {
 	w := &jsWriter{classes: map[string]*Item{}, servers: map[string]*Item{}, live: map[string]bool{}}
 	for _, name := range liveNames(tree) {
 		w.live[name] = true
@@ -111,7 +127,7 @@ func writeJS(tree *Tree, packages []string) string {
 		}
 	}
 	lines = append(lines, own("runtime/helpers.js"), own("runtime/page.js"))
-	drawn, lets := false, []string{}
+	drawn, lets, places := false, []string{}, [][2]int{}
 	for _, item := range tree.classes {
 		w.classes[item.name] = item
 		drawn = drawn || item.side == "client"
@@ -119,6 +135,7 @@ func writeJS(tree *Tree, packages []string) string {
 	for _, item := range inOrder(tree.classes) {
 		if item.side != "server" {
 			lines = append(lines, "", w.class(item))
+			w.found(lines, &places)
 		}
 	}
 	temporaries := 0
@@ -143,10 +160,15 @@ func writeJS(tree *Tree, packages []string) string {
 		}
 		w.temporary = 0
 		w.out.Reset()
+		w.marks = nil
 		w.block(item.body, "    ")
 		lines = append(lines, "", "async function "+mangle(item.name)+"("+strings.Join(names, ", ")+") {")
 		if inside := w.temporaries("    ") + w.out.String(); inside != "" {
 			lines = append(lines, strings.TrimSuffix(inside, "\n"))
+			if item.file == "" {
+				w.keepMarks(min(w.temporary, 1))
+				w.found(lines, &places)
+			}
 		}
 		lines = append(lines, "    return null;", "}")
 	}
@@ -154,9 +176,9 @@ func writeJS(tree *Tree, packages []string) string {
 		// Objects on the page are drawn again when one of these changes too
 		lines = append(lines, "", "_page_lets = () => ["+strings.Join(lets, ", ")+"];")
 	}
-	start := "main_()"
+	start := "frontend_()"
 	if len(w.live) > 0 {
-		start = "_start_live().then(main_)"
+		start = "_start_live().then(frontend_)"
 	}
 	var waiting []string
 	for _, item := range timers(tree, "client") {
@@ -165,7 +187,23 @@ func writeJS(tree *Tree, packages []string) string {
 	if len(waiting) > 0 {
 		start += ".then(() => { " + strings.Join(waiting, " ") + " })"
 	}
-	return strings.Join(append(lines, "", start+".catch(_report);", ""), "\n")
+	// places has the number of the piece so far, so add the lines of the pieces before it
+	before, at := 0, 0
+	for i := range places {
+		for ; at < places[i][0]>>32; at++ {
+			before += strings.Count(lines[at], "\n") + 1
+		}
+		places[i][0] = places[i][0]&(1<<32-1) + before
+	}
+	return strings.Join(append(lines, "", start+".catch(_report);", ""), "\n"), places
+}
+
+// Moves the lines of the last piece to places
+func (w *jsWriter) found(lines []string, places *[][2]int) {
+	for _, mark := range w.kept {
+		*places = append(*places, [2]int{(len(lines)-1)<<32 | mark[0], mark[1]})
+	}
+	w.kept = nil
 }
 
 // The line that creates the temporaries
@@ -229,6 +267,7 @@ func (w *jsWriter) line(parts ...string) {
 
 func (w *jsWriter) block(body []*Node, space string) {
 	for _, n := range body {
+		w.marks = append(w.marks, [2]int{strings.Count(w.out.String(), "\n") + 1, lineOf(n.line)})
 		w.statement(n, space)
 	}
 }

@@ -6,24 +6,26 @@ import naga ai
 import naga search
 import naga window
 
-saved let asked = []
+func backend() {
+    saved let asked = []
 
-server fn answer(question: str) {
-    let found = search.find("notes", question)
-    if not found {
-        yield "Your notes don't say anything about that."
-        return
+    func answer(question: str) {
+        let found = search.find("notes", question)
+        if not found {
+            yield "Your notes don't say anything about that."
+            return
+        }
+        let all = ""
+        for piece in ai.stream_from(found, question) {
+            all += piece
+            yield piece
+        }
+        asked.insert(0, {"question": question, "answer": all})
+        while len(asked) > 5 { asked.pop() }
     }
-    let all = ""
-    for piece in ai.stream_from(found, question) {
-        all += piece
-        yield piece
-    }
-    asked.insert(0, {"question": question, "answer": all})
-    while len(asked) > 5 { asked.pop() }
 }
 
-client fn main() {
+func frontend() {
     window.title("Ask my notes")
     let box = input("Question")
     button("Ask", go, box)
@@ -34,14 +36,14 @@ client fn main() {
         }
     }
     ai.warm_up() # loads the model while you're still typing
-}
 
-client fn go(box) {
-    let line = show("...")
-    let all = ""
-    for piece in answer(value(box)) {
-        all += piece
-        line.textContent = all
+    func go(box) {
+        let line = show("...")
+        let all = ""
+        for piece in answer(value(box)) {
+            all += piece
+            line.textContent = all
+        }
+        line.textContent = "" # it's in the list above now
     }
-    line.textContent = "" # it's in the list above now
 }

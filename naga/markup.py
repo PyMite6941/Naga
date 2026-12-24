@@ -94,9 +94,10 @@ def markup(source, position, line, add, code, depth):
                 line += source.count("\n", position, found.end())
                 position = found.end()
             elif found := OPEN.match(source, position):
+                start = line
                 position, line, stays_open = tag(source, found, line, add, code, depth + len(opened))
                 if stays_open:
-                    opened.append((found.group(1), line))
+                    opened.append((found.group(1), start))
             else:
                 raise NagaError(line, "write &lt; to show a < on the page.")
             if not opened:
@@ -120,7 +121,7 @@ def tag(source, found, line, add, code, depth):
     if is_class(name) and not CLASS.fullmatch(name):
         raise NagaError(line, f"'{name}' can't be the name of a tag.")
     if name.lower() == "script":
-        raise NagaError(line, "there's no <script> in Naga. Write a client fn, or use: import js")
+        raise NagaError(line, "there's no <script> in Naga. Write a func in the frontend, or use: import js")
     if depth >= MAX_TAGS:
         raise NagaError(line, "this is nested too deeply. Split it up into functions.")
     add("tag", name, line)

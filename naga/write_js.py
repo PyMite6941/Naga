@@ -43,7 +43,7 @@ def write_js(tree, packages=()):
     if any(item[2] == "client" for item in classes):
         # Objects on the page are drawn again when one of these changes too
         lines += ["", f"_page_lets = () => [{', '.join(mangle(item[3]) for item in shared if item[2] == 'client')}];"]
-    start = "_start_live().then(main_)" if live else "main_()"
+    start = "_start_live().then(frontend_)" if live else "frontend_()"
     if waiting := timers(tree, "client"):
         start += ".then(() => { " + " ".join(f"_every({seconds}, {name}).catch(_report);" for seconds, name in waiting) + " })"
     lines += ["", start + ".catch(_report);", ""]

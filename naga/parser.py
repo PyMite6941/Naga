@@ -1,6 +1,6 @@
 # Stage 2: tokens -> tree
 # One function per grammar rule in COMPILER.md. Every node is (kind, line, ...)
-from naga.builtins import SPARE
+from naga.builtins import PLACES, SPARE, START
 from naga.errors import NagaError
 from naga.lexer import FORMAT_HELP
 
@@ -17,10 +17,10 @@ LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "
 
 # Words from Python and JavaScript, and what to write instead
 HABITS = {
-    "def": "'fn'",
-    "function": "'fn'",
+    "def": "'func'",
+    "function": "'func'",
     "except": "'catch'",
-    "async": "'fn'. Naga waits for you",
+    "async": "'func'. Naga waits for you",
     "const": "'let'",
     "var": "'let'",
     "from": "'import python package' and then package.name",
@@ -58,20 +58,28 @@ def parse(tokens, library=False):
 
 
 def names_at_top(tokens):
-    """What the file creates outside its functions. Known before parsing, because a fn can use one that comes later."""
-    found, depth = set(), 0
+    """What the file creates outside its functions. Known before parsing, because a func can use one that comes later."""
+    found, depth, part = set(), 0, ""
     for i, token in enumerate(tokens):
         if token.kind == "symbol" and token.text in "{}":
-            depth += 1 if token.text == "{" else -1
+            # What's directly in func frontend() or func backend() counts too
+            if depth == 0 and part == ("starts" if token.text == "{" else "open"):
+                part = "open" if token.text == "{" else ""
+            else:
+                depth += 1 if token.text == "{" else -1
+        elif token.kind == "name" and depth == 0 and token.text in START and i > 0 and tokens[i - 1].text in FUNC:
+            part = "starts"
         elif token.kind == "name" and depth == 0 and i > 0:
             last, older = tokens[i - 1].text, tokens[i - 2].text if i > 1 else ""
-            if last in ("fn", "class", "as") or last == "let" and older in ("server", "client", "live", "saved"):
+            if last in (*FUNC, "class", "as") or last == "let" and older in ("server", "client", "live", "saved"):
                 found.add(token.text)
             elif older == "import" and last in ("naga", "python"):
                 found.add(token.text)
     return found
 
 
+NO_START = "a file that's imported can't start anything. It only has funcs, classes and variables."
+FUNC = ("func", "fn")  # two ways to write the same word
 # Using one of these means that the program has a page
 PAGE_ONLY = ("show", "button", "value", "clear")
 
@@ -154,74 +162,159 @@ class Parser:
     # Programs
 
     def program(self, library=False):
-        imports, functions, shared, classes = [], [], [], []
+        self.imports, self.functions, self.shared, self.classes = [], [], [], []
+        self.parts = {}  # "client" -> what's in func frontend(), "server" -> what's in func backend()
         loose, outside = [], set()  # the code outside functions, and its variables
         while self.now.kind != "end":
             self.scopes = [set()]
-            if self.is_at("import"):
-                imports.append(self.import_())
-            elif self.is_word("live", "let") or self.is_word("saved", "let"):
-                side = self.next()
-                self.next()
-                name = self.need_name("a variable name")
-                self.need("=", f"after '{side.text} let {name}'")
-                shared.append(("shared", side.line, side.text, name, self.expr()))
-            elif self.is_class():
-                classes.append(self.class_("both", self.now.line))
-            elif self.now.kind == "name" and self.now.text == "private":
-                imports.append(("private", self.next().line, "", " private"))
-            elif self.is_at("fn"):
-                functions.append(self.function(None))
-            elif self.now.kind == "name" and self.now.text == "every" and self.tokens[self.position + 1].kind == "num":
-                functions.append(self.every(None, len(functions) + 1))
-            elif self.is_at("server", "client"):
-                side = self.next()
-                if self.now.kind == "name" and self.now.text == "every":
-                    functions.append(self.every(side, len(functions) + 1))
-                    continue
-                if self.is_class():
-                    classes.append(self.class_(side.text, side.line))
-                elif self.take("let"):
-                    name = self.need_name("a variable name")
-                    self.need("=", f"after '{side.text} let {name}'")
-                    shared.append(("shared", side.line, side.text, name, self.expr()))
-                else:
-                    functions.append(self.function(side))
-            else:
+            after = self.tokens[self.position + 1]
+            if self.is_at(*FUNC) and after.kind == "name" and after.text in START:
+                self.part()
+            elif not self.item(None):
                 used, self.free = self.free, []
                 self.scopes = [outside]
                 loose += self.statement()
                 self.free = used
-        return self.with_main(library, imports, functions, shared, classes, loose)
+        self.join(library, loose)
+        return ("program", 1, self.imports, self.functions, self.shared, self.classes)
 
-    def with_main(self, library, imports, functions, shared, classes, loose):
-        """Turns the code outside functions into main, and gives every fn without a side the side of main."""
-        plain = [item for item in functions if item[2] is None]
-        if library and (loose or plain):
-            if loose:
-                raise NagaError(loose[0][1], "a file that's imported can only have functions, classes and 'server let' or 'client let'.")
-            raise NagaError(plain[0][1], "in a file that's imported, write 'server fn' or 'client fn'.")
-        main = next((item for item in functions if item[3] == "main"), None)
-        if main and loose:
-            if len(loose) > 1 or loose[0][0] != "expr" or loose[0][2][0] != "call" or loose[0][2][2:] != (("name", loose[0][1], "main"), []):
-                raise NagaError(loose[0][1], "this program has a main, so other code goes inside it, or inside another fn.")
-            loose = []  # main() at the end, like in Python. It runs by itself
-        side = main and main[2]
+    def item(self, side):
+        """Reads one thing that isn't a statement, if there is one. side is where it runs, or None outside a part."""
+        line = self.now.line
+        if self.is_at("import"):
+            item = self.import_()
+            if item[0] == "import_python" and side == "client":
+                raise NagaError(line, "Python packages only work in the backend. Move this import into func backend(), or to the top of the file.")
+            if item[0] == "import_js" and side == "server":
+                raise NagaError(line, "npm packages only work in the frontend. Move this import into func frontend(), or to the top of the file.")
+            self.imports.append(item)
+        elif self.is_word("live", "let") or self.is_word("saved", "let"):
+            word = self.next().text
+            if side == "client":
+                raise NagaError(line, f"a {word} let belongs to the backend. Move it into func backend().")
+            self.next()
+            self.shared_let(line, word)
+        elif self.is_class():
+            self.classes.append(self.class_(side or "both", line))
+        elif side is None and self.now.kind == "name" and self.now.text == "private":
+            self.imports.append(("private", self.next().line, "", " private"))
+        elif self.is_at(*FUNC):
+            self.functions.append(self.function(line, side))
+        elif self.now.kind == "name" and self.now.text == "every" and self.tokens[self.position + 1].kind == "num":
+            self.functions.append(self.every(line, side, "every"))
+        elif self.is_at("server", "client"):
+            word = self.next().text
+            if side:
+                raise NagaError(line, f"everything in here already runs in {PLACES[side]}, so leave out '{word}'.")
+            if self.now.kind == "name" and self.now.text == "every":
+                self.functions.append(self.every(line, word, f"{word} every"))
+            elif self.is_class():
+                self.classes.append(self.class_(word, line))
+            elif self.take("let"):
+                self.shared_let(line, word)
+            else:
+                self.functions.append(self.function(line, word))
+        else:
+            return False
+        return True
+
+    def shared_let(self, line, side):
+        name = self.need_name("a variable name")
+        self.need("=", f"after '{side} let {name}'")
+        self.shared.append(("shared", line, side, name, self.expr()))
+
+    def part(self):
+        """func frontend() { ... } or func backend() { ... }. Its functions and variables belong to that side."""
+        line = self.next().line
+        name = self.next().text
+        side = START[name]
+        if side in self.parts:
+            raise NagaError(line, f"this program already has a func {name}() on line {self.parts[side]['line']}. Put everything in that one.")
+        self.need("(", "after the function name")
+        if not self.is_at(")"):
+            raise NagaError(self.now.line, f"{name} can't have parameters, because nothing calls it with values.")
+        self.next()
+        if self.is_at(":"):
+            raise NagaError(self.now.line, "blocks go inside { } instead of after a ':'.")
+        opening = self.need("{", "to start a block")
+        body, made = [], set()
+        whole, inside, used = self.free, [], []  # the names used by its functions, and by its own code
+        while not self.is_at("}"):
+            if self.now.kind == "end":
+                raise NagaError(opening.line, "this '{' is never closed. Add a '}'.")
+            self.free, self.scopes = [], [set()]
+            if self.item(side):
+                inside += self.free
+            else:
+                self.scopes = [made]
+                body += self.statement()
+                used += self.free
+        self.next()
+        self.free = whole
+        self.parts[side] = {"line": line, "name": name, "body": body, "made": made, "inside": inside, "used": used}
+
+    def join(self, library, loose):
+        """Turns the code outside functions into frontend or backend, and works out where everything runs."""
+        plain = [item for item in self.functions if item[2] is None]
+        if library:
+            if loose or plain:
+                first = loose[0][1] if loose else plain[0][1]
+                raise NagaError(first, NO_START if loose else "in a file that's imported, say where this runs: put it in func frontend() or func backend().")
+            for side, part in self.parts.items():
+                for item in part["body"]:
+                    if item[0] != "let":
+                        raise NagaError(item[1], NO_START)
+                    self.shared.append(("shared", item[1], side, item[2], item[3]))
+            return
+        if self.parts:
+            for item in loose:
+                raise NagaError(item[1], f"this program has a func {next(iter(self.parts.values()))['name']}(), so other code goes inside it too.")
+            if plain and len(self.parts) > 1:
+                what = f"'{plain[0][3]}'" if "." not in plain[0][3] else "this 'every'"
+                raise NagaError(plain[0][1], f"Naga can't tell where {what} runs. Move it into func frontend() or func backend().")
+        side = next(iter(self.parts), None)
         if side is None:
-            names = {*PAGE_ONLY, *(item[3] for item in imports if item[0] == "import_js" or item[0] == "import_naga" and item[2] in ("ui", "window"))}
-            page = any(item[2] == "client" for part in (functions, shared, classes) for item in part)
+            names = {*PAGE_ONLY, *(item[3] for item in self.imports if item[0] == "import_js" or item[0] == "import_naga" and item[2] in ("ui", "window"))}
+            page = any(item[2] == "client" for part in (self.functions, self.shared, self.classes) for item in part)
             side = "client" if page or uses_page([loose, *(item[5] for item in plain)], names) else "server"
-        functions = [item if item[2] else (*item[:2], side, *item[3:]) for item in functions]
+        self.functions = [item if item[2] else (*item[:2], side, *item[3:]) for item in self.functions]
         if loose:
-            used, made = set(self.free), set()
-            for i, item in enumerate(loose):
-                # A fn uses this variable, so it has to be a shared one. It still gets its value here
+            self.parts[side] = {"line": loose[0][1], "name": None, "body": loose, "made": set(), "inside": [], "used": []}
+        elif not self.parts:
+            for item in self.functions:
+                if item[3] == "main":
+                    start = "frontend" if item[2] == "client" else "backend"
+                    raise NagaError(item[1], f"a program doesn't start in main. Call it {start}: func {start}() {{ ... }}")
+        self.need_both()
+        for side, part in self.parts.items():
+            other = self.parts.get("server" if side == "client" else "client")
+            used = {*self.free, *part["inside"]}
+            if other:
+                used |= {*other["inside"], *other["used"]} - other["made"]
+            body, made = part["body"], set()
+            for i, item in enumerate(body):
+                # A func uses this variable, so it has to be a shared one. It still gets its value here
                 if item[0] == "let" and item[2] in used and item[2] not in made:
                     made.add(item[2])
-                    shared.append(("shared", item[1], side, item[2], node("null", item[1])))
-                    loose[i] = ("assign", item[1], Node(("name", item[1], item[2])), item[3])
-            functions.append(("fn", loose[0][1], side, "main", [], loose))
-        return ("program", 1, imports, functions, shared, classes)
+                    self.shared.append(("shared", item[1], side, item[2], node("null", item[1])))
+                    body[i] = ("assign", item[1], Node(("name", item[1], item[2])), item[3])
+            self.functions.append(("fn", part["line"], side, "frontend" if side == "client" else "backend", [], body))
+
+    def need_both(self):
+        """A program with a page and a server part says what runs where, with func frontend() and func backend()."""
+        lines = {"client": 0, "server": 0}
+        for item in (*self.functions, *self.shared, *self.classes):
+            if item[2] != "both":
+                side = "client" if item[2] == "client" else "server"
+                lines[side] = min(lines[side] or item[1], item[1])
+        for side, part in self.parts.items():
+            lines[side] = lines[side] or part["line"]
+        if not lines["client"] or not lines["server"]:
+            return
+        for name, side in START.items():
+            if self.parts.get(side, {}).get("name") is None:
+                what = "the page's" if side == "client" else "the server's"
+                raise NagaError(lines[side], f"this program has a page and a server part, so it needs func {name}() {{ }}. Put {what} code in it.")
 
     def import_(self):
         line = self.next().line
@@ -251,13 +344,22 @@ class Parser:
             package = self.next().text
             self.need("as", "after the package")
             return ("import_js", line, package, self.need_name("a name for the import"))
+        if self.now.kind == "name":
+            name = self.next().text
+            after = self.tokens[self.position + 1] if self.now.kind == "name" and self.now.text == "from" else None
+            if after and after.kind == "str":
+                raise NagaError(line, f'write it like this: import js "{after.text}" as {name}.')
+            raise NagaError(line, f"say where '{name}' comes from: import python {name}, import naga {name}, or import js \"{name}\" as {name}.")
         raise NagaError(line, "expected 'python', 'js' or 'naga' after import.")
 
-    def function(self, side):
-        line = side.line if side else self.now.line
-        self.need("fn", f"after '{side.text}'" if side else "")
+    def function(self, line, side):
+        if not self.is_at(*FUNC):
+            raise NagaError(self.now.line, f"expected 'func' after '{side}', but found {self.found()}.")
+        self.next()
         name = self.need_name("a function name")
-        return ("fn", line, side and side.text, name, *self.inputs())
+        if name in START:
+            raise NagaError(line, f"{name} is where a program starts, so it's always outside everything else, like this: func {name}() {{ ... }}")
+        return ("fn", line, side, name, *self.inputs())
 
     def inputs(self):
         # The parameters, and then the body with their types in front
@@ -301,21 +403,21 @@ class Parser:
                 field = self.need_name("a variable name")
                 self.scopes = [set()]
                 fields.append(("field", start, field, self.expr() if self.take("=") else None))
-            elif self.take("fn"):
+            elif self.is_at(*FUNC):
+                self.next()
                 methods.append(("fn", start, side, self.need_name("a function name"), *self.inputs()))
             else:
-                raise NagaError(start, f"a class only has 'let' and 'fn' in it, but found {self.found()}.")
+                raise NagaError(start, f"a class only has 'let' and 'func' in it, but found {self.found()}.")
         return ("class", line, side, name, base, fields, methods)
 
-    def every(self, side, number):
+    def every(self, line, side, word):
         # Becomes a function that nothing can call by name, because of the dot
-        line = self.next().line
-        seconds, word = self.now.text, f"{side.text} every" if side else "every"
+        self.next()
+        seconds = self.now.text
         if self.now.kind != "num" or not 0.1 <= float(seconds) <= 1_000_000:
             raise NagaError(self.now.line, f"say how many seconds, like: {word} 5 {{ ... }}. The least is 0.1.")
         self.next()
-        line = side.line if side else line
-        return ("fn", line, side and side.text, f"every.{number}", [], [("every", line, seconds), *self.block()])
+        return ("fn", line, side, f"every.{len(self.functions) + 1}", [], [("every", line, seconds), *self.block()])
 
     # Statements
 
@@ -384,8 +486,10 @@ class Parser:
                 return [("let", line, names[0], value)]
             first, parts = self.take_apart(line, value, len(names))
             return [first, *(("let", line, name, part) for name, part in zip(names, parts))]
-        if self.is_at("fn"):
-            raise NagaError(line, "a function can't be inside something else. Move it to the top level.")
+        if self.is_at(*FUNC):
+            raise NagaError(line, "a func can't be in here. Put it directly in func frontend() or func backend().")
+        if self.is_at("import"):
+            raise NagaError(line, "an import can't be in here. Put it at the top of the file, or directly in func frontend() or func backend().")
         found = self.one_statement()
         return found if type(found) is list else [found]
 
@@ -447,6 +551,8 @@ class Parser:
             symbol = self.next().text
             symbol = symbol if symbol == "+=" else symbol[0]
             return ("assign", line, value, node("bin", line, symbol, value, self.expr()))
+        if value[0] == "tag":  # a tag on its own is shown
+            value = ("call", line, ("name", line, "show"), [value])
         return ("expr", line, value)
 
     def if_(self):
@@ -668,7 +774,7 @@ class Parser:
                 value = self.value_in_tag() if self.is_at("{") else node("bool", word.line, True)
             if not is_class and word.text.lower().startswith("on"):
                 if value[0] in ("str", "bool"):
-                    raise NagaError(word.line, f"{word.text} needs a fn: {word.text}={{save}}, or {word.text}={{save(1)}}.")
+                    raise NagaError(word.line, f"{word.text} needs a func: {word.text}={{save}}, or {word.text}={{save(1)}}.")
                 value = node("handler", word.line, value)
             attributes.append(node("named", word.line, word.text, value))
         if self.next().text == ">":

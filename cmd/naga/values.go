@@ -100,9 +100,12 @@ func (d *Dict) keyList() Value {
 }
 
 // Fail is an error while a program runs. try and catch can deal with it
-type Fail struct{ message string }
+type Fail struct {
+	message string
+	calls   []call // where it was
+}
 
-func fail(message string) { panic(&Fail{message}) }
+func fail(message string) { panic(&Fail{message: message}) }
 
 // The biggest text or list that * and range make, so a typo can't use up all the memory
 const tooBig = 1 << 28

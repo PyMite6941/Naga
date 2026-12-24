@@ -1,10 +1,10 @@
 # Turning lists and dictionaries into text, and back
 import python json as text
 
-server fn read(words: str) {
+server func read(words: str) {
     try { return text.loads(words) } catch { fail("that isn't JSON") }
 }
 
-server fn write(data) {
+server func write(data) {
     return text.dumps(data)
 }

@@ -7,27 +7,38 @@ description: Write HTML inside Naga, and give text a colour
 
 ## Tags
 
-In a client fn, HTML is a value. `{ }` puts anything from Naga in it.
+In the frontend, HTML is a value. `{ }` puts anything from Naga in it.
 
 ```naga
-client class Counter {
-    let clicks = 0
-
-    fn add(amount) { self.clicks += amount }
-
-    fn draw() {
-        show(
-            <div class="counter">
-                <style>.counter { border: 1px solid teal; padding: 1rem }</style>
-                <h2>{self.clicks} clicks</h2>
-                <button onclick={self.add(1)}>Add one</button>
-                <button onclick={self.add(10)}>Add ten</button>
-            </div>
-        )
-    }
+func frontend() {
+    let name = "Ana"
+    <h1>Hello {name}</h1>
 }
+```
 
-client fn main() { show(Counter()) }
+A tag on a line of its own is shown right there. Anywhere else it's a value, so a func can return it, and `show` can show it:
+
+```naga
+func frontend() {
+    class Counter {
+        let clicks = 0
+
+        func add(amount) { self.clicks += amount }
+
+        func draw() {
+            show(
+                <div class="counter">
+                    <style>.counter { border: 1px solid teal; padding: 1rem }</style>
+                    <h2>{self.clicks} clicks</h2>
+                    <button onclick={self.add(1)}>Add one</button>
+                    <button onclick={self.add(10)}>Add ten</button>
+                </div>
+            )
+        }
+    }
+
+    show(Counter())
+}
 ```
 
 If you know React, you know this already. The differences:
@@ -52,7 +63,7 @@ A new line in the code is only a space on the page, like in HTML. Use `<br/>` fo
 ### A list of things
 
 ```naga
-client fn main() {
+func frontend() {
     let rows = []
     for name in ["Ann", "Bo"] { push(rows, <li>{name}</li>) }
     show(<ul>{rows}</ul>)
@@ -66,7 +77,7 @@ A tag that starts with a capital letter, or has a dot, makes an object. Its attr
 ```naga
 import naga ui
 
-client fn main() {
+func frontend() {
     let window = <ui.Window title="Numbers">
         <ui.Row>
             <ui.Number label="Apples" value={3}/>
@@ -89,7 +100,7 @@ client fn main() {
 Colours work in any text, on the page and in the terminal.
 
 ```naga
-server fn main() {
+func backend() {
     print("\[green]Saved\[\green] 3 files")
     print("\[red]\[bold]Stop!\[\bold] That didn't work\[\red]")
 }

@@ -71,7 +71,7 @@ func TestPrivateAI(t *testing.T) {
 	ask := func(model string) string {
 		t.Setenv("NAGA_AI_MODEL", model)
 		app := &App{Name: "a.naga", folder: ".", Source: "private\nimport naga ai\n" +
-			"server fn main() { let all = ai.ask('q') for x in ai.stream('q') { all += x } fail(all) }"}
+			"func backend() { let all = ai.ask('q') for x in ai.stream('q') { all += x } fail(all) }"}
 		linker, tree, err := app.compile()
 		if err != nil {
 			t.Fatal(err)
@@ -85,7 +85,7 @@ func TestPrivateAI(t *testing.T) {
 		}
 		p := newProgram(linker, ".", nil)
 		p.private = true
-		return try(p, func(th *Thread) { p.load(th, tree); th.call(Value{p: p.functions["main"]}, nil) })
+		return try(p, func(th *Thread) { p.load(th, tree); th.call(Value{p: p.functions["backend"]}, nil) })
 	}
 	if answer := ask(""); answer != "hihi" || strings.Join(asked, " ") != "here here" {
 		t.Error(answer, asked)

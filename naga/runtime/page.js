@@ -61,7 +61,7 @@ function _put_attribute(element, word, x) {
     element.setAttribute(word, text);
 }
 function _listen(element, event, run) {
-    if (typeof run !== "function") throw new Error(`on${event} needs a client fn`);
+    if (typeof run !== "function") throw new Error(`on${event} needs a func`);
     if (run._needs) throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, so write on${event}={...} with ( ) after its name`);
     const once = event === "click" && element.tagName === "BUTTON";
     element.addEventListener(event, async news => {
@@ -127,7 +127,7 @@ function _place_object(x) {
     return box;
 }
 function _changing(x) {
-    if (x === _drawing) throw new Error("draw can't change the object, because every change draws it again. Do it in another fn.");
+    if (x === _drawing) throw new Error("draw can't change the object, because every change draws it again. Do it in another func.");
 }
 // Many changes right after each other are drawn once
 function _touch() {
@@ -207,12 +207,20 @@ function _state(control, value) {
     const name = control.type === "checkbox" || control.type === "radio" ? "checked" : "value";
     return value === undefined ? control[name] : (control[name] = value);
 }
+let _places = []; // [line here, line in the .naga file]
+function _line_of(error) {
+    for (const found of String(error?.stack ?? "").matchAll(/client\.js:(\d+)/g)) {
+        const place = _places.filter(([here]) => here <= found[1]).pop();
+        if (place && found[1] < _places.at(-1)[0] + 50) return ` (line ${place[1]})`;
+    }
+    return "";
+}
 function _report(error) {
     console.error(error);
-    _element("p", "Error: " + (error?.message ?? error)).className = "error";
+    _element("p", "Error: " + (error?.message ?? error) + _line_of(error)).className = "error";
 }
 function _button(text, run, ...values) {
-    if (typeof run !== "function") throw new Error("button needs a client fn, like button(\"Go\", save)");
+    if (typeof run !== "function") throw new Error("button needs a func, like button(\"Go\", save)");
     if (run._needs !== undefined && run._needs !== values.length) {
         throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, but this button gives it ${values.length}`);
     }
@@ -245,8 +253,8 @@ function _clear() {
 }
 
 async function _ask_server(name, values) {
-    if (_drawing !== null) throw new Error("draw can't call a server fn, because it runs again and again. Call it in another fn, and keep the answer in a variable of the class.");
-    if (_parent !== null) throw new Error("a live block can't call a server fn, because it runs again and again. Use a live let instead.");
+    if (_drawing !== null) throw new Error("draw can't call the backend, because it runs again and again. Call it in another func, and keep the answer in a variable of the class.");
+    if (_parent !== null) throw new Error("a live block can't call the backend, because it runs again and again. Use a live let instead.");
     const body = JSON.stringify(values.map(_sendable));
     try {
         return await fetch("/call/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body });
@@ -264,7 +272,7 @@ async function _call_server(name, values) {
     if ("error" in answer) throw new Error(answer.error);
     return _receive(answer.result);
 }
-// For a server fn with yield. Every line of the answer is JSON, and the last one has no value in it
+// For a func in the backend with yield. Every line of the answer is JSON, and the last one has no value in it
 async function* _stream_server(name, values) {
     const reader = (await _ask_server(name, values)).body.getReader();
     const decoder = new TextDecoder();

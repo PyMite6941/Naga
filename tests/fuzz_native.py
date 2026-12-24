@@ -12,6 +12,9 @@ from naga.errors import NagaError
 from tests.test_11_native import ROOT, batch, programs
 
 
+ROUND = 6000  # programs at a time, because keeping the output of all of them takes gigabytes
+
+
 def main(seconds=25, seed=1):
     dice = random.Random(seed)
     good = []
@@ -22,7 +25,19 @@ def main(seconds=25, seed=1):
         except NagaError:
             pass
     pieces = [piece for words in good for piece in words]
-    texts, wanted = [], []
+    texts, wanted, wrong = [], [], []
+    total = fine = 0
+
+    def compare():
+        nonlocal total, fine
+        with tempfile.TemporaryDirectory() as folder:
+            found = batch(texts, Path(folder))
+        wrong.extend((text, a, b) for text, a, b in zip(texts, wanted, found) if a != b)
+        total += len(texts)
+        fine += sum(a[0] == "ok" for a in wanted)
+        texts.clear()
+        wanted.clear()
+
     end = time.time() + seconds
     while time.time() < end:
         words = list(dice.choice(good))
@@ -42,10 +57,10 @@ def main(seconds=25, seed=1):
             answer = ["error", str(problem)]
         texts.append(text)
         wanted.append(answer)
-    with tempfile.TemporaryDirectory() as folder:
-        found = batch(texts, Path(folder))
-    wrong = [(text, a, b) for text, a, b in zip(texts, wanted, found) if a != b]
-    print(f"{len(texts)} programs, {sum(a[0] == 'ok' for a in wanted)} of them fine, {len(wrong)} with different answers")
+        if len(texts) == ROUND:
+            compare()
+    compare()
+    print(f"{total} programs, {fine} of them fine, {len(wrong)} with different answers")
     for text, a, b in wrong[:8]:
         print("-----", ascii(text[-400:]), "\npython:", a[0], ascii(a[1][-200:]), "\nnative:", b[0], ascii(b[1][-200:]))
     return bool(wrong)

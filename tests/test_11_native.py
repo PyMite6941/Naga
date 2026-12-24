@@ -42,7 +42,7 @@ def run(naga, *words, folder=None, text=None, **settings):
 
 def answers(naga, folder, source, calls):
     """Runs server fns, and gives ["ok", value] or ["error", message] for each, like call_server."""
-    lines = ["import naga json as _json", source, "server fn main() {", "let _all = []"]
+    lines = ["import naga json as _json", source, "func backend() {", "let _all = []"]
     for name, values in calls:
         given = ", ".join(json.dumps(value, ensure_ascii=False) for value in values)
         lines.append(f'try {{ push(_all, ["ok", {name}({given})]) }} catch _e {{ push(_all, ["error", _e]) }}')
@@ -57,7 +57,7 @@ def test_same_answers(naga, tmp_path):
     bodies += [(name, body, answer) for name, (body, answer) in PROGRAMS.items()]
     source = "\n".join(f"server fn s{i}() {{\n{body}\n}}" for i, (_, body, _) in enumerate(bodies))
     calls = [(f"s{i}", []) for i in range(len(bodies))]
-    left = call_server(compile_source(source + "\nserver fn main() { }")[0], calls)
+    left = call_server(compile_source(source + "\nfunc backend() { }")[0], calls)
     right = answers(naga, tmp_path, source, calls)
     wrong = []
     for (name, _, answer), a, b in zip(bodies, left, right):
@@ -97,7 +97,7 @@ def test_methods_match_on_the_page():
     names = [part.strip() for line in METHODS.strip().splitlines() for part in re.split(r" \| ", line)]
     bodies = [f"return {name}" for name in names] + list(CHANGES.values())
     source = "\n".join(f"{side} fn {side[0]}{i}() {{\n{body}\n}}" for side in ("server", "client") for i, body in enumerate(bodies))
-    server, client = compile_source(source + "\nclient fn main() { }")
+    server, client = compile_source(source + "\nfunc backend() { } func frontend() { }")
     left = call_server(server, [(f"s{i}", []) for i in range(len(bodies))])
     right = call_client(client, [(f"c{i}", []) for i in range(len(bodies))])
     wrong = [(body, a, b) for body, a, b in zip(bodies, left, right) if a[0] != b[0] or a[0] == "ok" and a != b]
@@ -109,7 +109,7 @@ def test_methods_match_python(naga, tmp_path):
     bodies += CHANGES.values()
     source = "\n".join(f"server fn s{i}() {{\n{body}\n}}" for i, body in enumerate(bodies))
     calls = [(f"s{i}", []) for i in range(len(bodies))]
-    left = call_server(compile_source(source + "\nserver fn main() { }")[0], calls)
+    left = call_server(compile_source(source + "\nfunc backend() { }")[0], calls)
     right = answers(naga, tmp_path, source, calls)
     # Errors from Python's own methods are worded differently, but have to be errors
     wrong = [(body, a, b) for body, a, b in zip(bodies, left, right) if a[0] != b[0] or a[0] == "ok" and a != b]
@@ -127,18 +127,18 @@ def programs():
             text = text.encode("latin-1", "backslashreplace").decode("unicode_escape", "replace")
             if any("\ud800" <= letter <= "\udfff" for letter in text) or "\r" in text:
                 continue
-            found.update([text, "client fn main() {\n" + text + "\n}", "server fn main() {\n" + text + "\n}"])
+            found.update([text, "func frontend() {\n" + text + "\n}", "func backend() {\n" + text + "\n}"])
     for path in (ROOT / "naga/new").glob("*/app.naga"):
         found.add(path.read_text(encoding="utf-8").replace("import python work", "import python math as work"))
     for text in re.findall(r'"""\n(.*?)"""', (ROOT / "tests/test_14_objects.py").read_text(encoding="utf-8"), re.S):
-        found.update([text, text + "\nclient fn main() { }"])
+        found.update([text, text + "\nfunc frontend() { }"])
     from tests import test_15_markup as markup
 
-    found.update([markup.OBJECTS, markup.DATA + "\nserver fn main() { }"])
-    found.update(f"client fn main() {{ let name = 1\nshow({tag}) }}" for tag, _ in markup.TAGS + markup.BAD_TAGS)
-    found.update(f"server fn main() {{ print({text}) }}" for text, _ in markup.COLOURS)
+    found.update([markup.OBJECTS, markup.DATA + "\nfunc backend() { }"])
+    found.update(f"func frontend() {{ let name = 1\nshow({tag}) }}" for tag, _ in markup.TAGS + markup.BAD_TAGS)
+    found.update(f"func backend() {{ print({text}) }}" for text, _ in markup.COLOURS)
     for path in (ROOT / "naga/library").glob("*.naga"):
-        found.add(path.read_text(encoding="utf-8") + "\nclient fn main() { }")
+        found.add(path.read_text(encoding="utf-8") + "\nfunc frontend() { }")
     return sorted(found)
 
 
@@ -194,30 +194,30 @@ def oops(): raise KeyError("gone")
 import python builtins
 import python math as maths
 import python random as dice
-server fn inc(x) { return x + 1 }
-server fn bad(x) { fail("from naga") }
-server fn a() { let list = [0, 1] let box = {"k": 1} let same = helper.change(list, box) box["more"] = 1 return [list, box, len(same)] }
-server fn b() { push(helper.held, 3) return [str(helper.held), len(helper.held), helper.held[-1], 3 in helper.held, helper.held == [1, 2, 3]] }
-server fn c() { let box = helper.Box() box.items += [2] box.name = "new" return [str(box.items), box.name, len(box), not box] }
-server fn d() { return [helper.twice(inc, 1), builtins.sum([1, 2.5]), builtins.abs(-3)] }
-server fn e() { let out = [] for x in helper.numbers() { push(out, x) } return out }
-server fn f() { return helper.twice(bad, 1) }
-server fn g() { return helper.oops() }
-server fn h() { return str(maths.factorial(25)) }
-server fn i() { let big = maths.factorial(25) return [big // maths.factorial(24), big > 5, big == big, str(big + 1)] }
-server fn j() { let list = [1, 2, 3, 4] dice.shuffle(list) list.sort() return list }
-server fn k() { return helper.nope }
-server fn l() { return builtins.tuple([1, "a"]) }
-server fn m() { return builtins.str(maths.inf) + str(maths.inf) }
-server fn n(x: list) { return len(x) }
-server fn o() { return n(helper.held) }
-server fn p() { let total = 0 for x in helper.held { total += x } return total }"""
+server func inc(x) { return x + 1 }
+server func bad(x) { fail("from naga") }
+server func a() { let list = [0, 1] let box = {"k": 1} let same = helper.change(list, box) box["more"] = 1 return [list, box, len(same)] }
+server func b() { push(helper.held, 3) return [str(helper.held), len(helper.held), helper.held[-1], 3 in helper.held, helper.held == [1, 2, 3]] }
+server func c() { let box = helper.Box() box.items += [2] box.name = "new" return [str(box.items), box.name, len(box), not box] }
+server func d() { return [helper.twice(inc, 1), builtins.sum([1, 2.5]), builtins.abs(-3)] }
+server func e() { let out = [] for x in helper.numbers() { push(out, x) } return out }
+server func f() { return helper.twice(bad, 1) }
+server func g() { return helper.oops() }
+server func h() { return str(maths.factorial(25)) }
+server func i() { let big = maths.factorial(25) return [big // maths.factorial(24), big > 5, big == big, str(big + 1)] }
+server func j() { let list = [1, 2, 3, 4] dice.shuffle(list) list.sort() return list }
+server func k() { return helper.nope }
+server func l() { return builtins.tuple([1, "a"]) }
+server func m() { return builtins.str(maths.inf) + str(maths.inf) }
+server func n(x: list) { return len(x) }
+server func o() { return n(helper.held) }
+server func p() { let total = 0 for x in helper.held { total += x } return total }"""
     names = "abcdefghijklmop".replace("n", "")
     calls = [(name, []) for name in names]
     right = dict(zip(names, answers(naga, tmp_path, source, calls)))
     sys.path.insert(0, str(tmp_path))
     try:
-        left = dict(zip(names, call_server(compile_source(source + "\nserver fn main() { }")[0], calls)))
+        left = dict(zip(names, call_server(compile_source(source + "\nfunc backend() { }")[0], calls)))
     finally:
         sys.path.pop(0)
         sys.modules.pop("helper", None)
@@ -227,15 +227,15 @@ server fn p() { let total = 0 for x in helper.held { total += x } return total }
 
 
 def test_python_can_stop_the_program_and_read_input(naga, tmp_path):
-    source = "import python sys\nimport python builtins\nserver fn main() { print(sys.argv[1:]) print(builtins.input()) sys.exit('bye') print(1) }"
+    source = "import python sys\nimport python builtins\nfunc backend() { print(sys.argv[1:]) print(builtins.input()) sys.exit('bye') print(1) }"
     (tmp_path / "a.naga").write_text(source, encoding="utf-8")
     assert run(naga, "a.naga", "x", "--", "--port", folder=tmp_path, text="typed\n") == ('["x", "--port"]\ntyped\n', "bye\n")
 
 
 def test_without_python(naga, tmp_path):
-    (tmp_path / "a.naga").write_text("import python sys\nserver fn main() { }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("import python sys\nfunc backend() { }", encoding="utf-8")
     assert "needs Python" in run(naga, "a.naga", folder=tmp_path, NAGA_PYTHON="nothing-here")[1]
-    (tmp_path / "a.naga").write_text("import naga math\nserver fn main() { print(math.sqrt(16)) }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("import naga math\nfunc backend() { print(math.sqrt(16)) }", encoding="utf-8")
     assert run(naga, "a.naga", folder=tmp_path, NAGA_PYTHON="nothing-here") == ("4\n", "")
 
 
@@ -251,25 +251,25 @@ import naga time
 import naga internet
 import naga system
 import naga accounts
-server fn numbers() { return [math.floor(-2.5), math.ceil(2.1), math.round(2.5), math.abs(-3), math.min([3, 1]), math.max([3, 1]), math.sum([1, 2]), math.sqrt(9), math.power(2, 3)] }
-server fn others() { return [json.read(json.write({"a": [1, null]})), len(random.mixed([1, 2, 3])), random.pick([5]), random.number(2, 2), len(time.date()), len(time.clock())] }
-server fn no_root() { return math.sqrt(-1) }
-server fn bad() { return json.read("{") }
-server fn web() { return internet.get("file:///etc/passwd") }
-server fn disk() {
+server func numbers() { return [math.floor(-2.5), math.ceil(2.1), math.round(2.5), math.abs(-3), math.min([3, 1]), math.max([3, 1]), math.sum([1, 2]), math.sqrt(9), math.power(2, 3)] }
+server func others() { return [json.read(json.write({"a": [1, null]})), len(random.mixed([1, 2, 3])), random.pick([5]), random.number(2, 2), len(time.date()), len(time.clock())] }
+server func no_root() { return math.sqrt(-1) }
+server func bad() { return json.read("{") }
+server func web() { return internet.get("file:///etc/passwd") }
+server func disk() {
     files.write("a.txt", "é\\n") files.append("a.txt", "b") files.save("b.json", {"x": [1]})
     let result = [files.read("a.txt"), files.load("b.json", 0), files.load("c.json", 0), files.names("sub")]
     files.delete("a.txt") push(result, files.exists("a.txt")) return result
 }
-server fn gone() { return files.read("nope.txt") }
-server fn setting() { return [system.setting("NAGA_X"), system.setting("NAGA_NOPE")] }
+server func gone() { return files.read("nope.txt") }
+server func setting() { return [system.setting("NAGA_X"), system.setting("NAGA_NOPE")] }
 server let mine = [""]
-server fn join() { mine[0] = accounts.sign_up(" Ana ", "correct horse") return accounts.who(mine[0]) }
-server fn again() { let other = accounts.log_in("ANA", "correct horse") accounts.log_out(mine[0]) return accounts.who(other) }
-server fn old() { return accounts.who(mine[0]) }
-server fn taken() { return accounts.sign_up("ana", "12345678") }
-server fn wrong() { return accounts.log_in("bob", "whatever 1") }
-server fn guess() { for i in range(9) { try { accounts.log_in("bob", "whatever 1") } catch { } } accounts.log_in("bob", "whatever 1") }
+server func join() { mine[0] = accounts.sign_up(" Ana ", "correct horse") return accounts.who(mine[0]) }
+server func again() { let other = accounts.log_in("ANA", "correct horse") accounts.log_out(mine[0]) return accounts.who(other) }
+server func old() { return accounts.who(mine[0]) }
+server func taken() { return accounts.sign_up("ana", "12345678") }
+server func wrong() { return accounts.log_in("bob", "whatever 1") }
+server func guess() { for i in range(9) { try { accounts.log_in("bob", "whatever 1") } catch { } } accounts.log_in("bob", "whatever 1") }
 """
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "b").touch()
@@ -292,15 +292,15 @@ server fn guess() { for i in range(9) { try { accounts.log_in("bob", "whatever 1
     old = os.getcwd()
     os.chdir(tmp_path)
     try:
-        login = "import naga accounts\nserver fn f() { return accounts.who(accounts.log_in('ana', 'correct horse')) }\nserver fn main() { }"
+        login = "import naga accounts\nserver func f() { return accounts.who(accounts.log_in('ana', 'correct horse')) }\nfunc backend() { }"
         assert call_server(compile_source(login)[0], [("f", [])]) == [["ok", "ana"]]
     finally:
         os.chdir(old)
 
 
 def test_your_own_library_is_not_replaced(naga, tmp_path):
-    (tmp_path / "math.naga").write_text("server fn _work(a, b, c) { return 'mine' }\nserver fn f() { return _work(1, 2, 3) }", encoding="utf-8")
-    (tmp_path / "a.naga").write_text("import naga math\nserver fn main() { print(math.f()) }", encoding="utf-8")
+    (tmp_path / "math.naga").write_text("server func _work(a, b, c) { return 'mine' }\nserver func f() { return _work(1, 2, 3) }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("import naga math\nfunc backend() { print(math.f()) }", encoding="utf-8")
     assert run(naga, "a.naga", folder=tmp_path) == ("mine\n", "")
 
 
@@ -316,7 +316,7 @@ def serve(naga, folder, *words):
 @pytest.fixture(scope="module")
 def port(naga, tmp_path_factory):
     folder = tmp_path_factory.mktemp("serve")
-    extra = "server let total = 0\nserver fn slow(n) { for i in range(n) { total += 1 } return total }\n"
+    extra = "server let total = 0\nserver func slow(n) { for i in range(n) { total += 1 } return total }\n"
     (folder / "a.naga").write_text(extra + SOURCE.replace("broken()\n}", "broken()\nslow(1)\n}"), encoding="utf-8")
     process, port = serve(naga, folder, "a.naga", "--port", "0")
     yield port
@@ -380,7 +380,8 @@ def test_online(naga, tmp_path):
     (tmp_path / "a.naga").write_text(SOURCE, encoding="utf-8")
     process, port = serve(naga, tmp_path, "a.naga", "--port", "0", "--online", "example.com")
     try:
-        assert ask(port, Host="example.com")[0] == 200 and ask(port, Host="other.com")[0] == 403
+        assert ask(port, Host="example.com") == (200, '{"result": 3}')
+        assert ask(port, Host="other.com")[0] == 403
         found = [ask(port, "GET", "/", Host="example.com", X_Forwarded_For=f"{i}, 9.9.9.9")[0] for i in range(250)]
         assert 200 in found and 429 in found
         assert ask(port, Host="example.com", X_Forwarded_For="8.8.8.8")[0] == 200
@@ -393,8 +394,8 @@ def test_online(naga, tmp_path):
 
 
 def test_a_built_program(naga, tmp_path):
-    (tmp_path / "lib.naga").write_text("server fn f() { return 'from lib' }", encoding="utf-8")
-    source = "import naga lib\nimport naga system\nserver fn main() { print([lib.f(), system.words(), system.setting('NAGA_X')]) }"
+    (tmp_path / "lib.naga").write_text("server func f() { return 'from lib' }", encoding="utf-8")
+    source = "import naga lib\nimport naga system\nfunc backend() { print([lib.f(), system.words(), system.setting('NAGA_X')]) }"
     (tmp_path / "a.naga").write_text(source, encoding="utf-8")
     out, problems = run(naga, "build", "a.naga", folder=tmp_path)
     assert out.startswith("made ") and not problems
@@ -411,7 +412,7 @@ def test_a_built_page(naga, tmp_path):
     web.mkdir(parents=True)
     (web / "packages.txt").write_text("@a/b\n@a/b@1.2.0\n")
     (web / "@a__b.js").write_text("export default 1")
-    (tmp_path / "a.naga").write_text('import js "@a/b" as x\nclient fn main() { show(x) }', encoding="utf-8")
+    (tmp_path / "a.naga").write_text('import js "@a/b" as x\nfunc frontend() { show(x) }', encoding="utf-8")
     run(naga, "build", "a.naga", "--out", "app" + END, folder=tmp_path)
     shutil.rmtree(web)
     process, port = serve(str(tmp_path / ("app" + END)), tmp_path, "--port", "0")
@@ -434,7 +435,7 @@ def test_a_built_page(naga, tmp_path):
     ],
 )  # fmt: skip
 def test_command_mistakes(naga, tmp_path, words, message):
-    (tmp_path / "a.naga").write_text("server fn main() { }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("func backend() { }", encoding="utf-8")
     assert message in run(naga, *words, folder=tmp_path)[1]
     assert not (tmp_path / "naga_env").exists()
 
@@ -475,9 +476,9 @@ def test_setup(naga, tmp_path):
 
 
 def test_shell(naga):
-    lines = ["1 + 2", "let x = 'a'", "x", "x = 5", "x", "fn f(a) { return a * 2 }", "fn g(a) { return f(a) }", "fn f(a) { return a * 3 }", "g(2)",
-             "1 / 0", "y", "fn h(n) { return h(n) }", "h(1)", "let x = 6 x", "import naga math", "math.sqrt(9)", "import python math as m", "m.floor(2.5)",
-             "for i in range(2) {", "print(i)", "}", "return 1", "client fn f() { }", "try { fail('no') } catch e { print(e) }", "let t = math.pi", "t()",
+    lines = ["1 + 2", "let x = 'a'", "x", "x = 5", "x", "func f(a) { return a * 2 }", "func g(a) { return f(a) }", "func f(a) { return a * 3 }", "g(2)",
+             "1 / 0", "y", "func h(n) { return h(n) }", "h(1)", "let x = 6 x", "import naga math", "math.sqrt(9)", "import python math as m", "m.floor(2.5)",
+             "for i in range(2) {", "print(i)", "}", "return 1", "client func f() { }", "try { fail('no') } catch e { print(e) }", "let t = math.pi", "t()",
              "[1, 'a']", "exit", "9"]  # fmt: skip
     out, problems = run(naga, text="\n".join(lines))
     assert not problems

@@ -1,5 +1,5 @@
 # JavaScript source -> Naga tree
-from naga.builtins import JS_GLOBALS
+from naga.builtins import JS_GLOBALS, START
 from naga.convert.common import ConvertError, Lowerer, Unsupported, assign, call, mentions, name, negate, place, text
 from naga.convert.js_parser import parse_js
 
@@ -101,7 +101,7 @@ class JsConverter(Lowerer):
         self.functions, self.packages, self.shared, self.globals = {}, {}, {}, set()
         self.errors, self.at_top = set(), False
         self.scopes, self.visible, self.lifted = [], [set()], []
-        self.top.add("main")
+        self.top |= START.keys()
         self.claimed, header = self.place_comments(body, comments), []
         said = {"": header, None: [text for line in sorted(comments) for text in comments[line]]}
         code = []
@@ -129,10 +129,7 @@ class JsConverter(Lowerer):
         calls_main = [item for item in code if item[0] == "expr" and item[2] == ("call", item[2][1], ("name", item[2][1], "main"), [])]
         main_is_main = main is not None and not main[1][3] and len(code) == len(calls_main) == 1
         for key, entry in self.functions.items():
-            if key == "main" and main_is_main:
-                entry[0] = "main"
-            else:
-                entry[0] = self.fresh_top("js_main" if key == "main" else key)
+            entry[0] = "frontend" if key == "main" and main_is_main else self.fresh_top(key)
         if main_is_main:
             code = []
         for alias, (_, line, _, package) in self.packages.items():
@@ -158,13 +155,11 @@ class JsConverter(Lowerer):
             said[new] = self.comments_of(item)
         if not main_is_main:
             self.at_top = True
-            result.append(("fn", 0, "client", "main", [], self.body(code, [])[1]))
+            result.append(("fn", 0, "client", "frontend", [], self.body(code, [])[1]))
         if self.problems:
             raise ConvertError(sorted(self.problems))
         if not main_is_main and not code:
-            self.note(0, "main is empty, because the JavaScript file only had functions. Call one from it")
-        # Functions made from callbacks go first, and main reads best at the end
-        result.sort(key=lambda item: item[3] == "main")
+            self.note(0, "func frontend() only has functions, like the JavaScript file. Call one in it")
         return ("program", 1, self.import_nodes(), [*self.lifted, *result], shared, said), self.note_list()
 
     def place_comments(self, body, comments):

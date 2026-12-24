@@ -3,35 +3,37 @@
 import naga ui
 import python work
 
-server fn months() { return work.months() }
+func backend() {
+    func months() { return work.months() }
 
-server fn summary(column: str) { return work.summary(column) }
-
-client class App extends ui.Window {
-    let choice = ui.Choice("Look at", ["rain", "sun"])
-    let average = ui.Number("Average")
-    let middle = ui.Number("Middle")
-    let spread = ui.Number("Spread")
-
-    fn init(rows) {
-        super.init("Weather")
-        self.choice.changed = self.update
-        self.add(self.choice)
-        let numbers = self.add(ui.Row())
-        for part in [self.average, self.middle, self.spread] { numbers.add(part) }
-        self.add(ui.LineChart("Each month", rows))
-        self.update()
-    }
-
-    fn update() {
-        let result = summary(self.choice.value())
-        self.average.value = result["average"]
-        self.middle.value = result["middle"]
-        self.spread.value = result["spread"]
-    }
+    func summary(column: str) { return work.summary(column) }
 }
 
-client fn main() {
+func frontend() {
+    class App extends ui.Window {
+        let choice = ui.Choice("Look at", ["rain", "sun"])
+        let average = ui.Number("Average")
+        let middle = ui.Number("Middle")
+        let spread = ui.Number("Spread")
+
+        func init(rows) {
+            super.init("Weather")
+            self.choice.changed = self.update
+            self.add(self.choice)
+            let numbers = self.add(ui.Row())
+            for part in [self.average, self.middle, self.spread] { numbers.add(part) }
+            self.add(ui.LineChart("Each month", rows))
+            self.update()
+        }
+
+        func update() {
+            let result = summary(self.choice.value())
+            self.average.value = result["average"]
+            self.middle.value = result["middle"]
+            self.spread.value = result["spread"]
+        }
+    }
+
     let app = App(months())
     app.open()
 }

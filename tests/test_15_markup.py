@@ -10,7 +10,7 @@ from tests.test_11_native import answers, needs_go, run
 from tests.test_11_native import naga as naga  # the fixture that builds the native version
 from tests.tools import PAGE, call_server, client_script, needs_node, node
 
-MAIN = "\nclient fn main() { }"
+MAIN = "\nfunc frontend() { }"
 
 # Colours
 
@@ -45,7 +45,7 @@ def test_mistakes_in_colours(source, message):
 
 
 def test_no_colours_in_a_file(naga, tmp_path):
-    source = r'server fn main() { let x = "\[red]a" + "b\[\red]" print(x) print(len(x)) }'
+    source = r'func backend() { let x = "\[red]a" + "b\[\red]" print(x) print(len(x)) }'
     (tmp_path / "p.naga").write_text(source, encoding="utf-8")
     assert run(naga, "p.naga", folder=tmp_path) == ("ab\n12\n", "")
 
@@ -78,7 +78,7 @@ document.createElementNS = (space, tag) => new Page("svg:" + tag);
 def shown(source, after=""):
     """What's on the page after main."""
     text = compile_source(source)[1]
-    script = client_script(text, f"await main_(); {after}\nconsole.log(JSON.stringify(document.body.children.map(x => x.html)));")
+    script = client_script(text, f"await frontend_(); {after}\nconsole.log(JSON.stringify(document.body.children.map(x => x.html)));")
     return node(script.replace(PAGE, DOM))
 
 
@@ -101,7 +101,7 @@ TAGS = [
 @needs_node
 def test_tags():
     lines = "\n".join(f"show({tag})" for tag, _ in TAGS)
-    found = shown(f'client fn main() {{\nlet name = "Ann"\n{lines}\n}}')
+    found = shown(f'func frontend() {{\nlet name = "Ann"\n{lines}\n}}')
     assert found == [html for _, html in TAGS]
 
 
@@ -110,18 +110,18 @@ client class Card {
     let title
     let note = "none"
     let parts = []
-    fn add(part) { push(self.parts, part) }
-    fn draw() { show(<div title={self.title}>{self.note}{self.parts}</div>) }
+    func add(part) { push(self.parts, part) }
+    func draw() { show(<div title={self.title}>{self.note}{self.parts}</div>) }
 }
-client class Big extends Card { fn init(note, title) { self.title = title self.note = note } }
+client class Big extends Card { func init(note, title) { self.title = title self.note = note } }
 client class Clicks {
     let n = 0
     let box = <input/>
-    fn up(by) { self.n += by }
-    fn one() { self.up(1) }
-    fn draw() { show(<button onclick={self.up(self.n or 5)}>{self.n}</button>) show(<form onsubmit={self.one}>{self.box}</form>) }
+    func up(by) { self.n += by }
+    func one() { self.up(1) }
+    func draw() { show(<button onclick={self.up(self.n or 5)}>{self.n}</button>) show(<form onsubmit={self.one}>{self.box}</form>) }
 }
-client fn main() {
+func frontend() {
     show(<Card title="A"><b>x</b>{["y", null, <Card title="in"/>]}</Card>)
     show(<Big title="T" note="N"/>)
     show(Clicks())
@@ -161,8 +161,8 @@ BAD_TAGS = [
     ("<p><!-- a</p>", "this comment is never closed"),
     ('<p a="1" a="2"/>', "a is in this tag twice."),
     ('<iframe srcdoc="x"/>', "srcdoc could run code"),
-    ('<b onclick="x()"/>', "onclick needs a fn"),
-    ("<b onclick/>", "onclick needs a fn"),
+    ('<b onclick="x()"/>', "onclick needs a func"),
+    ("<b onclick/>", "onclick needs a func"),
     ("<b onclick={two}/>", "'two' needs 1 value, so write onclick={two(x)}."),
     ("<Nope/>", "'Nope' isn't a class. Tags that aren't objects start with a small letter."),
     ("<two.three/>", "'two.three' isn't a class"),
@@ -174,13 +174,13 @@ BAD_TAGS = [
     ("<p>" * 41, "nested too deeply"),
     ("two(x=1)", "'x=' only works for functions from Python packages"),
 ]
-BAD_START = "client class Card { let title }\nclient fn main() { let page = "
-BAD_END = " }\nclient fn two(x) { }"
+BAD_START = "client class Card { let title }\nfunc frontend() { let page = "
+BAD_END = " }\nclient func two(x) { }"
 
 
 @pytest.mark.parametrize("source, message", [
-    ("client fn main() { show(<p", "<p> is never closed. Add a > at the end."),
-    ("client fn main() { show(<p>{", "this '{' is never closed"),
+    ("func frontend() { show(<p", "<p> is never closed. Add a > at the end."),
+    ("func frontend() { show(<p>{", "this '{' is never closed"),
 ])
 def test_a_file_that_ends_in_a_tag(source, message):
     with pytest.raises(NagaError) as problem:
@@ -196,20 +196,20 @@ def test_mistakes_in_tags(tag, message):
 
 
 def test_tags_are_only_for_the_page():
-    with pytest.raises(NagaError, match="only works in a client fn"):
-        compile_source("server fn main() { print(<p/>) }")
+    with pytest.raises(NagaError, match="only works in the frontend"):
+        compile_source("func backend() { print(<p/>) }")
 
 
 @pytest.mark.parametrize("tag", ['<a href="https://x.y">a</a>', '<mEta content="a"/>', "<iframe/>", '<button formaction="a"/>', '<svg><set to="a"/></svg>'])
 def test_a_private_program_cant_leave_through_a_tag(tag):
     with pytest.raises(NagaError, match="could open another address"):
-        compile_source(f"private\nclient fn main() {{ show({tag}) }}")
-    compile_source('private\nclient fn main() { show(<p class="a">{<b title={1}/>}</p>) }')
+        compile_source(f"private\nfunc frontend() {{ show({tag}) }}")
+    compile_source('private\nfunc frontend() { show(<p class="a">{<b title={1}/>}</p>) }')
 
 
 @needs_node
 def test_an_address_cant_run_code():
-    source = "client fn go(x) { show(<a href={x}>a</a>) return null }" + MAIN
+    source = "client func go(x) { show(<a href={x}>a</a>) return null }" + MAIN
     script = client_script(compile_source(source)[1], """
         const found = [];
         for (const x of ["javascript:alert(1)", " JavaScript:alert(1)", "java\\nscript:alert(1)", "\\x01javascript:x", "https://a.b/?javascript:"])
@@ -220,14 +220,14 @@ def test_an_address_cant_run_code():
 
 
 def test_less_than_still_compares():
-    source = "server fn f(a, b) { let c = [1] return [a <b, c[0] <b, (a) <b, a<b and b >a] }" + MAIN
+    source = "server func f(a, b) { let c = [1] return [a <b, c[0] <b, (a) <b, a<b and b >a] }\nfunc backend() { }"
     assert call_server(compile_source(source)[0], [("f", [1, 2])]) == [["ok", [True] * 4]]
 
 
 def test_a_program_can_use_the_same_names_as_a_library():
     # columns, row and numbers are variables inside ui, and title is what ui.Window's init is given
-    names = "server fn numbers() { return 1 }\nlive let columns = numbers()\nclient class row { }\nclient fn title() { }\n"
-    client = compile_source("import naga ui\n" + names + 'client fn main() { show(<ui.Window title="a">{ui.Table([])}</ui.Window>) show(columns) }')[1]
+    names = "server func numbers() { return 1 }\nlive let columns = numbers()\nclient class row { }\nclient func title() { }\nfunc backend() { }\n"
+    client = compile_source("import naga ui\n" + names + 'func frontend() { show(<ui.Window title="a">{ui.Table([])}</ui.Window>) show(columns) }')[1]
     assert "let columns_ = _or" not in client and "let _columns__" in client and '["title"]' in client
 
 
@@ -253,16 +253,16 @@ nan = float("nan")
 """
 DATA = """import python fake
 import naga data
-server fn a() { return fake.make(1, 5) < 3 }
-server fn b() { return [data.rows(fake.make(1, 5) == 5), data.rows(fake.make(1, 5) != 5), data.rows(3 >= fake.make(1, 5))] }
-server fn c() { return fake.make().pick(1, 2, sep=";", x=[1, null], y={"a": true}) }
-server fn d() { return fake.make(1, fake.nan) }
-server fn e() { return [fake.Picture(), data.picture(fake.Part())] }
-server fn f() { if fake.make(1) == 1 { return 1 } return 2 }
-server fn g() { return data.rows(5) }
-server fn h() { let box = {"a": 1} return box.get("a", b=2) }
-server fn j() { let list = [2, 1] list.sort(reverse=true) return list }
-server fn i() { return data.rows(fake.make(1, 5))[1] + 1 }
+server func a() { return fake.make(1, 5) < 3 }
+server func b() { return [data.rows(fake.make(1, 5) == 5), data.rows(fake.make(1, 5) != 5), data.rows(3 >= fake.make(1, 5))] }
+server func c() { return fake.make().pick(1, 2, sep=";", x=[1, null], y={"a": true}) }
+server func d() { return fake.make(1, fake.nan) }
+server func e() { return [fake.Picture(), data.picture(fake.Part())] }
+server func f() { if fake.make(1) == 1 { return 1 } return 2 }
+server func g() { return data.rows(5) }
+server func h() { let box = {"a": 1} return box.get("a", b=2) }
+server func j() { let list = [2, 1] list.sort(reverse=true) return list }
+server func i() { return data.rows(fake.make(1, 5))[1] + 1 }
 """
 
 
@@ -272,7 +272,7 @@ def test_data_works_the_same(naga, tmp_path):
     right = answers(naga, tmp_path, DATA, calls)
     sys.path.insert(0, str(tmp_path))
     try:
-        left = call_server(compile_source(DATA + "\nserver fn main() { }")[0], calls)
+        left = call_server(compile_source(DATA + "\nfunc backend() { }")[0], calls)
     finally:
         sys.path.pop(0)
         sys.modules.pop("fake", None)
@@ -289,13 +289,13 @@ def test_data_works_the_same(naga, tmp_path):
 def test_pandas(naga, tmp_path):
     pytest.importorskip("pandas")
     source = """import python pandas as pd
-server fn a() { let t = pd.DataFrame({"n": [1, 2, null], "s": ["x", null, "z"]}) return t[t["n"] > 1] }
-server fn b() { return pd.DataFrame({"g": ["x", "y", "x"], "n": [1, 2, 3]}).groupby("g")["n"].sum() }
-server fn c() { return pd.DataFrame({"d": pd.to_datetime(["2026-01-02", null]), "n": [1, 2]}) }
-server fn d() { return pd.Series([1.5, null]).to_numpy() }
-server fn e() { return pd.DataFrame({"n": [1, 2]})["n"].max() }"""
+server func a() { let t = pd.DataFrame({"n": [1, 2, null], "s": ["x", null, "z"]}) return t[t["n"] > 1] }
+server func b() { return pd.DataFrame({"g": ["x", "y", "x"], "n": [1, 2, 3]}).groupby("g")["n"].sum() }
+server func c() { return pd.DataFrame({"d": pd.to_datetime(["2026-01-02", null]), "n": [1, 2]}) }
+server func d() { return pd.Series([1.5, null]).to_numpy() }
+server func e() { return pd.DataFrame({"n": [1, 2]})["n"].max() }"""
     calls = [(name, []) for name in "abcde"]
-    left = call_server(compile_source(source + "\nserver fn main() { }")[0], calls)
+    left = call_server(compile_source(source + "\nfunc backend() { }")[0], calls)
     assert left == [["ok", x] for x in (
         [{"n": 2.0, "s": None}], [{"g": "x", "n": 4}, {"g": "y", "n": 2}],
         [{"d": "2026-01-02", "n": 1}, {"d": None, "n": 2}], [1.5, None], 2,
@@ -317,8 +317,8 @@ def test_converting_colours_and_named_values():
 @needs_go
 def test_same_messages_and_javascript(naga, tmp_path):
     texts = [BAD_START.replace("{ let page", "{\nlet page") + tag + BAD_END for tag, _ in BAD_TAGS] + [OBJECTS]
-    texts += [f"client fn main() {{ let name = 1\nshow({tag}) }}" for tag, _ in TAGS]
-    texts += [f"server fn main() {{ print({text}) }}" for text, _ in COLOURS]
+    texts += [f"func frontend() {{ let name = 1\nshow({tag}) }}" for tag, _ in TAGS]
+    texts += [f"func backend() {{ print({text}) }}" for text, _ in COLOURS]
     for text in texts:
         (tmp_path / "p.naga").write_text(text, encoding="utf-8", newline="\n")
         try:

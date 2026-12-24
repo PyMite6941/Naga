@@ -14,7 +14,7 @@ const shellHelp = `Type Naga and press Enter. A line that isn't finished yet, li
 
   2 + 3                         shows the answer
   let name = "Ana"              variables stay until you leave
-  fn double(x) { return x * 2 }
+  func double(x) { return x * 2 }
   class Dog { let name }        then: Dog("Rex")
   import naga files             Naga's own: ai, files, internet, math, time and more
   import python numpy           any Python package, if you have Python
@@ -46,6 +46,7 @@ func readTyped(source string, known map[string]*Item) (parts []typed, unfinished
 	var p *Parser
 	err = guard(func() {
 		p = newParser(lex(source))
+		p.tree = &Tree{}
 		for name := range known {
 			p.top[name] = true
 		}
@@ -58,25 +59,24 @@ func readTyped(source string, known map[string]*Item) (parts []typed, unfinished
 			switch {
 			case p.isAt("import"):
 				parts = append(parts, typed{item: p.importItem()})
-			case p.isAt("fn"):
-				// fn on its own means server fn here
-				parts = append(parts, typed{item: p.function(Token{tKeyword, "server", p.now.line})})
+			case p.isFunc():
+				parts = append(parts, typed{item: p.function(p.now.at, "server")})
 			case p.isClass():
-				parts = append(parts, typed{item: p.class("both", p.now.line)})
+				parts = append(parts, typed{item: p.class("both", p.now.at)})
 			case p.isWord("live", "let") || p.isWord("saved", "let"):
 				p.next() // with no page, it's the same as let
 				more()
 			case p.isAt("server") || p.isAt("client"):
 				side := p.next()
 				if side.text == "client" {
-					mistake(side.line, "the shell has no page, so client code needs a .naga file.")
+					mistake(side.at, "the shell has no page, so client code needs a .naga file.")
 				}
 				if p.isAt("let") {
 					more()
 				} else if p.isClass() {
-					parts = append(parts, typed{item: p.class(side.text, side.line)})
+					parts = append(parts, typed{item: p.class(side.text, side.at)})
 				} else {
-					parts = append(parts, typed{item: p.function(side)})
+					parts = append(parts, typed{item: p.function(side.at, side.text)})
 				}
 			default:
 				more()
@@ -125,7 +125,11 @@ func (s *Shell) one(part typed) {
 	case iClass:
 		tree.classes = []*Item{item}
 	}
+	s.program.linker.problems = nil
 	linked := s.program.linker.link(tree, "")
+	if problems := s.program.linker.problems; len(problems) > 0 {
+		panic(problems[0])
+	}
 	checker := newChecker()
 	var libraries []*Item
 	for _, library := range s.program.linker.libraries {
@@ -168,6 +172,7 @@ func (s *Shell) one(part typed) {
 			checker.function(fresh)
 		}
 	}
+	checker.stop()
 	s.load(linked, fresh)
 	s.imports = imports
 	if item.kind == iNaga {
@@ -198,7 +203,7 @@ func (s *Shell) one(part typed) {
 		if fresh.kind == iPython {
 			value = s.th.python("import", fresh.pkg)
 		} else {
-			value = p.evaluate(s.th, fresh.value)
+			value = p.evaluate(s.th, fresh.value, "")
 		}
 		delete(p.classes, fresh.name)
 		if p.globals[fresh.name] == nil {
@@ -229,7 +234,7 @@ func (s *Shell) load(linked *Tree, fresh *Item) {
 
 func (s *Shell) statement(n *Node) {
 	if n.kind == nExpr {
-		value := s.program.evaluate(s.th, n.a)
+		value := s.program.evaluate(s.th, n.a, "")
 		if value.p != any(nullKind{}) {
 			fmt.Println(string(inside(s.th, nil, value, 0)))
 		}
@@ -271,7 +276,7 @@ func (s *Shell) attempt(source string, last bool) bool {
 			return true
 		}
 	}
-	if problem, ok := err.(*NagaError); ok && problem.line == 1 {
+	if problem, ok := err.(*NagaError); ok && lineOf(problem.at) == 1 {
 		fmt.Println(problem.message)
 	} else if err != nil {
 		fmt.Println(err)

@@ -7,52 +7,52 @@ import python pathlib
 import python re
 
 # The text inside a file
-server fn read(path: str) {
+server func read(path: str) {
     return pathlib.Path(path).read_text("utf-8")
 }
 
 # Replaces the whole file
-server fn write(path: str, text: str) {
+server func write(path: str, text: str) {
     # Written next to it first, so a crash can't leave half a file
     let spare = pathlib.Path(path + ".new")
     spare.write_text(text, "utf-8")
     os.replace(spare, path)
 }
 
-server fn append(path: str, text: str) {
+server func append(path: str, text: str) {
     let file = pathlib.Path(path).open("a", -1, "utf-8")
     file.write(text)
     file.close()
 }
 
-server fn exists(path: str) {
+server func exists(path: str) {
     return pathlib.Path(path).exists()
 }
 
 # The names of everything in a folder
-server fn names(folder: str) {
+server func names(folder: str) {
     let result = []
     for item in pathlib.Path(folder).iterdir() { push(result, item.name) }
     result.sort()
     return result
 }
 
-server fn delete(path: str) {
+server func delete(path: str) {
     pathlib.Path(path).unlink()
 }
 
 # Any list or dictionary, saved by save. Gives back other if there is no file yet
-server fn load(path: str, other) {
+server func load(path: str, other) {
     if not exists(path) { return other }
     return json.read(read(path))
 }
 
-server fn save(path: str, data) {
+server func save(path: str, data) {
     write(path, json.write(data))
 }
 
 # The rows of a .csv file, as dictionaries. The first line has the names. Numbers become numbers, and empty places null
-server fn rows(path: str) {
+server func rows(path: str) {
     let file = pathlib.Path(path).open("r", -1, "utf-8-sig", "strict", "")
     let result = []
     let columns = null
@@ -68,7 +68,7 @@ server fn rows(path: str) {
     return result
 }
 
-server fn _cells(line, amount) {
+server func _cells(line, amount) {
     let cells = []
     for i in range(amount) {
         if i >= len(line) or line[i] == "" { push(cells, null) } elif re.fullmatch("-?(0|[1-9][0-9]{0,14})([.][0-9]{1,15})?", line[i]) { push(cells, builtins.float(line[i])) } else { push(cells, line[i]) }
