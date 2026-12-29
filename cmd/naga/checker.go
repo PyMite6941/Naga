@@ -165,6 +165,7 @@ type Checker struct {
 	live   bool // inside a live block?
 	atTop  bool // in a variable outside a function?
 	yields bool // in a function with yield?
+	noPage bool // is this a whole program without a page?
 
 	inside  *Item // the class that this code is in
 	drawing bool  // in the draw of a client class?
@@ -236,6 +237,7 @@ func (item *Item) hidden(side string) bool {
 func check(tree *Tree, needsStart bool) *Checker {
 	c := newChecker()
 	c.made = tree.made
+	c.noPage = needsStart && !slices.ContainsFunc(tree.functions, func(item *Item) bool { return item.name == "frontend" })
 	for _, item := range tree.imports {
 		c.recover(func() { c.importItem(item) })
 	}
@@ -277,6 +279,11 @@ func (c *Checker) shared(item *Item) {
 	c.atTop = true
 	c.expr(item.value)
 	c.atTop = false
+	if !item.isPrivate() {
+		c.nobodyVisits(item.value)
+	} else if c.noPage {
+		mistake(item.line, "this program has no page, so it has no visitors. Write let instead of private let.")
+	}
 	if c.side == "client" && c.callsServer(item.value) {
 		mistake(item.line, "a client let can't call the backend. Set it to null, and load it in func frontend().")
 	}
@@ -346,6 +353,22 @@ func (c *Checker) function(item *Item) {
 	}
 	c.block(item.body, "", 0)
 	c.yields = false
+	if starts[item.name] != "" || strings.HasPrefix(item.name, "every.") {
+		c.nobodyVisits(item.body...)
+	}
+}
+
+// func backend() and every run by themselves, so there are no variables of a visitor there
+func (c *Checker) nobodyVisits(code ...*Node) {
+	if c.side == "server" {
+		walk(code, func(n *Node) {
+			if item := c.top[n.text]; n.kind == nName && item != nil && item.isPrivate() {
+				c.recover(func() {
+					mistake(n.line, "every visitor has their own '%s', and nobody is visiting here. Use it in a func that the page calls.", n.text)
+				})
+			}
+		})
+	}
 }
 
 // Creates them in order, so the value after a = can only use the ones before it
@@ -762,6 +785,9 @@ func (c *Checker) name(name string, line int) {
 		if c.atTop && c.side == "client" {
 			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in func frontend().", name)
 		}
+	case item.isPrivate() && c.side == "client":
+		problem(line, "'%s' is only for the backend. To show it on the page, write: private live let %s", name, name).noteIn(item, "made here").stop()
+	case item.isPrivate():
 	case item.kind == iShared && item.side != c.side:
 		fix := "Pass the value in instead."
 		if c.side == "client" {

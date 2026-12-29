@@ -47,23 +47,38 @@ const (
 type Server struct {
 	program  *Program
 	calls    map[string]*Func // only what the frontend calls can be reached over the network
-	client   string
+	pages    map[string]*Page // address -> page
 	packages func(name string) []byte
 	hosts    []string
 	online   bool
 	title    string
 	private  bool
-	live     []string // the live variables that the page uses
 
 	busy        atomic.Int32
 	lock        sync.Mutex
-	liveText    string
+	live        map[string]*LiveValue
 	liveVersion int64 // goes up each time a value changes
-	liveMessage string
-	liveAt      int64 // the program's generation when the message was made
-	livePython  bool  // is one of them kept by Python, which can change it without telling us?
 	minute      int64
 	visits      map[string]int
+}
+
+type Page struct {
+	script, client string   // the name of its JavaScript file, and what's in it
+	live           []string // the live variables that it uses
+}
+
+// "/shop/new-books" -> "client.shop.new-books.js"
+func clientFile(address string) string {
+	return "client" + strings.ReplaceAll(strings.TrimRight(address, "/"), "/", ".") + ".js"
+}
+
+func (s *Server) hasLive() bool {
+	for _, page := range s.pages {
+		if len(page.live) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func calledFunctions(tree *Tree) map[string]bool {
@@ -141,6 +156,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 	if !isCall || fn == nil {
 		return nil, &refusal{404, "no such server function"}
 	}
+	from, problem := s.askedFrom(r.Header.Get("Naga-Page"), r.Header.Get("Naga-Since"))
+	if problem != nil {
+		return nil, problem
+	}
 	if r.ContentLength < 0 || r.ContentLength > maxRequest || r.ContentLength == 0 {
 		// Closing while the browser is still sending would lose the answer, so a bit too much is read and dropped
 		if r.ContentLength > 0 && r.ContentLength < 10*maxRequest {
@@ -154,6 +173,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 	}
 	s.program.lock.Lock()
 	defer s.program.release()
+	visitor := s.program.visitorOf(r)
 	given, ok := readJSON(body)
 	if !ok {
 		return nil, &refusal{400, "that isn't JSON"}
@@ -173,14 +193,14 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 		}
 	}
 	if s.program.streams[fn.name] {
-		s.streamCall(w, r, fn, values.items)
+		s.streamCall(w, r, fn, values.items, visitor, from)
 		return nil, nil
 	}
-	return s.run(fn, values.items)
+	return s.run(fn, values.items, visitor, from)
 }
 
-func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
-	th := &Thread{program: s.program}
+func (s *Server) run(fn *Func, values []Value, visitor *Visitor, from asked) (answer []byte, no *refusal) {
+	th := &Thread{program: s.program, visitor: visitor}
 	defer th.finish()
 	defer func() {
 		// A mistake in Naga itself, or sys.exit in Python. It stops this request, but not the server
@@ -195,8 +215,8 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 		}
 		result := th.call(Value{p: fn}, values)
 		answer = writeJSON(th, []byte(`{"result": `), result, 0)
-		if len(s.live) > 0 {
-			answer = append(append(answer, `, "live": `...), s.liveNow(th)...)
+		if news := s.news(th, from, true); news != "" {
+			answer = append(append(answer, `, "live": `...), news...)
 		}
 		answer = append(answer, '}')
 	})
@@ -211,11 +231,11 @@ func (s *Server) run(fn *Func, values []Value) (answer []byte, no *refusal) {
 }
 
 // Sends every value that a function yields as a line of JSON. The last line has no value in it
-func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, values []Value) {
+func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, values []Value, visitor *Visitor, from asked) {
 	control := http.NewResponseController(w)
 	control.SetReadDeadline(time.Time{})
 	s.headers(w, "application/x-ndjson")
-	th := &Thread{program: s.program, context: r.Context()}
+	th := &Thread{program: s.program, context: r.Context(), visitor: visitor}
 	defer th.finish()
 	send := func(line []byte) (more bool) {
 		th.wait(func() {
@@ -240,8 +260,8 @@ func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, va
 	})
 	if problem, broken := th.attempt(func() {
 		s.program.keep(th, 0)
-		if len(s.live) > 0 {
-			last = append(append(last, `"live": `...), s.liveNow(th)...)
+		if news := s.news(th, from, true); news != "" {
+			last = append(append(last, `"live": `...), news...)
 		}
 	}); broken && !failed {
 		message, failed = problem, true
@@ -256,30 +276,19 @@ func (s *Server) streamCall(w http.ResponseWriter, r *http.Request, fn *Func, va
 	send(last)
 }
 
-// The program has to be locked
-func (s *Server) liveNow(th *Thread) string {
-	before := s.program.generation
-	text := []byte("{")
-	for i, name := range s.live {
-		if i > 0 {
-			text = append(text, ", "...)
-		}
-		text = append(append(text, quoteJS(name)...), ": "...)
-		text = writeJSON(th, text, s.program.globals[name].v, 0)
-	}
-	if text = append(text, '}'); string(text) != s.liveText {
-		s.liveText = string(text)
-		s.liveVersion++
-	}
-	s.liveMessage = fmt.Sprintf(`{"version": %d, "values": %s}`, s.liveVersion, s.liveText)
-	// Asking Python for a value lets go of the lock, so this shows if we did
-	s.liveAt, s.livePython = s.program.generation, s.program.generation != before
-	return s.liveMessage
-}
-
 // Stays open, and sends the live values whenever they change. It sleeps until some code has run, so an
 // open page costs nothing while nothing happens
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	question := r.URL.Query()
+	since := r.Header.Get("Last-Event-ID") // a browser that lost the connection says what it got last
+	if since == "" {
+		since = question.Get("since")
+	}
+	from, problem := s.askedFrom(question.Get("page"), since)
+	if problem != nil {
+		http.Error(w, problem.message, problem.status)
+		return
+	}
 	control := http.NewResponseController(w)
 	control.SetReadDeadline(time.Time{})
 	s.headers(w, "text/event-stream")
@@ -287,29 +296,33 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	th := &Thread{program: s.program}
 	s.program.watchers.Add(1)
 	defer s.program.watchers.Add(-1)
-	sent := ""
+	first, said := true, ""
 	for {
-		now, message, failed := "", "", false
 		s.program.lock.Lock()
-		if s.liveAt == s.program.generation && !s.livePython {
-			now = s.liveMessage // another page already asked
+		if th.visitor == nil {
+			th.visitor = s.program.visitorOf(r)
 		} else {
-			message, failed = th.attempt(func() { now = s.liveNow(th) })
-			th.finish()
+			th.visitor.used = time.Now()
 		}
-		wake, longest := s.program.wake, 15*time.Second
-		if s.livePython {
+		now := ""
+		message, failed := th.attempt(func() { now = s.news(th, from, false) })
+		th.finish()
+		version, wake, longest := s.liveVersion, s.program.wake, 15*time.Second
+		if s.anyPython(th, from.page) {
 			wake, longest = nil, 100*time.Millisecond
 		}
 		s.program.lock.Unlock()
-		if failed && message != sent {
+		if failed && message != said {
 			s.program.complain(th, "error in a live let", message)
-			sent = message
+			said = message
+		}
+		if first && !failed && now == "" {
+			now = fmt.Sprintf(`{"version": %d, "values": {}}`, version) // the page waits for the first one
 		}
 		control.SetWriteDeadline(time.Now().Add(maxSeconds * time.Second))
-		if !failed && now != sent {
-			fmt.Fprintf(w, "data: %s\n\n", now)
-			sent = now
+		if !failed && now != "" {
+			fmt.Fprintf(w, "id: %d\ndata: %s\n\n", version, now)
+			first, from.since = false, version
 		} else if longest > time.Second {
 			io.WriteString(w, ":\n\n") // keeps the connection open
 		}
@@ -327,18 +340,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) file(path string) (kind string, contents []byte) {
-	switch path {
-	case "/":
-		text := strings.Replace(page, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1)
+	if at := s.pages[path]; at != nil {
+		text := strings.Replace(page, "/client.js", "/"+at.script, 1)
+		text = strings.Replace(text, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1)
 		if s.private {
 			// Some browsers send what you type to their maker, to suggest words
 			text = strings.Replace(text, "<html", `<html spellcheck="false" writingsuggestions="false"`, 1)
 		}
 		return "text/html", []byte(text)
-	case "/icon.svg":
+	}
+	if path == "/icon.svg" {
 		return "image/svg+xml", []byte(own("runtime/icon.svg"))
-	case "/client.js":
-		return "text/javascript", []byte(s.client)
+	}
+	for _, page := range s.pages {
+		if path == "/"+page.script {
+			return "text/javascript", []byte(page.client)
+		}
 	}
 	if name, found := strings.CutPrefix(path, "/packages/"); found {
 		if contents := s.packages(name); contents != nil {
@@ -358,9 +375,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if problem = s.checkVisitor(r); problem == nil {
 		switch r.Method {
 		case "GET":
-			if r.URL.Path == "/live" && len(s.live) > 0 {
+			if r.URL.Path == "/live" && s.hasLive() {
 				s.stream(w, r)
 				return
+			}
+			// A page has only one address
+			if right := "/" + strings.Trim(strings.ToLower(r.URL.Path), "/"); right != r.URL.Path && s.pages[right] != nil {
+				http.Redirect(w, r, right, http.StatusFound)
+				return
+			}
+			if s.pages[r.URL.Path] != nil && len(s.program.mine) > 0 {
+				s.giveCookie(w, r)
 			}
 			if kind, contents = s.file(r.URL.Path); contents == nil {
 				problem = &refusal{404, "not found"}

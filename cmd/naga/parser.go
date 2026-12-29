@@ -94,6 +94,7 @@ type Item struct {
 	line       int
 	side       string
 	pkg, name  string
+	page       string // the address of the only page that has this, or nothing
 	file       string // the library that it's from, or nothing
 	parameters []string
 	at         []int // the places of the parameters
@@ -107,12 +108,46 @@ type Item struct {
 
 // The shared variables that every page can see
 func (item *Item) isLive() bool {
-	return item.kind == iShared && (item.side == "live" || item.side == "saved")
+	return item.kind == iShared && (item.side == "live" || item.side == "saved" || item.side == "private live")
+}
+
+// Does every visitor have their own?
+func (item *Item) isPrivate() bool {
+	return item.kind == iShared && strings.HasPrefix(item.side, "private")
 }
 
 type Tree struct {
 	imports, functions, shared, classes []*Item
-	made                                []*Item // the variables of frontend and backend
+	made                                []*Item  // the variables of frontend and backend
+	addresses                           []string // of its pages
+}
+
+// What one page sees: its own things, and everything that isn't only for another page
+func (t *Tree) forPage(address string) *Tree {
+	if len(t.addresses) < 2 {
+		return t
+	}
+	mine := func(items []*Item) (kept []*Item) {
+		for _, item := range items {
+			if item.page == "" || item.page == address {
+				kept = append(kept, item)
+			}
+		}
+		return
+	}
+	return &Tree{imports: mine(t.imports), functions: mine(t.functions), shared: mine(t.shared), classes: mine(t.classes), made: mine(t.made)}
+}
+
+// The trees of its pages. A program without a page has one too
+func (t *Tree) pages() []*Tree {
+	if len(t.addresses) < 2 {
+		return []*Tree{t}
+	}
+	var pages []*Tree
+	for _, address := range t.addresses {
+		pages = append(pages, t.forPage(address))
+	}
+	return pages
 }
 
 func (t *Tree) all() [][]*Item { return [][]*Item{t.imports, t.functions, t.shared, t.classes} }
@@ -200,9 +235,13 @@ type Parser struct {
 	free   []string        // every name that was used, but isn't one of those
 	hidden int
 
-	tree     *Tree
-	parts    []*Part
-	problems *[]*NagaError // where mistakes go, or nil to stop at the first one
+	tree  *Tree
+	parts []*Part
+
+	library   bool
+	seen      [4]int            // how many of each kind of item are given to a page, or to all of them
+	importers map[[2]string]int // a library -> the part that imports it
+	problems  *[]*NagaError     // where mistakes go, or nil to stop at the first one
 }
 
 // Where a program starts. Everything inside func frontend() runs on the page, and everything inside func backend() on the server
@@ -212,6 +251,7 @@ var places = map[string]string{"client": "the frontend", "server": "the backend"
 // Part is func frontend() { ... } or func backend() { ... }
 type Part struct {
 	side, name   string // no name means that it's code outside functions
+	address      string // of a page
 	line         int
 	body         []*Node
 	made         []string // the variables of its own code
@@ -264,7 +304,7 @@ func namesAtTop(tokens []Token) map[string]bool {
 			}
 			switch {
 			case isFunc(last) || last == "class" || last == "as",
-				last == "let" && (older == "server" || older == "client" || older == "live" || older == "saved"),
+				last == "let" && (older == "server" || older == "client" || older == "live" || older == "saved" || older == "private"),
 				older == "import" && (last == "naga" || last == "python"):
 				found[token.text] = true
 			}
@@ -482,7 +522,7 @@ func (p *Parser) checkHabit() {
 // Programs
 
 func (p *Parser) program(library bool) *Tree {
-	p.tree = &Tree{}
+	p.tree, p.library, p.importers = &Tree{}, library, map[[2]string]int{}
 	var loose []*Node // the code outside functions, and its variables
 	var outside []string
 	for p.now.kind != tEnd {
@@ -502,6 +542,11 @@ func (p *Parser) program(library bool) *Tree {
 	if p.problems == nil || len(*p.problems) == 0 {
 		p.join(library, loose)
 	}
+	for _, part := range p.parts {
+		if part.address != "" {
+			p.tree.addresses = append(p.tree.addresses, part.address)
+		}
+	}
 	return p.tree
 }
 
@@ -520,7 +565,20 @@ func (p *Parser) item(side string) bool {
 		} else if item.kind == iJS && side == "server" {
 			mistake(item.line, "npm packages only work in the frontend. Move this import into func frontend(), or to the top of the file.")
 		}
+		// Two parts can import the same library, because it's for the whole program
+		part := 0
+		if side != "" {
+			part = len(p.parts)
+		}
+		what := [2]string{item.pkg, item.name}
+		if older, found := p.importers[what]; item.kind == iNaga && found && older != part {
+			break
+		} else if item.kind == iNaga {
+			p.importers[what] = part
+		}
 		tree.imports = append(tree.imports, item)
+	case p.isPrivateLet():
+		p.privateLet(side)
 	case p.isWord("live", "let") || p.isWord("saved", "let"):
 		word := p.next().text
 		if side == "client" {
@@ -556,6 +614,32 @@ func (p *Parser) item(side string) bool {
 	return true
 }
 
+// private let and private live let. A private on its own line is about the whole program
+func (p *Parser) isPrivateLet() bool {
+	after := p.tokens[min(p.position+1, len(p.tokens)-1)]
+	return p.now.kind == tName && p.now.text == "private" && lineOf(after.at) == lineOf(p.now.at) &&
+		(after.text == "let" || after.text == "live" || after.text == "saved")
+}
+
+func (p *Parser) privateLet(side string) {
+	line := p.next().at
+	if p.now.text == "saved" {
+		mistake(line, "a private variable is forgotten when its visitor stays away, so it can't be saved too.")
+	}
+	word := "private"
+	if p.now.text == "live" {
+		word = "private live"
+	}
+	if side == "client" {
+		mistake(line, "a %s let belongs to the backend. Move it into func backend().", word)
+	}
+	if word == "private live" {
+		p.next()
+	}
+	p.need("let", "after '"+word+"'")
+	p.sharedLet(line, word)
+}
+
 func (p *Parser) sharedLet(line int, side string) {
 	line = near(line, p.now.at)
 	name := p.needName("a variable name")
@@ -569,14 +653,28 @@ func (p *Parser) part() {
 	line = near(line, p.now.at)
 	name := p.next().text
 	part := &Part{side: starts[name], name: name, line: line}
+	p.need("(", "after the function name")
+	if part.side == "client" {
+		part.address = "/"
+		if p.now.kind == tStr {
+			part.address = p.address()
+		}
+	}
 	for _, older := range p.parts {
-		if older.side == part.side {
+		if older.side != part.side || older.address != part.address {
+			continue
+		}
+		if len(part.address) < 2 {
 			problem(line, "this program already has a func %s() on line %d. Put everything in that one.", name, lineOf(older.line)).
 				note(older.line, "the first one").stop()
 		}
+		problem(line, `the page "%s" is already on line %d. One address is one page, so put everything in that one.`, part.address, lineOf(older.line)).
+			note(older.line, "the first one").stop()
 	}
-	p.need("(", "after the function name")
 	if !p.isAt(")") {
+		if part.side == "client" {
+			mistake(p.now.at, `frontend can't have parameters, because nothing calls it with values. Only the address of a page can go here: func frontend("/about").`)
+		}
 		mistake(p.now.at, "%s can't have parameters, because nothing calls it with values.", name)
 	}
 	p.next()
@@ -584,6 +682,7 @@ func (p *Parser) part() {
 		mistake(p.now.at, "blocks go inside { } instead of after a ':'.")
 	}
 	opening := p.need("{", "to start a block")
+	p.owned("")
 	p.parts = append(p.parts, part)
 	whole := p.free
 	for !p.isAt("}") {
@@ -602,7 +701,49 @@ func (p *Parser) part() {
 		})
 	}
 	p.next()
+	p.owned(part.address)
 	p.free = whole
+}
+
+// Everything that was added since the last time belongs to this page. An import naga works everywhere
+func (p *Parser) owned(page string) {
+	for i, items := range p.tree.all() {
+		for ; p.seen[i] < len(items); p.seen[i]++ {
+			if item := items[p.seen[i]]; item.kind != iNaga {
+				item.page = page
+			}
+		}
+	}
+}
+
+var goodAddress = lazily(`^(/[a-z0-9_-]+)+$`)
+
+// The address of a page, like "/about". There's only one way to write it, so one page never gets two
+func (p *Parser) address() string {
+	token := p.next()
+	line, text := token.at, token.text
+	first, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), "/")
+	switch {
+	case p.library:
+		mistake(line, "a page with its own address belongs in the program, not in a file that's imported.")
+	case !strings.HasPrefix(text, "/"):
+		if text == "" {
+			text = "about"
+		}
+		mistake(line, `the address of a page starts with a /, like "/%s".`, text)
+	case text != "/" && strings.HasSuffix(text, "/"):
+		if text = strings.TrimRight(text, "/"); text == "" {
+			text = "/"
+		}
+		mistake(line, `leave out the / at the end of an address: "%s".`, text)
+	case text != strings.ToLower(text):
+		mistake(line, `write an address in small letters: "%s".`, strings.ToLower(text))
+	case text != "/" && !goodAddress().MatchString(text):
+		mistake(line, `an address can only have letters, digits, - and _, with a / between its parts, like "/shop/new-books".`)
+	case slices.Contains([]string{"call", "live", "packages", "watch"}, first): // what the server already uses
+		mistake(line, "Naga uses /%s itself. Pick another address.", first)
+	}
+	return text
 }
 
 const noStart = "a file that's imported can't start anything. It only has funcs, classes and variables."
@@ -643,7 +784,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 		if loose != nil {
 			mistake(loose[0].line, "this program has a func %s(), so other code goes inside it too.", p.parts[0].name)
 		}
-		if plain != nil && len(p.parts) > 1 {
+		if plain != nil && slices.ContainsFunc(p.parts, func(part *Part) bool { return part.side != side }) {
 			what := "'" + plain.name + "'"
 			if strings.Contains(plain.name, ".") {
 				what = "this 'every'"
@@ -676,6 +817,9 @@ func (p *Parser) join(library bool, loose []*Node) {
 	}
 	if loose != nil {
 		p.parts = []*Part{{side: side, line: loose[0].line, body: loose}}
+		if side == "client" {
+			p.parts[0].address = "/"
+		}
 	} else if len(p.parts) == 0 {
 		for _, item := range tree.functions {
 			if item.name == "main" {
@@ -685,10 +829,22 @@ func (p *Parser) join(library bool, loose []*Node) {
 		}
 	}
 	p.needBoth()
+	var other *Part // a page that isn't the first one
+	first := false
+	for _, part := range p.parts {
+		first = first || part.address == "/"
+		if other == nil && len(part.address) > 1 {
+			other = part
+		}
+	}
+	if other != nil && !first {
+		mistake(other.line, `this program has no first page. Add func frontend() { }, which is the page at "/".`)
+	}
+	p.owned("")
 	for _, part := range p.parts {
 		used := append(slices.Clone(p.free), part.inside...)
 		for _, other := range p.parts {
-			if other != part {
+			if other.side != part.side {
 				for _, name := range append(slices.Clone(other.inside), other.used...) {
 					if !slices.Contains(other.made, name) {
 						used = append(used, name)
@@ -699,7 +855,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 		made := map[string]bool{}
 		yields := false
 		for _, name := range part.made {
-			tree.made = append(tree.made, &Item{kind: iShared, side: part.side, name: name})
+			tree.made = append(tree.made, &Item{kind: iShared, side: part.side, name: name, page: part.address})
 		}
 		for i, n := range part.body {
 			// A func uses this variable, so it has to be a shared one. It still gets its value here
@@ -712,6 +868,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 		}
 		walk(part.body, func(n *Node) { yields = yields || n.kind == nYield })
 		tree.functions = append(tree.functions, &Item{kind: iFn, line: part.line, side: part.side, name: startOf(part.side), body: part.body, yields: yields})
+		p.owned(part.address)
 	}
 }
 

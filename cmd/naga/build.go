@@ -67,7 +67,7 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 			}
 		}
 		own := linker.link(parse(app.Source, false), "", "")
-		found := guard(func() { check(linker.combine(own, false), true) })
+		found := guard(func() { linker.checkPages(own) })
 		if problems := linker.problems; len(problems) > 0 {
 			if more, wrong := found.(*NagaError); wrong {
 				problems = append(problems, more.and(nil))
@@ -83,6 +83,28 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 		err = app.report(found)
 	}
 	return
+}
+
+// Every page is a program of its own with the same backend. That's how two pages can use the same names
+func (l *Linker) checkPages(tree *Tree) {
+	var problems []*NagaError
+	for _, page := range tree.pages() {
+		found, wrong := guard(func() { check(l.combine(page, false), true) }).(*NagaError)
+		if !wrong {
+			continue
+		}
+		all := append([]*NagaError{found}, found.more...)
+		found.more = nil
+		for _, one := range all {
+			// A mistake in the backend is found once for each page
+			if !slices.ContainsFunc(problems, func(older *NagaError) bool { return older.at == one.at && older.message == one.message }) {
+				problems = append(problems, one)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		panic(problems[0].and(problems[1:]))
+	}
 }
 
 func (app *App) isPage(tree *Tree) bool {

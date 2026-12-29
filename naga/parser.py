@@ -80,6 +80,11 @@ def node(kind, line, *parts):
     return result
 
 
+class Tree(tuple):
+    # The tree of a program. With more pages, it has everything in it, and pages has a tree for each one
+    pages = {}
+
+
 def parse(tokens, library=False):
     return Parser(tokens).program(library)
 
@@ -98,13 +103,14 @@ def names_at_top(tokens):
             part = "starts"
         elif token.kind == "name" and depth == 0 and i > 0:
             last, older = tokens[i - 1].text, tokens[i - 2].text if i > 1 else ""
-            if last in (*FUNC, "class", "as") or last == "let" and older in ("server", "client", "live", "saved"):
+            if last in (*FUNC, "class", "as") or last == "let" and older in ("server", "client", "live", "saved", "private"):
                 found.add(token.text)
             elif older == "import" and last in ("naga", "python"):
                 found.add(token.text)
     return found
 
 
+TAKEN = ("call", "live", "packages", "watch")  # what the server already uses
 NO_START = "a file that's imported can't start anything. It only has funcs, classes and variables."
 FUNC = ("func", "fn")  # two ways to write the same word
 # Using one of these means that the program has a page
@@ -212,7 +218,10 @@ class Parser:
 
     def program(self, library=False):
         self.imports, self.functions, self.shared, self.classes = [], [], [], []
-        self.parts = {}  # "client" -> what's in func frontend(), "server" -> what's in func backend()
+        self.library = library
+        self.seen, self.importers = [0, 0, 0, 0], {}
+        self.parts = []  # what's in each func frontend() and func backend()
+        self.owners = {}  # (one of the lists, its place in there) -> the address of the only page that has it
         loose, outside = [], set()  # the code outside functions, and its variables
         while self.now.kind != "end":
             self.scopes = [set()]
@@ -225,7 +234,23 @@ class Parser:
                 loose += self.statement()
                 self.free = used
         self.join(library, loose)
-        return ("program", 1, self.imports, self.functions, self.shared, self.classes)
+        lists = self.imports, self.functions, self.shared, self.classes
+        tree = Tree(("program", 1, *lists))
+        addresses = [part["address"] for part in self.parts if part["address"]]
+        if len(addresses) > 1:
+            tree.pages = {address: ("program", 1, *(self.for_page(i, items, address) for i, items in enumerate(lists))) for address in addresses}
+        return tree
+
+    def for_page(self, i, items, address):
+        return [item for place, item in enumerate(items) if self.owners.get((i, place), address) == address]
+
+    def owned(self, address):
+        """Everything that was added since the last time belongs to this page. An import naga works everywhere."""
+        for i, items in enumerate((self.imports, self.functions, self.shared, self.classes)):
+            for place in range(self.seen[i], len(items)):
+                if address and items[place][0] != "import_naga":
+                    self.owners[i, place] = address
+            self.seen[i] = len(items)
 
     def item(self, side):
         """Reads one thing that isn't a statement, if there is one. side is where it runs, or None outside a part."""
@@ -236,7 +261,12 @@ class Parser:
                 raise NagaError(line, "Python packages only work in the backend. Move this import into func backend(), or to the top of the file.")
             if item[0] == "import_js" and side == "server":
                 raise NagaError(line, "npm packages only work in the frontend. Move this import into func frontend(), or to the top of the file.")
-            self.imports.append(item)
+            # Two parts can import the same library, because it's for the whole program
+            part = len(self.parts) if side else 0
+            if item[0] != "import_naga" or self.importers.setdefault(item[2:], part) == part:
+                self.imports.append(item)
+        elif self.is_private_let():
+            self.private_let(side)
         elif self.is_word("live", "let") or self.is_word("saved", "let"):
             word = self.next().text
             if side == "client":
@@ -267,6 +297,23 @@ class Parser:
             return False
         return True
 
+    def is_private_let(self):
+        """private let and private live let. A private on its own line is about the whole program."""
+        after = self.tokens[self.position + 1 : self.position + 2]
+        return self.now.kind == "name" and self.now.text == "private" and after[0].line == self.now.line and after[0].text in ("let", "live", "saved")
+
+    def private_let(self, side):
+        line = self.next().line
+        if self.now.text == "saved":
+            raise NagaError(line, "a private variable is forgotten when its visitor stays away, so it can't be saved too.")
+        word = "private live" if self.now.text == "live" else "private"
+        if side == "client":
+            raise NagaError(line, f"a {word} let belongs to the backend. Move it into func backend().")
+        if word == "private live":
+            self.next()
+        self.need("let", f"after '{word}'")
+        self.shared_let(line, word)
+
     def shared_let(self, line, side):
         name = self.need_name("a variable name")
         self.need("=", f"after '{side} let {name}'")
@@ -277,16 +324,25 @@ class Parser:
         line = self.next().line
         name = self.next().text
         side = START[name]
-        if side in self.parts:
-            raise NagaError(line, f"this program already has a func {name}() on line {self.parts[side]['line']}. Put everything in that one.")
         self.need("(", "after the function name")
+        address = self.address() if side == "client" and self.now.kind == "str" else "/" if side == "client" else ""
+        for older in self.parts:
+            if older["side"] == side and older["address"] == address:
+                if address in ("", "/"):
+                    raise NagaError(line, f"this program already has a func {name}() on line {older['line']}. Put everything in that one.")
+                raise NagaError(line, f'the page "{address}" is already on line {older["line"]}. One address is one page, so put everything in that one.')
         if not self.is_at(")"):
+            if side == "client":
+                raise NagaError(self.now.line, 'frontend can\'t have parameters, because nothing calls it with values. Only the address of a page can go here: func frontend("/about").')
             raise NagaError(self.now.line, f"{name} can't have parameters, because nothing calls it with values.")
         self.next()
         if self.is_at(":"):
             raise NagaError(self.now.line, "blocks go inside { } instead of after a ':'.")
         opening = self.need("{", "to start a block")
+        self.owned(None)
         body, made = [], set()
+        part = {"side": side, "address": address, "line": line, "name": name, "body": body, "made": made}
+        self.parts.append(part)
         whole, inside, used = self.free, [], []  # the names used by its functions, and by its own code
         while not self.is_at("}"):
             if self.now.kind == "end":
@@ -300,7 +356,26 @@ class Parser:
                 used += self.free
         self.next()
         self.free = whole
-        self.parts[side] = {"line": line, "name": name, "body": body, "made": made, "inside": inside, "used": used}
+        self.owned(address)
+        part.update(inside=inside, used=used)
+
+    def address(self):
+        """The address of a page, like "/about". There's only one way to write it, so one page never gets two."""
+        token = self.next()
+        line, text = token.line, token.text
+        if self.library:
+            raise NagaError(line, "a page with its own address belongs in the program, not in a file that's imported.")
+        if not text.startswith("/"):
+            raise NagaError(line, f'the address of a page starts with a /, like "/{text or "about"}".')
+        if text != "/" and text.endswith("/"):
+            raise NagaError(line, f'leave out the / at the end of an address: "{text.rstrip("/") or "/"}".')
+        if text != text.lower():
+            raise NagaError(line, f'write an address in small letters: "{text.lower()}".')
+        if text != "/" and not re.fullmatch(r"(/[a-z0-9_-]+)+", text):
+            raise NagaError(line, 'an address can only have letters, digits, - and _, with a / between its parts, like "/shop/new-books".')
+        if text.split("/")[1] in TAKEN:
+            raise NagaError(line, f"Naga uses /{text.split('/')[1]} itself. Pick another address.")
+        return text
 
     def join(self, library, loose):
         """Turns the code outside functions into frontend or backend, and works out where everything runs."""
@@ -309,7 +384,8 @@ class Parser:
             if loose or plain:
                 first = loose[0][1] if loose else plain[0][1]
                 raise NagaError(first, NO_START if loose else "in a file that's imported, say where this runs: put it in func frontend() or func backend().")
-            for side, part in self.parts.items():
+            for part in self.parts:
+                side = part["side"]
                 for item in part["body"]:
                     if item[0] != "let":
                         raise NagaError(item[1], NO_START)
@@ -317,28 +393,35 @@ class Parser:
             return
         if self.parts:
             for item in loose:
-                raise NagaError(item[1], f"this program has a func {next(iter(self.parts.values()))['name']}(), so other code goes inside it too.")
-            if plain and len(self.parts) > 1:
+                raise NagaError(item[1], f"this program has a func {self.parts[0]['name']}(), so other code goes inside it too.")
+            if plain and len({part["side"] for part in self.parts}) > 1:
                 what = f"'{plain[0][3]}'" if "." not in plain[0][3] else "this 'every'"
                 raise NagaError(plain[0][1], f"Naga can't tell where {what} runs. Move it into func frontend() or func backend().")
-        side = next(iter(self.parts), None)
+        side = self.parts[0]["side"] if self.parts else None
         if side is None:
             names = {*PAGE_ONLY, *(item[3] for item in self.imports if item[0] == "import_js" or item[0] == "import_naga" and item[2] in ("ui", "window"))}
             page = any(item[2] == "client" for part in (self.functions, self.shared, self.classes) for item in part)
             side = "client" if page or uses_page([loose, *(item[5] for item in plain)], names) else "server"
         self.functions = [item if item[2] else (*item[:2], side, *item[3:]) for item in self.functions]
         if loose:
-            self.parts[side] = {"line": loose[0][1], "name": None, "body": loose, "made": set(), "inside": [], "used": []}
+            address = "/" if side == "client" else ""
+            self.parts.append({"side": side, "address": address, "line": loose[0][1], "name": None, "body": loose, "made": set(), "inside": [], "used": []})
         elif not self.parts:
             for item in self.functions:
                 if item[3] == "main":
                     start = "frontend" if item[2] == "client" else "backend"
                     raise NagaError(item[1], f"a program doesn't start in main. Call it {start}: func {start}() {{ ... }}")
         self.need_both()
-        for side, part in self.parts.items():
-            other = self.parts.get("server" if side == "client" else "client")
+        pages = [part for part in self.parts if part["address"]]
+        if pages and all(part["address"] != "/" for part in pages):
+            raise NagaError(pages[0]["line"], 'this program has no first page. Add func frontend() { }, which is the page at "/".')
+        self.owned(None)
+        for part in self.parts:
+            side = part["side"]
             used = {*self.free, *part["inside"]}
-            if other:
+            for other in self.parts:
+                if other["side"] == side:
+                    continue
                 used |= {*other["inside"], *other["used"]} - other["made"]
             body, made = part["body"], set()
             for i, item in enumerate(body):
@@ -348,6 +431,7 @@ class Parser:
                     self.shared.append(("shared", item[1], side, item[2], node("null", item[1])))
                     body[i] = ("assign", item[1], Node(("name", item[1], item[2])), item[3])
             self.functions.append(("fn", part["line"], side, "frontend" if side == "client" else "backend", [], body))
+            self.owned(part["address"])
 
     def need_both(self):
         """A program with a page and a server part says what runs where, with func frontend() and func backend()."""
@@ -356,12 +440,12 @@ class Parser:
             if item[2] != "both":
                 side = "client" if item[2] == "client" else "server"
                 lines[side] = min(lines[side] or item[1], item[1])
-        for side, part in self.parts.items():
-            lines[side] = lines[side] or part["line"]
+        for part in self.parts:
+            lines[part["side"]] = lines[part["side"]] or part["line"]
         if not lines["client"] or not lines["server"]:
             return
         for name, side in START.items():
-            if self.parts.get(side, {}).get("name") is None:
+            if not any(part["side"] == side and part["name"] for part in self.parts):
                 what = "the page's" if side == "client" else "the server's"
                 raise NagaError(lines[side], f"this program has a page and a server part, so it needs func {name}() {{ }}. Put {what} code in it.")
 

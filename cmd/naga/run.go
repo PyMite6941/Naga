@@ -96,6 +96,8 @@ type Program struct {
 	functions   map[string]*Func
 	streams     map[string]bool // the functions with yield
 	globals     map[string]*Global
+	mine        map[string]func(th *Thread) Value // a private let -> what makes its first value
+	visitors    map[string]*Visitor
 	classes     map[string]*Class
 	linker      *Linker
 	name        string // of the file
@@ -114,7 +116,7 @@ type Program struct {
 }
 
 func newProgram(linker *Linker, folder string, words []string) *Program {
-	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, classes: map[string]*Class{}, wake: make(chan struct{})}
+	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, mine: map[string]func(*Thread) Value{}, visitors: map[string]*Visitor{}, classes: map[string]*Class{}, wake: make(chan struct{})}
 }
 
 // Unlocks, and tells the pages that something could have changed
@@ -137,6 +139,7 @@ type Thread struct {
 	context context.Context // ends when the visitor leaves, or nil
 	saving  bool            // is this for the file with saved variables?
 	failure *Fail           // the last mistake that attempt found
+	visitor *Visitor        // whose request this is, or nil
 }
 
 const maxCalls = 10_000
@@ -299,7 +302,9 @@ func (p *Program) load(th *Thread, tree *Tree) {
 	}
 	for _, items := range [][]*Item{tree.imports, tree.shared} {
 		for _, item := range items {
-			if item.kind == iPython || item.kind == iShared && item.side != "client" {
+			if item.isPrivate() {
+				p.mine[item.name] = func(th *Thread) Value { return p.evaluate(th, item.value, item.file) }
+			} else if item.kind == iPython || item.kind == iShared && item.side != "client" {
 				p.globals[item.name] = &Global{}
 			}
 		}
@@ -316,7 +321,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 		}
 	}
 	for _, item := range tree.shared {
-		if item.side != "client" {
+		if item.side != "client" && !item.isPrivate() {
 			if old := p.saved.old; item.side == "saved" && old != nil && old.find(item.name) >= 0 {
 				p.globals[item.name].v = th.revive(old.values[old.find(item.name)], true)
 			} else {
@@ -631,6 +636,9 @@ func (c *compiler) assign(n *Node) Stmt {
 		if slot, local := c.slots[n.a.text]; local {
 			return func(f *Frame) flow { f.v[slot] = value(f); return goOn }
 		}
+		if name := n.a.text; c.program.mine[name] != nil {
+			return func(f *Frame) flow { v := value(f); f.th.visit(name).values[name] = v; return goOn }
+		}
 		global := c.program.globals[n.a.text]
 		return func(f *Frame) flow { global.v = value(f); return goOn }
 	case nAttr:
@@ -755,6 +763,9 @@ func (c *compiler) expr(n *Node) Expr {
 		}
 		if fn := c.program.functions[n.text]; fn != nil {
 			return constant(Value{p: fn})
+		}
+		if name := n.text; c.program.mine[name] != nil {
+			return func(f *Frame) Value { f.at = at; return f.th.mine(name) }
 		}
 		global := c.program.globals[n.text]
 		return func(*Frame) Value { return global.v }
