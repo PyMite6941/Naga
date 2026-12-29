@@ -1,0 +1,141 @@
+# A table with things that stay, also when the program stops. Every row is a dictionary, and gets its own id
+#
+# let notes = database.table("notes")
+# let id = notes.add({"text": "Buy tea"})
+# notes.change(id, {"done": true})
+# print(notes.find(note => "tea" in note["text"]))
+#
+# It's all in notes.table, next to the program. Every change adds one line there, so it stays quick when the
+# table gets big, and a crash can't break what was already in it.
+import naga files
+import naga json
+import python re
+import python threading
+
+server let _tables = {}
+server let _lock = threading.RLock()
+
+# Only one visitor at a time can change a table
+server func _hold() { _lock.acquire() }
+
+server func _free() { _lock.release() }
+
+server func table(name: str) {
+    if not _is_name(name) { fail("the name of a table can only have letters, digits, - and _") }
+    _hold()
+    try {
+        # The same one every time, because two of them wouldn't know about each other's changes
+        if name not in _tables { _tables[name] = _open(name) }
+    } finally { _free() }
+    return _tables[name]
+}
+
+server func _is_name(name) { return re.fullmatch("[A-Za-z0-9_-]{1,100}", name) != null }
+
+server func _open(name) {
+    let path = name + ".table"
+    let result = Table(name, path, {}, 1)
+    if not files.exists(path) { return result }
+    let text = files.read(path)
+    let lines = text.split("\n")
+    let half = lines.pop() # a crash can leave half a line at the end. That change was never finished
+    let number = 0
+    for line in lines {
+        number += 1
+        try {
+            let id, row = json.read(line)
+            if id == "next" { result.next = row } else {
+                if row == null { result.rows.pop(str(id), null) } else { result.rows[str(id)] = _with({"id": id}, row) }
+                result.next = max(result.next, id + 1)
+            }
+        } catch {
+            fail(path + " is damaged on line " + str(number) + ". Repair that line, or remove it")
+        }
+    }
+    # Old changes take space too. Leaving them out now and then keeps the file small
+    if half != "" or len(lines) > 2 * len(result.rows) + 100 { result._write_all() }
+    return result
+}
+
+server class Table {
+    let name
+    let path
+    let rows
+    let next
+
+    # Adds a row, and gives back its id
+    func add(row: dict) {
+        if "id" in row { fail("a table gives every row its own id, so leave it out") }
+        _hold()
+        try {
+            let id = self.next
+            self._keep(id, row)
+            self.next = id + 1
+            return id
+        } finally { _free() }
+    }
+
+    # The row with this id, or null
+    func get(id) { return _copy(self.rows.get(str(id), null)) }
+
+    # Every row, the oldest first
+    func all() { return _copy(self._now()) }
+
+    # The rows that are right for a func, like note => note["done"]
+    func find(test) { return _copy([row for row in self._now() if test(row)]) }
+
+    func count() { return len(self.rows) }
+
+    # Changes some of the values of a row, and gives back the whole row
+    func change(id, changes: dict) {
+        _hold()
+        try {
+            let row = self.rows.get(str(id), null)
+            if row == null { fail("'" + self.name + "' has nothing with id " + str(id)) }
+            let all = _with(row, changes)
+            if all["id"] != row["id"] { fail("the id of a row can't change") }
+            all.pop("id")
+            self._keep(row["id"], all)
+            return self.get(id)
+        } finally { _free() }
+    }
+
+    # Does nothing if it's already gone
+    func delete(id) {
+        _hold()
+        try {
+            let row = self.rows.get(str(id), null)
+            if row != null { self._keep(row["id"], null) }
+        } finally { _free() }
+    }
+
+    # A row is never changed, only replaced. So this list stays right while others change the table
+    func _now() {
+        _hold()
+        try { return list(self.rows.values()) } finally { _free() }
+    }
+
+    func _keep(id, row) {
+        let line = json.write([id, row]) + "\n"
+        files.append(self.path, line)
+        if row == null { self.rows.pop(str(id)) } else { self.rows[str(id)] = _with({"id": id}, json.read(line)[1]) }
+    }
+
+    func _write_all() {
+        let lines = [json.write(["next", self.next])]
+        for row in self.rows.values() {
+            let id = row["id"]
+            push(lines, json.write([id, {key: row[key] for key in row if key != "id"}]))
+        }
+        files.write(self.path, "\n".join(lines) + "\n")
+    }
+}
+
+server func _with(row, changes) {
+    let result = {key: row[key] for key in row}
+    for key in changes { result[key] = changes[key] }
+    return result
+}
+
+# What the program gets is its own, so changing it doesn't change the table
+server func _copy(x) { return json.read(json.write(x)) }
