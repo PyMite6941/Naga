@@ -1,5 +1,6 @@
 # Default values, values by name, small funcs, formats, match, finally, ** and sets.
 # Every program runs three times: in Python, in JavaScript and in the native version
+import os
 import subprocess
 import sys
 
@@ -128,7 +129,8 @@ def program(code, side):
 @pytest.mark.parametrize("code, wanted", SAME)
 def test_in_python(code, wanted, tmp_path):
     (tmp_path / "p.naga").write_text(program(code, "backend"), encoding="utf-8", newline="\n")
-    done = subprocess.run([sys.executable, "-m", "naga", str(tmp_path / "p.naga")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}  # Windows has another one for output that isn't in a terminal
+    done = subprocess.run([sys.executable, "-m", "naga", str(tmp_path / "p.naga")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", env=environment)
     assert (done.stdout.splitlines(), done.stderr) == (wanted, "")
 
 

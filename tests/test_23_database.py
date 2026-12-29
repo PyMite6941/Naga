@@ -1,5 +1,6 @@
 # import naga database: tables that stay
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ def version(request):
 def do(version, folder, code):
     (folder / "a.naga").write_text(START + code + "\n}", encoding="utf-8")
     command = [sys.executable, "-m", "naga"] if version == "python" else [version]
-    environment = {**__import__("os").environ, "PYTHONPATH": str(ROOT)}
+    environment = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
     done = subprocess.run([*command, "a.naga"], cwd=folder, capture_output=True, text=True, encoding="utf-8", timeout=60, env=environment)
     return done.stdout.splitlines() + done.stderr.splitlines()
 
