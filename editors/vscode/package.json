@@ -1,0 +1,36 @@
+{
+    "name": "naga",
+    "displayName": "Naga",
+    "description": "Colours, mistakes while you save, and one-click fixes for the Naga language",
+    "version": "0.8.0",
+    "publisher": "naga-language",
+    "license": "MIT",
+    "repository": { "type": "git", "url": "https://github.com/PyMite6941/Naga" },
+    "engines": { "vscode": "^1.75.0" },
+    "categories": ["Programming Languages", "Linters"],
+    "main": "./extension.js",
+    "activationEvents": ["onLanguage:naga"],
+    "capabilities": { "untrustedWorkspaces": { "supported": "limited", "description": "Another path to naga is only used in folders you trust.", "restrictedConfigurations": ["naga.path"] } },
+    "contributes": {
+        "languages": [{ "id": "naga", "aliases": ["Naga"], "extensions": [".naga"], "configuration": "./language.json" }],
+        "grammars": [{ "language": "naga", "scopeName": "source.naga", "path": "./naga.tmLanguage.json" }],
+        "commands": [
+            { "command": "naga.run", "title": "Run this program", "category": "Naga", "icon": "$(play)" },
+            { "command": "naga.watch", "title": "Run, and start again on each save", "category": "Naga", "icon": "$(eye)" },
+            { "command": "naga.test", "title": "Run the tests", "category": "Naga", "icon": "$(beaker)" }
+        ],
+        "menus": {
+            "editor/title/run": [
+                { "command": "naga.run", "when": "editorLangId == naga", "group": "navigation@1" },
+                { "command": "naga.watch", "when": "editorLangId == naga", "group": "navigation@2" },
+                { "command": "naga.test", "when": "editorLangId == naga", "group": "navigation@3" }
+            ]
+        },
+        "configuration": {
+            "title": "Naga",
+            "properties": {
+                "naga.path": { "type": "string", "default": "naga", "scope": "machine-overridable", "description": "Where the naga program is, if your computer can't find it by its name." }
+            }
+        }
+    }
+}
