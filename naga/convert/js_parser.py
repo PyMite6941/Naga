@@ -266,20 +266,17 @@ class JsParser:
             self.end()
             return ("throw", line, value)
         if self.take("try"):
-            body, name = self.block(), None
-            if self.is_at("finally"):
-                raise Unsupported(self.line, "Naga doesn't have finally. Put that code after the try.")
-            self.need("catch")
-            if self.take("("):
-                name = self.name()
-                self.need(")")
-            caught = self.block()
-            if self.is_at("finally"):
-                raise Unsupported(self.line, "Naga doesn't have finally. Put that code after the try.")
-            return ("try", line, body, name, caught)
+            body, name, caught = self.block(), None, None
+            if not self.is_at("finally"):
+                self.need("catch")
+                if self.take("("):
+                    name = self.name()
+                    self.need(")")
+                caught = self.block()
+            return ("try", line, body, name, caught, self.block() if self.take("finally") else None)
         if self.is_at("class", "with", "debugger"):
             hint = {"class": "classes. Use dictionaries and functions instead"}.get(self.now[1], self.now[1])
-            raise Unsupported(line, f"Naga doesn't have {hint}.")
+            raise Unsupported(line, f"can't convert {hint}.")
         value = self.expr()
         self.end()
         return ("expr", line, value)

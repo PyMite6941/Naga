@@ -74,7 +74,7 @@ def place(body, wanted, strict=False):
         body[used[0]] = ("let", first[1], wanted, first[3])
         return True
     if len(used) == 1 and first[0] in ("if", "while", "for", "try"):
-        blocks = {"if": (3, 4), "while": (3,), "for": (4,), "try": (2, 4)}[first[0]]
+        blocks = {"if": (3, 4), "while": (3,), "for": (4,), "try": (2, 4, 5)}[first[0]]
         header = [part for i, part in enumerate(first) if i > 1 and i not in blocks]
         inside = [first[i] for i in blocks if first[i] and mentions(first[i], wanted)]
         if not mentions(header, wanted) and len(inside) == 1:

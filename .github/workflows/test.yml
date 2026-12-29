@@ -1,7 +1,8 @@
 name: test
+# A pull request tests its own branch. Testing each push there too would do everything twice, and Macs are scarce
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 permissions:
   contents: read

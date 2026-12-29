@@ -10,6 +10,7 @@ JavaScript's braces, Python's logic. It has to stay easy for people who know eit
 - `cmd/naga/` (Go, standard library only) is the `naga` people use. `naga/` is the Python version: it's the reference that the native one is checked against, and it holds the converters. It only uses the Python 3.10+ standard library.
 - `runtime/helpers.py`, `runtime/helpers.js` and `cmd/naga/values.go` must match, messages included. Change the parser, checker or JavaScript writer in both versions. `python -m tests.fuzz_native` finds differences.
 - A library function that needs the computer has a Go version in `cmd/naga/natives.go`.
+- `editors/vscode/` is the VS Code plugin. It has no packages, and gets its mistakes from `naga check --json`. Its colours need every new word of the language.
 - `naga/library/` is written in Naga: libraries that hold server and page code together.
 - `main.py` and the generated server stay quick to start. Import slow modules only where they're used, and measure.
 - Mistakes in a user's program raise `NagaError(line, message)`, and the message says how to fix it.

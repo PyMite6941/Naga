@@ -81,7 +81,6 @@ def test_page(source, wanted):
         ("print(1 ? 2 : 3)", 1, "1 if ready else 2"),
         ("print(1 if 2)", 1, "expected 'else'"),
         ("print([x for x in [1] for y in [2]])", 1, "only have one 'for'"),
-        ("print(f'{1:.2f}')", 1, "round(x, 2)"),
         ("print(f'{1')", 1, "never closed"),
         ("print(f'abc)", 1, "never closed"),
         ("print(`abc)", 1, "never closed"),
@@ -105,5 +104,5 @@ def test_a_library_says_which_side(tmp_path):
     for text, hint in (("func f() { }", "put it in func frontend() or func backend()"), ("print(1)", "can't start anything")):
         (tmp_path / "mine.naga").write_text(text, encoding="utf-8")
         with pytest.raises(NagaError, match="mine.naga") as caught:
-            compile_source("import naga mine\nmine.f()", tmp_path)
+            compile_source("import 'mine.naga'\nmine.f()", tmp_path)
         assert hint in str(caught.value)

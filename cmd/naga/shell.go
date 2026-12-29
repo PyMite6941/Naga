@@ -30,7 +30,7 @@ type Shell struct {
 }
 
 func newShell(folder string) *Shell {
-	program := newProgram(newLinker(folder), folder, nil)
+	program := newProgram(newLinker(folder, ""), folder, nil)
 	program.linker.name = "naga"
 	program.lock.Lock()
 	return &Shell{program: program, th: &Thread{program: program}, loaded: map[string]bool{}, top: map[string]*Item{}}
@@ -63,8 +63,10 @@ func readTyped(source string, known map[string]*Item) (parts []typed, unfinished
 				parts = append(parts, typed{item: p.function(p.now.at, "server")})
 			case p.isClass():
 				parts = append(parts, typed{item: p.class("both", p.now.at)})
-			case p.isWord("live", "let") || p.isWord("saved", "let"):
+			case p.isPrivateLet():
 				p.next() // with no page, it's the same as let
+			case p.isWord("live", "let") || p.isWord("saved", "let"):
+				p.next()
 				more()
 			case p.isAt("server") || p.isAt("client"):
 				side := p.next()
@@ -126,7 +128,7 @@ func (s *Shell) one(part typed) {
 		tree.classes = []*Item{item}
 	}
 	s.program.linker.problems = nil
-	linked := s.program.linker.link(tree, "")
+	linked := s.program.linker.link(tree, "", "")
 	if problems := s.program.linker.problems; len(problems) > 0 {
 		panic(problems[0])
 	}

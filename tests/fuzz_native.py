@@ -7,10 +7,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from naga.compile import compile_source
+from naga.compile import compile_pages, compile_source
 from naga.errors import NagaError
 from tests.test_11_native import ROOT, batch, programs
-
+from tests.test_20_more_everyday import MISTAKES, SAME
+from tests.test_22_pages import MISTAKES as PAGE_MISTAKES
+from tests.test_22_pages import SHOP
+from tests.test_24_tests import MISTAKES as TEST_MISTAKES
+from tests.test_24_tests import TESTED
 
 ROUND = 6000  # programs at a time, because keeping the output of all of them takes gigabytes
 
@@ -18,7 +22,8 @@ ROUND = 6000  # programs at a time, because keeping the output of all of them ta
 def main(seconds=25, seed=1):
     dice = random.Random(seed)
     good = []
-    for text in programs():
+    newer = [text.replace("say(", "show(") for text, _ in SAME] + [text for text, _, _ in [*MISTAKES, *PAGE_MISTAKES, *TEST_MISTAKES]] + [SHOP, TESTED] * 10
+    for text in [*programs(), *newer]:
         try:
             compile_source(text, ROOT / "examples")
             good.append(re.findall(r"\w+|\s+|.", text, re.S))
@@ -52,7 +57,7 @@ def main(seconds=25, seed=1):
                 words[i] = words[i][::-1]
         text = "".join(words)
         try:
-            answer = ["ok", compile_source(text, ROOT / "examples")[1]]
+            answer = ["ok", "".join(compile_pages(text, ROOT / "examples")[1].values())]
         except NagaError as problem:
             answer = ["error", str(problem)]
         texts.append(text)

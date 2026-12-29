@@ -3,9 +3,11 @@ package main
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -13,7 +15,7 @@ import (
 )
 
 // A page can't call these directly. Otherwise a visitor could pick any file or address
-var serverOnly = map[string]bool{"data": true, "files": true, "internet": true, "search": true, "system": true, "time": true}
+var serverOnly = map[string]bool{"data": true, "database": true, "files": true, "internet": true, "search": true, "system": true, "time": true}
 
 // What a private program can use from something on the page. Anything else could reach the whole browser
 const harmless = " append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower " +
@@ -46,82 +48,165 @@ func decode(name string, data []byte) string {
 	return strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 }
 
+const packages = "naga_env/libraries"
+
 type Library struct {
-	name, path string
-	builtIn    bool
-	tree       *Tree
+	name    string // what everything in it starts with. It's in the output, so it only has letters, digits and _
+	key     string // own:math, or the path of its file from the program's folder
+	builtIn bool
+	tree    *Tree
 }
 
 type Linker struct {
 	name      string // of the program
+	program   string // its file
 	folder    string
 	packed    map[string]string // the libraries inside a built program
 	libraries []*Library
 	loading   []string
+	names     map[string]string // name -> key, for every library
 	problems  []*NagaError      // the ones that didn't stop it
 	private   bool              // can't the program send anything out?
-	sources   map[string]string // name -> text, for every library that isn't Naga's own
+	sources   map[string]string // key -> text, for every library that isn't Naga's own
 }
 
-func newLinker(folder string) *Linker { return &Linker{folder: folder, sources: map[string]string{}} }
+func newLinker(folder, program string) *Linker {
+	l := &Linker{folder: folder, program: filepath.Base(program), sources: map[string]string{}, names: map[string]string{}}
+	for _, name := range ownLibraries() {
+		l.names[name] = "own:" + name
+	}
+	return l
+}
 
-func (l *Linker) find(name string, line int) (path, text string, builtIn bool) {
-	if strings.Contains(name, "__") {
+func (l *Linker) find(pkg string, line int, folder string) (key string) {
+	if strings.HasSuffix(pkg, ".naga") {
+		return l.findFile(pkg, line, folder)
+	}
+	if strings.Contains(pkg, "__") {
 		mistake(line, "a library name can't have two _ in a row.")
 	}
-	if text, found := l.packed[name]; found {
-		return "packed:" + name, text, false
-	}
-	if l.packed == nil {
-		for _, place := range []string{l.folder, filepath.Join(l.folder, "naga_env", "libraries")} {
-			path := filepath.Join(place, name+".naga")
-			if data, err := os.ReadFile(path); err == nil {
-				return path, string(data), false
-			}
-		}
-	}
 	known := ownLibraries()
-	if !slices.Contains(known, name) {
-		found := problem(line, "there is no library called '%s'. Naga has %s. Your own needs a file called %s.naga.", name, strings.Join(known, ", "), name)
-		found.guess = closest(name, known)
-		found.stop()
+	if slices.Contains(known, pkg) {
+		return "own:" + pkg
 	}
-	return "own:" + name, own("library/" + name + ".naga"), true
+	file := pkg + ".naga"
+	if key := packages + "/" + file; l.exists(key) {
+		return key
+	}
+	if mine := path.Join(folder, file); mine != l.program && l.exists(mine) {
+		mistake(line, `'%s' is a file of yours, not a library. Write it like this: import "%s" as %s`, pkg, file, pkg)
+	}
+	found := problem(line, `there is no library called '%s'. Naga has %s. For a file of yours, write import "%s" as %s.`, pkg, strings.Join(known, ", "), file, pkg)
+	found.guess = closest(pkg, known)
+	found.stop()
+	return
 }
 
-func (l *Linker) library(name string, line int) *Library {
-	path, text, builtIn := l.find(name, line)
+func (l *Linker) findFile(pkg string, line int, folder string) string {
+	if strings.Contains(pkg, `\`) {
+		mistake(line, `write / between folders, on Windows too: "%s".`, strings.ReplaceAll(pkg, `\`, "/"))
+	}
+	key := path.Clean(path.Join(folder, pkg))
+	if strings.HasPrefix(pkg, "/") || strings.HasPrefix(key, "..") || strings.Contains(key, ":") {
+		mistake(line, "can't import '%s', because it isn't in the program's folder. Copy it there, or into a folder inside it.", pkg)
+	}
+	if !l.exists(key) {
+		found := problem(line, "can't find '%s'. The path starts at the folder of the file that this import is in.", pkg)
+		found.guess = l.closestFile(key)
+		found.stop()
+	}
+	return key
+}
+
+// Capital letters have to be right, so a program from Windows works on Linux too
+func (l *Linker) exists(key string) bool {
+	if l.packed != nil {
+		_, found := l.packed[key]
+		return found
+	}
+	place := l.folder
+	for _, part := range strings.Split(key, "/") {
+		entries, err := os.ReadDir(place)
+		if err != nil || !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == part }) {
+			return false
+		}
+		place = filepath.Join(place, part)
+	}
+	info, err := os.Stat(place)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// A file in the same folder with almost the same name
+func (l *Linker) closestFile(key string) string {
+	var known []string
+	entries, _ := os.ReadDir(filepath.Join(l.folder, filepath.FromSlash(path.Dir(key))))
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".naga") && entry.Name() != l.program {
+			known = append(known, entry.Name())
+		}
+	}
+	return closest(path.Base(key), known)
+}
+
+func (l *Linker) nameOf(key string) string {
+	name := strings.Trim(plainName(strings.TrimSuffix(path.Base(key), ".naga")), "_")
+	if name == "" {
+		name = "file"
+	}
+	found := name
+	for number := 2; l.names[found] != "" && l.names[found] != key; number++ {
+		found = name + strconv.Itoa(number)
+	}
+	l.names[found] = key
+	return found
+}
+
+func (l *Linker) library(pkg string, line int, folder string) *Library {
+	key := l.find(pkg, line, folder)
 	for _, library := range l.libraries {
-		if library.path == path {
+		if library.key == key {
 			return library
 		}
 	}
-	if slices.Contains(l.loading, path) {
-		mistake(line, "'%s' ends up importing itself.", name)
+	if key == l.program || slices.Contains(l.loading, key) {
+		mistake(line, "'%s' ends up importing itself.", pkg)
 	}
-	l.loading = append(l.loading, path)
+	l.loading = append(l.loading, key)
+	name, builtIn := strings.CutPrefix(key, "own:")
+	inside := ""
+	if !builtIn {
+		name, inside = l.nameOf(key), path.Dir(key)
+	}
 	var tree *Tree
+	text := ""
 	if err := guard(func() {
-		text = decode(name+".naga", []byte(text))
+		if builtIn {
+			text = own("library/" + name + ".naga")
+		} else if packed, found := l.packed[key]; found {
+			text = packed
+		} else {
+			data, err := os.ReadFile(filepath.Join(l.folder, filepath.FromSlash(key)))
+			if err != nil {
+				mistake(1, "it can't be opened.")
+			}
+			text = decode(path.Base(key), data)
+		}
 		parsed := parse(text, true)
 		if l.private && !builtIn {
 			l.keepPrivate(parsed)
 		}
-		tree = l.link(parsed, name)
+		tree = l.link(parsed, name, inside)
 		check(l.combine(tree, false), false)
 	}); err != nil {
-		found := problem(line, "in %s.naga, %s", name, err)
-		found.inner, found.library = err.(*NagaError), name
-		if !builtIn {
-			l.sources[name] = text
-		}
+		found := problem(line, "in %s, %s", key, err)
+		found.inner, found.library, found.source = err.(*NagaError), key, text
 		found.stop()
 	}
 	l.loading = l.loading[:len(l.loading)-1]
 	if !builtIn {
-		l.sources[name] = text
+		l.sources[key] = text
 	}
-	library := &Library{name, path, builtIn, tree}
+	library := &Library{name, key, builtIn, tree}
 	l.libraries = append(l.libraries, library)
 	return library
 }
@@ -132,7 +217,7 @@ func (l *Library) inside() []*Item {
 }
 
 // Gives back the tree with every library name written in full
-func (l *Linker) link(tree *Tree, prefix string) *Tree {
+func (l *Linker) link(tree *Tree, prefix, folder string) *Tree {
 	if prefix != "" {
 		for _, item := range tree.functions {
 			if strings.HasPrefix(item.name, "every.") {
@@ -154,7 +239,7 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 	var kept []*Item
 	for _, item := range tree.imports {
 		if item.kind == iNaga {
-			rename.names[item.name] = l.library(item.pkg, item.line)
+			rename.names[item.name] = l.library(item.pkg, item.line, folder)
 		} else {
 			kept = append(kept, item)
 		}
@@ -175,7 +260,7 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 			}
 		}
 	}
-	for _, items := range [][]*Item{kept, tree.functions, tree.shared, tree.classes} {
+	for _, items := range [][]*Item{kept, tree.functions, tree.shared, tree.classes, tree.tests} {
 		for _, item := range items {
 			rename.checkNew(item.name, item.line, false)
 		}
@@ -189,12 +274,15 @@ func (l *Linker) link(tree *Tree, prefix string) *Tree {
 			rename.checkNew(parameter, item.parameterAt(i), true)
 		}
 	}
-	result := &Tree{made: tree.made}
+	result := &Tree{made: tree.made, addresses: tree.addresses}
 	for _, item := range kept {
 		result.imports = append(result.imports, rename.item(item))
 	}
 	for _, item := range tree.functions {
 		result.functions = append(result.functions, rename.item(item))
+	}
+	for _, item := range tree.tests {
+		result.tests = append(result.tests, rename.item(item))
 	}
 	for _, item := range tree.shared {
 		result.shared = append(result.shared, rename.item(item))
@@ -215,15 +303,13 @@ func (l *Linker) keepPrivate(tree *Tree) {
 			mistake(item.line, "a private program can't use js imports, because they could go online by themselves.")
 		case iNaga:
 			if item.pkg == "internet" {
-				if _, _, builtIn := l.find(item.pkg, item.line); builtIn {
-					mistake(item.line, "a private program can't use the internet.")
-				}
+				mistake(item.line, "a private program can't use the internet.")
 			}
 		}
 	}
 }
 
-func (l *Linker) isOwn(name string) bool { _, _, builtIn := l.find(name, 1); return builtIn }
+func (l *Linker) isOwn(name string) bool { return strings.HasPrefix(l.names[name], "own:") }
 
 // Only lets the page's code use harmless names after a dot, and what the program's own objects have
 func (l *Linker) keepPage(tree *Tree, names map[string]*Library) {
@@ -317,7 +403,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 			visitItem(item)
 		}
 	}
-	result := &Tree{made: tree.made}
+	result := &Tree{made: tree.made, addresses: tree.addresses, tests: tree.tests}
 	keep := func(items []*Item, to *[]*Item) {
 		for _, item := range items {
 			if wanted[item.name] {
@@ -380,9 +466,9 @@ func (item *Item) stepAside(taken map[string]bool) *Item {
 		}
 		moved := *n
 		switch n.kind {
-		case nName, nLet, nFor, nTry, nType:
+		case nName, nLet, nFor, nTry, nType, nDefault:
 			moved.text = free(n.text)
-		case nComp:
+		case nComp, nSmall:
 			names := strings.Split(n.text, " ")
 			for i, name := range names {
 				names[i] = free(name)
@@ -412,12 +498,7 @@ func (l *Linker) hasNative(name string) bool {
 	if !found || natives[name] == nil && nativeStreams[name] == nil {
 		return false
 	}
-	for _, item := range l.libraries {
-		if item.name == library {
-			return item.builtIn
-		}
-	}
-	return false
+	return l.isOwn(library)
 }
 
 type Renamer struct {
@@ -444,7 +525,7 @@ func (r *Renamer) full(name string) string {
 func (r *Renamer) item(item *Item) *Item {
 	r.side = item.side
 	result := *item
-	result.name, result.file = r.full(item.name), r.prefix
+	result.name, result.file = r.full(item.name), r.linker.names[r.prefix]
 	result.body = r.all(item.body)
 	result.value = r.visit(item.value)
 	result.base = r.visit(item.base)
@@ -456,7 +537,7 @@ func (r *Renamer) item(item *Item) *Item {
 	}
 	for _, method := range item.methods {
 		renamed := *method
-		renamed.body, renamed.file = r.all(method.body), r.prefix
+		renamed.body, renamed.file = r.all(method.body), result.file
 		result.methods = append(result.methods, &renamed)
 	}
 	return &result
@@ -500,7 +581,7 @@ func (r *Renamer) visit(n *Node) *Node {
 		}
 	case nLet, nFor, nTry:
 		r.checkNew(n.text, n.line, true)
-	case nComp:
+	case nComp, nSmall:
 		for _, name := range strings.Split(n.text, " ") {
 			r.checkNew(name, n.line, true)
 		}
@@ -527,7 +608,7 @@ func (r *Renamer) member(n *Node) *Node {
 	}
 	if !found || strings.HasPrefix(n.text, "_") {
 		sort.Strings(has)
-		found := problem(n.line, "'%s' doesn't have '%s'. It has %s.", library.name, n.text, strings.Join(has, ", "))
+		found := problem(n.line, "'%s' doesn't have '%s'. It has %s.", n.a.text, n.text, strings.Join(has, ", "))
 		if r.prefix != "" {
 			found.stop()
 		}

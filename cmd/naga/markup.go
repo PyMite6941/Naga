@@ -439,7 +439,7 @@ func (c *Checker) objectTag(n *Node, given map[string]bool) {
 		}
 	}
 	if len(n.items) > 0 {
-		if _, add := c.member(item, "add"); add == nil || len(add.parameters) != 1 {
+		if _, add := c.member(item, "add"); add == nil || !add.fits(1) {
 			mistake(n.line, "'%s' can't have anything inside it, because it has no func add(thing).", name)
 		}
 	}
@@ -467,9 +467,11 @@ func (c *Checker) handler(n *Node, line int, name string) {
 	} else if c.ofSelf(n) == "self" {
 		word = "self." + word
 		_, fn = c.member(c.inside, n.text)
+	} else if n.kind == nSmall && n.text != "" {
+		mistake(line, "nothing gives this func a value, so write %s={() => ...}.", name)
 	}
-	if fn != nil && len(fn.parameters) > 0 {
-		mistake(line, "'%s' needs %s, so write %s={%s(%s)}.", word, count(len(fn.parameters), "value"), name, word, strings.Join(fn.parameters, ", "))
+	if fn != nil && fn.least() > 0 {
+		mistake(line, "'%s' needs %s, so write %s={%s(%s)}.", word, fn.needs("value"), name, word, strings.Join(fn.parameters[:fn.least()], ", "))
 	}
 }
 
@@ -479,9 +481,6 @@ func (c *Checker) named(n *Node) {
 	for _, value := range n.items {
 		if value.kind != nNamed {
 			continue
-		}
-		if c.side != "server" || n.a.kind != nAttr || c.ofSelf(n.a) != "" {
-			mistake(value.line, "'%s=' only works for functions from Python packages. Give the values in order instead.", value.text)
 		}
 		if strings.Contains(pythonWords, " "+value.text+" ") {
 			mistake(value.line, "'%s=' can't be used here, because it's a Python word.", value.text)
@@ -550,12 +549,7 @@ func (w *jsWriter) handler(n *Node) string {
 	if n.kind != nCall {
 		return w.expr(n)
 	}
-	// Runs when someone clicks, so it can't share its temporaries with the code around it
-	before := w.temporary
-	w.temporary = 0
-	text := w.expr(n)
-	inside := strings.Replace(w.temporaries(""), "\n", " ", 1)
-	w.temporary = before
+	inside, text := w.later(n)
 	return "async () => { " + inside + text + "; }"
 }
 

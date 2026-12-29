@@ -19,7 +19,7 @@ def fails(source, *words, folder="."):
 @pytest.fixture
 def folder(tmp_path):
     (tmp_path / "shapes.naga").write_text(
-        """import naga sizes as s
+        """import "sizes.naga" as s
 import python math
 server let count = 0
 client let _seen = []
@@ -36,20 +36,20 @@ client func draw(r) { push(_seen, r) show(len(_seen)) }
 
 
 def test_your_own_library(folder):
-    source = "import naga shapes\nserver func f() { shapes.area(1) return [shapes.area(2), shapes.how_many()] }" + MAIN
+    source = "import 'shapes.naga'\nserver func f() { shapes.area(1) return [shapes.area(2), shapes.how_many()] }" + MAIN
     assert call_server(compile_source(source, folder)[0], [("f", [])]) == [["ok", [12, 2]]]
 
 
 @needs_node
 def test_a_library_with_a_page(folder):
-    source = "import naga shapes as x\nfunc frontend() { x.draw(1) x.draw(1) }"
+    source = "import 'shapes.naga' as x\nfunc frontend() { x.draw(1) x.draw(1) }"
     text = compile_source(source, folder)[1]
     assert "secret" not in text
     assert call_client(text, [("frontend", [])]) == [["ok", None]]
 
 
 def test_only_what_is_used_is_included(folder):
-    source = "import naga shapes\nfunc frontend() { show(shapes.area(2)) }"
+    source = "import 'shapes.naga'\nfunc frontend() { show(shapes.area(2)) }"
     server = compile_source(source, folder)[0]
     assert "secret" not in server
     assert '"shapes.area"' in server and '"shapes._square"' not in server
@@ -58,24 +58,24 @@ def test_only_what_is_used_is_included(folder):
 @pytest.mark.parametrize(
     "source, words",
     [
-        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, files, internet, json, math, random, search, system, time, ui, window"]),
-        ("import naga shapes\nfunc backend() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
-        ("import naga shapes\nfunc backend() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
-        ("import naga shapes\nfunc backend() { print(shapes) }", ["line 2", "is a library"]),
-        ("import naga shapes\nfunc backend() { shapes.area() }", ["line 2", "needs 1 argument"]),
-        ("import naga shapes\nfunc backend() { shapes.draw(1) }", ["line 2", "in the frontend"]),
-        ("import naga shapes\nfunc backend() { let shapes = 1 }", ["line 2", "already"]),
-        ("import naga shapes\nserver func f(shapes) { }" + MAIN, ["line 2", "already"]),
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, database, files, internet, json, math, random, search, system, time, ui, window"]),
+        ("import 'shapes.naga'\nfunc backend() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
+        ("import 'shapes.naga'\nfunc backend() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
+        ("import 'shapes.naga'\nfunc backend() { print(shapes) }", ["line 2", "is a library"]),
+        ("import 'shapes.naga'\nfunc backend() { shapes.area() }", ["line 2", "needs 1 argument"]),
+        ("import 'shapes.naga'\nfunc backend() { shapes.draw(1) }", ["line 2", "in the frontend"]),
+        ("import 'shapes.naga'\nfunc backend() { let shapes = 1 }", ["line 2", "already"]),
+        ("import 'shapes.naga'\nserver func f(shapes) { }" + MAIN, ["line 2", "already"]),
         ("import naga files\nfunc frontend() { files.read('a') }", ["line 2", "visitor"]),
-        ("import naga broken" + MAIN, ["line 1", "broken.naga", "line 2"]),
-        ("import naga hides" + MAIN, ["hides.naga", "line 2", "already"]),
-        ("import naga loop" + MAIN, ["importing itself"]),
+        ("import 'broken.naga'" + MAIN, ["line 1", "broken.naga", "line 2"]),
+        ("import 'hides.naga'" + MAIN, ["hides.naga", "line 2", "already"]),
+        ("import 'loop.naga'" + MAIN, ["importing itself"]),
     ],
 )
 def test_mistakes(folder, source, words):
     (folder / "broken.naga").write_text("server func a() { }\nserver func b() { x }", encoding="utf-8")
     (folder / "hides.naga").write_text("server func a() { }\nserver func b() { let a = 1 return a }", encoding="utf-8")
-    (folder / "loop.naga").write_text("import naga loop\nserver func a() { }", encoding="utf-8")
+    (folder / "loop.naga").write_text("import 'loop.naga'\nserver func a() { }", encoding="utf-8")
     fails(source, *words, folder=folder)
 
 

@@ -29,6 +29,8 @@ func findMethod(box Value, name string) Method {
 		method = listMethods[name]
 	case *Dict:
 		method = dictMethods[name]
+	case *Set:
+		method = setMethods[name]
 	}
 	if method == nil {
 		if fix := methodHabits[name]; fix != "" {
@@ -357,6 +359,58 @@ func sorted(th *Thread, items []Value) {
 	sort.SliceStable(items, func(i, j int) bool { return before(th, items[i], items[j], 0) })
 }
 
+// What a key func says about every item
+func withKeys(th *Thread, box, key Value) (all, keys []Value) {
+	all = items(th, box)
+	switch key.p.(type) {
+	case nullKind:
+		return all, all
+	case *Func, *PyObject:
+	default:
+		fail("key needs a func")
+	}
+	for _, x := range all {
+		keys = append(keys, th.call(key, []Value{x}))
+	}
+	return all, keys
+}
+
+func sortedBy(th *Thread, box, key, reverse Value) []Value {
+	all, keys := withKeys(th, box, key)
+	order, result := make([]int, len(all)), make([]Value, len(all))
+	for i := range order {
+		order[i] = i
+	}
+	back := isTrue(th, reverse)
+	sort.SliceStable(order, func(i, j int) bool {
+		if back {
+			i, j = j, i
+		}
+		return before(th, keys[order[i]], keys[order[j]], 0)
+	})
+	for i, at := range order {
+		result[i] = all[at]
+	}
+	return result
+}
+
+func bestBy(th *Thread, word string, box, key Value) Value {
+	if single(box) {
+		fail(word + " needs a list, or more than one value")
+	}
+	all, keys := withKeys(th, box, key)
+	if len(all) == 0 {
+		fail(word + " needs at least one value")
+	}
+	best := 0
+	for i := range all {
+		if word == "max" && before(th, keys[best], keys[i], 0) || word == "min" && before(th, keys[i], keys[best], 0) {
+			best = i
+		}
+	}
+	return all[best]
+}
+
 // Like <, but lists work too: the first items that differ decide
 func before(th *Thread, a, b Value, depth int) bool {
 	tooDeep(depth)
@@ -460,8 +514,10 @@ var listMethods = map[string]Method{
 
 // Dictionaries
 
-func keyAt(a []Value, i int) string {
-	s, ok := a[i].p.(string)
+func keyAt(a []Value, i int) string { return keyOf(a[i]) }
+
+func keyOf(v Value) string {
+	s, ok := v.p.(string)
 	if !ok {
 		fail("dictionary keys must be strings")
 	}

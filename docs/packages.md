@@ -49,8 +49,10 @@ func frontend() {
 | `import python helper` | your own `helper.py`, next to the program | the backend |
 | `import js "canvas-confetti" as confetti` | an npm package. It always needs a name | the frontend |
 | `import js "js:globals" as web` | the browser's own functions, like `web.Math` | the frontend |
-| `import naga files` | a [library that comes with Naga](libraries.md) | depends on the library |
-| `import naga greet as g` | your own `greet.naga`, next to the program or in `naga_env/libraries` | both |
+| `import naga files` | a [library that comes with Naga](libraries.md), or one you put in `naga_env/libraries` | depends on the library |
+| `import "greet.naga" as greet` | a [file of yours](#your-own-files) | both |
+
+A name without quotes after `naga` is always a library, and a name in quotes that ends in `.naga` is always your own file. So your file can be called `math.naga`, and `import naga math` still gives you Naga's math.
 
 An import goes at the top of the file, or directly in the part that uses it:
 
@@ -67,6 +69,31 @@ func frontend() {
     <p>{root(web.Math.max(9, 4))}</p>
 }
 ```
+
+## Your own files
+
+When a program gets long, move a part of it into another file. Say this is `shapes.naga`:
+
+```naga
+func backend() {
+    func area(width, height) { return width * height }
+}
+```
+
+A program next to it uses it like this:
+
+```
+import "shapes.naga" as shapes
+
+print(shapes.area(3, 4))
+```
+
+- You can leave out `as shapes`. Then the file's own name is used.
+- The path starts at the folder of the file that the import is in: `import "parts/menu.naga"` is a file in the folder `parts`.
+- The file has to be in the program's folder, or in a folder inside it. Then `naga build` always finds everything.
+- Capital letters have to match, so a program from Windows works on Linux too.
+
+[Your own library](libraries.md#write-your-own) says what can be in such a file.
 
 If a Python package isn't there, Naga says how to get it: `Add it with: naga add python pillow`.
 

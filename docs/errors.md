@@ -61,7 +61,7 @@ For an app with a page, this is in the terminal. The page itself only says `Erro
 
 - A variable with a name like `password` or `key` is shown as `(hidden)`.
 - Visitors never see your code or your variables. With `--online`, the terminal doesn't show variables either.
-- `try { } catch problem { }` still gets only the message. [Learn](learn.md#10-when-things-go-wrong) has an example.
+- `try { } catch problem { }` still gets only the message. [Learn](learn.md#12-when-things-go-wrong) has an example.
 
 ## Commands
 
@@ -71,6 +71,9 @@ For an app with a page, this is in the terminal. The page itself only says `Erro
 | `naga fix` | repairs what has only one right answer, like `===`, `&&`, `;`, `True` or `def` |
 | `naga explain N201` | explains a mistake, with a wrong and a right example. Without a code, it lists all of them |
 | `naga check --json app.naga` | gives the mistakes to an editor or another program |
+| `naga test` | runs your [tests](tools.md#tests), and shows what isn't true |
+
+[In VS Code](tools.md#your-editor), you see the mistakes in the file itself, and one click fixes the clear ones.
 
 `naga fix` never guesses. A misspelled name is only shown, because Naga can't be sure what you meant.
 

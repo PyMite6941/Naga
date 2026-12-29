@@ -24,11 +24,17 @@ var builtins = map[string]builtin{
 	".max": {"both", 1, 99}, ".min": {"both", 1, 99}, ".sum": {"both", 1, 1}, ".abs": {"both", 1, 1}, ".round": {"both", 1, 2},
 	".sorted": {"both", 1, 1}, ".reversed": {"both", 1, 1}, ".enumerate": {"both", 1, 2}, ".zip": {"both", 2, 9},
 	".int": {"both", 1, 1}, ".float": {"both", 1, 1}, ".list": {"both", 1, 1}, ".any": {"both", 1, 1}, ".all": {"both", 1, 1},
+	".set": {"both", 0, 1},
 	// Takes a value apart: let a, b = pair. Only the parser writes this one
 	".parts": {"both", 2, 2},
+	// These are only written by the parser too: f"{x:.2f}", {a: b for a, b in pairs}, and sorted, max and min with key=
+	".format": {"both", 2, 2}, ".dict_of": {"both", 1, 1}, ".sorted_by": {"both", 3, 3}, ".max_by": {"both", 2, 2}, ".min_by": {"both", 2, 2},
 }
 
-func spare(name string) bool { _, found := builtins["."+name]; return found && name != "parts" }
+func spare(name string) bool {
+	_, found := builtins["."+name]
+	return found && name != "parts" && name != "format" && !strings.Contains(name, "_")
+}
 
 // import js "js:globals" gives the browser's own functions, like python's builtins module
 const jsGlobals = "js:globals"
@@ -52,15 +58,114 @@ func count(number int, thing string) string {
 	return fmt.Sprintf("%d %s", number, thing)
 }
 
+func amounts(least, most int, thing string) string {
+	if least == most {
+		return count(least, thing)
+	}
+	return fmt.Sprintf("%d to %d %ss", least, most, thing)
+}
+
+// How many values a func or method can't do without
+func (item *Item) least() int {
+	least := len(item.parameters)
+	for _, n := range item.body {
+		if n.kind == nDefault {
+			least--
+		}
+	}
+	return least
+}
+
+func (item *Item) fits(amount int) bool {
+	return item.least() <= amount && amount <= len(item.parameters)
+}
+
+func (item *Item) needs(thing string) string {
+	return amounts(item.least(), len(item.parameters), thing)
+}
+
+// For calls where nobody knows what the values are called
+func unnamed(word string, arguments []*Node) {
+	for _, part := range arguments {
+		if part.kind == nNamed {
+			what := "only a func's own name knows what its values are called"
+			if word != "" {
+				what = "'" + word + "' doesn't have names for its values"
+			}
+			mistake(part.line, "'%s=' can't be used here, because %s. Give the values in order instead.", part.text, what)
+		}
+	}
+}
+
+// Puts the values with a name in their place, so nothing after this has to know about the names
+func arrange(word string, names []string, least func(name string) bool, n *Node) {
+	names = slices.Clone(names)
+	for i, name := range names {
+		names[i] = strings.TrimSuffix(name, ".") // see stepAside
+	}
+	var plain []*Node
+	var first *Node
+	given, last := map[string]*Node{}, 0
+	for _, part := range n.items {
+		if part.kind != nNamed {
+			plain = append(plain, part)
+			continue
+		}
+		if first == nil {
+			first = part
+		}
+	}
+	if first == nil {
+		return
+	}
+	before := len(plain)
+	for _, part := range n.items[before:] {
+		i := slices.Index(names, part.text)
+		if i < 0 {
+			has := strings.Join(names, ", ")
+			if has == "" {
+				has = "no values"
+			}
+			mistake(part.line, "'%s' doesn't have '%s'. It has %s.", word, part.text, has)
+		}
+		if i < before {
+			mistake(part.line, "'%s' already has a value, because the values without a name are used first.", part.text)
+		}
+		given[part.text], last = part.a, max(last, i)
+	}
+	for _, name := range names[before : last+1] {
+		if value := given[name]; value != nil {
+			plain = append(plain, value)
+		} else if least(name) {
+			mistake(first.line, "'%s' needs a value for '%s' too.", word, name)
+		} else {
+			plain = append(plain, &Node{kind: nMissing, line: n.line, depth: 1})
+		}
+	}
+	n.items = plain
+}
+
+// Can this func not do without this value?
+func (item *Item) wants(name string) bool {
+	for _, wanted := range item.parameters[:item.least()] {
+		if strings.TrimSuffix(wanted, ".") == name {
+			return true
+		}
+	}
+	return false
+}
+
 type Checker struct {
 	views  [2]map[string]*Item // what the frontend and the backend see
 	top    map[string]*Item    // the one for the code that's being checked: name -> import, function or shared variable
 	scopes []map[string]int
 	side   string
 	loops  int
+	last   bool // inside a finally block?
 	live   bool // inside a live block?
 	atTop  bool // in a variable outside a function?
 	yields bool // in a function with yield?
+	noPage bool // is this a whole program without a page?
 
 	inside  *Item // the class that this code is in
 	drawing bool  // in the draw of a client class?
@@ -72,12 +177,12 @@ type Checker struct {
 
 // Runs work. A mistake in it is kept, and the checker goes on
 func (c *Checker) recover(work func()) {
-	scopes, loops, live, drawing := len(c.scopes), c.loops, c.live, c.drawing
+	scopes, loops, last, live, drawing := len(c.scopes), c.loops, c.last, c.live, c.drawing
 	if err := guard(work); err != nil {
 		if found := err.(*NagaError); found != quiet {
 			c.problems = append(c.problems, found)
 		}
-		c.scopes, c.loops, c.live, c.drawing = c.scopes[:min(scopes, len(c.scopes))], loops, live, drawing
+		c.scopes, c.loops, c.last, c.live, c.drawing = c.scopes[:min(scopes, len(c.scopes))], loops, last, live, drawing
 	}
 }
 
@@ -132,6 +237,7 @@ func (item *Item) hidden(side string) bool {
 func check(tree *Tree, needsStart bool) *Checker {
 	c := newChecker()
 	c.made = tree.made
+	c.noPage = needsStart && !slices.ContainsFunc(tree.functions, func(item *Item) bool { return item.name == "frontend" })
 	for _, item := range tree.imports {
 		c.recover(func() { c.importItem(item) })
 	}
@@ -173,6 +279,11 @@ func (c *Checker) shared(item *Item) {
 	c.atTop = true
 	c.expr(item.value)
 	c.atTop = false
+	if !item.isPrivate() {
+		c.nobodyVisits(item.value)
+	} else if c.noPage {
+		mistake(item.line, "this program has no page, so it has no visitors. Write let instead of private let.")
+	}
 	if c.side == "client" && c.callsServer(item.value) {
 		mistake(item.line, "a client let can't call the backend. Set it to null, and load it in func frontend().")
 	}
@@ -180,7 +291,7 @@ func (c *Checker) shared(item *Item) {
 }
 
 func (c *Checker) callsServer(n *Node) bool {
-	if n == nil {
+	if n == nil || n.kind == nSmall { // that one runs later
 		return false
 	}
 	if n.kind == nCall && n.a.kind == nName && c.top[n.a.text] != nil && c.top[n.a.text].kind == iFn {
@@ -235,15 +346,47 @@ func (c *Checker) addTop(item *Item) {
 func (c *Checker) function(item *Item) {
 	c.enter(item.side)
 	c.scopes = []map[string]int{{}}
-	for i, name := range item.parameters {
-		c.recover(func() { c.create(name, item.parameterAt(i)) })
-	}
+	c.parameters(item)
 	c.yields = isStream(item)
-	if c.yields && c.side == "server" && (starts[item.name] != "" || strings.HasPrefix(item.name, "every.")) {
+	if c.yields && c.side == "server" && (starts[item.name] != "" || strings.HasPrefix(item.name, "every.") || item.title != "") {
 		mistake(item.line, "nothing is waiting for the values here, so it can't use yield.")
 	}
 	c.block(item.body, "", 0)
 	c.yields = false
+	if starts[item.name] != "" || strings.HasPrefix(item.name, "every.") {
+		c.nobodyVisits(item.body...)
+	}
+}
+
+// func backend() and every run by themselves, so there are no variables of a visitor there
+func (c *Checker) nobodyVisits(code ...*Node) {
+	if c.side == "server" {
+		walk(code, func(n *Node) {
+			if item := c.top[n.text]; n.kind == nName && item != nil && item.isPrivate() {
+				c.recover(func() {
+					mistake(n.line, "every visitor has their own '%s', and nobody is visiting here. Use it in a func that the page calls.", n.text)
+				})
+			}
+		})
+	}
+}
+
+// Creates them in order, so the value after a = can only use the ones before it
+func (c *Checker) parameters(item *Item) {
+	first := map[string]*Node{}
+	for _, n := range item.body {
+		if n.kind == nDefault {
+			first[n.text] = n.a
+		}
+	}
+	for i, name := range item.parameters {
+		c.recover(func() {
+			if first[name] != nil {
+				c.expr(first[name])
+			}
+			c.create(name, item.parameterAt(i))
+		})
+	}
 }
 
 // Is it a function that gives its values one at a time?
@@ -339,6 +482,9 @@ func (c *Checker) statement(n *Node) {
 		if c.live && n.kind == nReturn {
 			mistake(n.line, "return can't be used inside a live block.")
 		}
+		if c.last && n.kind == nReturn {
+			mistake(n.line, "'return' can't be used in finally, because it would hide a mistake.")
+		}
 		if n.a != nil {
 			if c.yields && n.kind == nReturn {
 				mistake(n.line, "a function with yield can't return a value. Use yield, or return on its own.")
@@ -351,6 +497,9 @@ func (c *Checker) statement(n *Node) {
 		}
 		if c.side != "server" {
 			mistake(n.line, "yield only works in the backend. Use show(x) here.")
+		}
+		if c.last {
+			mistake(n.line, "'yield' can't be used in finally, because nobody could be waiting anymore.")
 		}
 		c.expr(n.a)
 	case nIf:
@@ -370,7 +519,15 @@ func (c *Checker) statement(n *Node) {
 		c.loops--
 	case nTry:
 		c.block(n.items, "", 0)
-		c.block(n.other, n.text, n.line)
+		if n.yes {
+			c.block(n.other, n.text, n.line)
+		}
+		if n.c != nil {
+			loops, last := c.loops, c.last
+			c.loops, c.last = 0, true
+			c.block(n.c.items, "", 0)
+			c.loops, c.last = loops, last
+		}
 	case nAssign:
 		box := n.a
 		for box.kind == nIndex || box.kind == nAttr {
@@ -402,6 +559,9 @@ func (c *Checker) statement(n *Node) {
 			if n.kind == nContinue {
 				word = "continue"
 			}
+			if c.last {
+				mistake(n.line, "'%s' can't leave a finally block.", word)
+			}
 			mistake(n.line, "'%s' only works inside a loop.", word)
 		}
 	}
@@ -419,6 +579,8 @@ func (c *Checker) expr(n *Node) {
 		}
 	case nCall:
 		c.call(n, false)
+	case nSmall:
+		c.small(n)
 	case nTag:
 		c.tag(n)
 	case nComp:
@@ -446,9 +608,11 @@ func (c *Checker) expr(n *Node) {
 			}
 		}
 		for i, part := range n.items {
-			if n.kind == nDict {
-				for _, older := range n.keys[:i] {
-					if older == n.keys[i] {
+			if n.kind == nDict && n.other[i] != nil {
+				c.recover(func() { c.key(n.other[i], part) })
+			} else if n.kind == nDict {
+				for j, older := range n.keys[:i] {
+					if older == n.keys[i] && n.other[j] == nil {
 						mistake(n.line, `the key "%s" is in this dictionary twice.`, older)
 					}
 				}
@@ -456,6 +620,42 @@ func (c *Checker) expr(n *Node) {
 			c.recover(func() { c.expr(part) })
 		}
 	}
+}
+
+// A key without quotes is a variable. If there is none, the quotes were forgotten
+func (c *Checker) key(key, value *Node) {
+	if key.kind == nName {
+		name := key.text
+		_, isBuiltin := builtins[name]
+		if c.find(name) == 0 && (isBuiltin || c.top[name] == nil || c.top[name].hidden(c.side)) {
+			mistake(key.line, keyHelp, "'"+name+"'")
+		}
+		if value.kind == nName && value.text == name {
+			mistake(key.line, "this uses what's in '%s' as the key. For a key called \"%s\", write \"%s\": %s.", name, name, name, name)
+		}
+	}
+	c.expr(key)
+}
+
+// x => x * 2. It runs later, so it can do what draw and live can't
+func (c *Checker) small(n *Node) {
+	names, around := strings.Fields(n.text), []string{}
+	walk([]*Node{n.a}, func(part *Node) {
+		if part.kind == nName && part.text != "self" && c.find(part.text) != 0 && !slices.Contains(names, part.text) && !slices.Contains(around, part.text) {
+			around = append(around, part.text)
+		}
+	})
+	slices.Sort(around)
+	n.typ = strings.Join(around, " ")
+	drawing, live := c.drawing, c.live
+	c.drawing, c.live = false, false
+	c.scopes = append(c.scopes, nil)
+	for _, name := range names {
+		c.create(name, n.line)
+	}
+	c.expr(n.a)
+	c.scopes = c.scopes[:len(c.scopes)-1]
+	c.drawing, c.live = drawing, live
 }
 
 func (c *Checker) call(n *Node, inFor bool) {
@@ -467,6 +667,13 @@ func (c *Checker) call(n *Node, inFor bool) {
 		rule, isBuiltin = builtins[name]
 	}
 	target := c.top[name]
+	if n.a.kind != nAttr && (isBuiltin || target == nil || target.kind != iFn && target.kind != iClass) {
+		word := ""
+		if isBuiltin {
+			word = strings.TrimPrefix(name, ".")
+		}
+		unnamed(word, n.items)
+	}
 	if isBuiltin {
 		if rule.sides != "both" && c.side == "both" {
 			mistake(n.line, "'%s' doesn't work in a class for both sides. Move the class into %s to use it.", name, places[rule.sides])
@@ -484,11 +691,9 @@ func (c *Checker) call(n *Node, inFor bool) {
 			mistake(n.line, "'input' makes a box on the page, so only the frontend can use it in a program with a page.")
 		}
 		if len(n.items) < rule.least || len(n.items) > rule.most {
-			amount := count(rule.least, "argument")
+			amount := amounts(rule.least, rule.most, "argument")
 			if rule.most == 99 {
-				amount = "at least " + amount
-			} else if rule.least != rule.most {
-				amount = fmt.Sprintf("%d to %d arguments", rule.least, rule.most)
+				amount = "at least " + count(rule.least, "argument")
 			}
 			mistake(n.line, "'%s' needs %s, but got %d.", strings.TrimPrefix(name, "."), amount, len(n.items))
 		}
@@ -509,17 +714,18 @@ func (c *Checker) call(n *Node, inFor bool) {
 		if c.live && target.side == "server" {
 			mistake(n.line, "a live block can't call the backend, because it runs again and again. Use a live let instead.")
 		}
-		if len(n.items) != len(target.parameters) {
-			problem(n.line, "'%s' needs %s, but got %d.", name, count(len(target.parameters), "argument"), len(n.items)).noteIn(target, "made here").stop()
+		arrange(name, target.parameters, target.wants, n)
+		if !target.fits(len(n.items)) {
+			problem(n.line, "'%s' needs %s, but got %d.", name, target.needs("argument"), len(n.items)).noteIn(target, "made here").stop()
 		}
 		if !inFor && isStream(target) {
 			oneAtATime(name, n.line)
 		}
 	} else if target != nil && target.kind == iClass {
 		c.canMake(target, n.line)
-		c.makes(target, n.line, len(n.items))
+		c.makes(target, n)
 	} else if word := c.ofSelf(n.a); word != "" {
-		c.ownMethod(n.a, n.line, len(n.items), "argument")
+		c.ownMethod(n.a, n, "argument")
 		if word == "self" {
 			c.expr(n.a)
 		}
@@ -532,12 +738,16 @@ func (c *Checker) call(n *Node, inFor bool) {
 	if name == "button" && n.items[1].kind == nName && c.find(n.items[1].text) == 0 {
 		// The values after the function are given to it when the button is clicked
 		target, given := c.top[n.items[1].text], len(n.items)-2
-		if target != nil && target.kind == iFn && given != len(target.parameters) {
+		if target != nil && target.kind == iFn && !target.fits(given) {
 			problem(n.line, "'%s' needs %s, but this button gives it %d. Write it like this: button(\"Go\", %s)", target.name,
-				count(len(target.parameters), "value"), given, strings.Join(append([]string{target.name}, target.parameters...), ", ")).noteIn(target, "made here").stop()
+				target.needs("value"), given, strings.Join(append([]string{target.name}, target.parameters...), ", ")).noteIn(target, "made here").stop()
 		}
 	} else if name == "button" && c.ofSelf(n.items[1]) == "self" {
-		c.ownMethod(n.items[1], n.line, len(n.items)-2, "value")
+		c.ownMethod(n.items[1], &Node{line: n.line, items: n.items[2:]}, "value")
+	} else if name == "button" && n.items[1].kind == nSmall {
+		if wanted, given := len(strings.Fields(n.items[1].text)), len(n.items)-2; wanted != given {
+			mistake(n.line, "this func needs %s, but this button gives it %d.", count(wanted, "value"), given)
+		}
 	}
 }
 
@@ -575,6 +785,9 @@ func (c *Checker) name(name string, line int) {
 		if c.atTop && c.side == "client" {
 			mistake(line, "a client let can't use '%s', because the page doesn't have it yet. Use it in func frontend().", name)
 		}
+	case item.isPrivate() && c.side == "client":
+		problem(line, "'%s' is only for the backend. To show it on the page, write: private live let %s", name, name).noteIn(item, "made here").stop()
+	case item.isPrivate():
 	case item.kind == iShared && item.side != c.side:
 		fix := "Pass the value in instead."
 		if c.side == "client" {

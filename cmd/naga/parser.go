@@ -50,14 +50,21 @@ const (
 	nHandler
 	nPick
 	nComp
+	nDefault
+	nSmall
+	nMissing
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
-//	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
-//	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
+//	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items,
+//	dict keys and items (with the key in other instead, if it isn't only text)
+//	let text = a, return a, if a items else other, while a items, for text in a items,
+//	try items catch text other finally c.items (yes says if there's a catch, and c is nil without a finally)
 //	assign a = b, expr a, yield a, mine a, named text = a, handler a, tag (see markup.go), type text is typ, live items, every typ seconds,
 //	pick b if a else c, comp [a for text in b if c]. text has every name, with a space between them
+//	default text = a (the first value of a parameter), missing (a value that a call left out)
+//	small text => a. typ has the names around it that it uses. Only the checker knows those
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -87,11 +94,13 @@ type Item struct {
 	line       int
 	side       string
 	pkg, name  string
+	page       string // the address of the only page that has this, or nothing
 	file       string // the library that it's from, or nothing
 	parameters []string
 	at         []int // the places of the parameters
 	body       []*Node
 	value      *Node
+	title      string  // of a test
 	yields     bool    // does this function give its values one at a time?
 	base       *Node   // the class that this class extends
 	fields     []*Node // a let without a value has no a
@@ -100,12 +109,47 @@ type Item struct {
 
 // The shared variables that every page can see
 func (item *Item) isLive() bool {
-	return item.kind == iShared && (item.side == "live" || item.side == "saved")
+	return item.kind == iShared && (item.side == "live" || item.side == "saved" || item.side == "private live")
+}
+
+// Does every visitor have their own?
+func (item *Item) isPrivate() bool {
+	return item.kind == iShared && strings.HasPrefix(item.side, "private")
 }
 
 type Tree struct {
 	imports, functions, shared, classes []*Item
-	made                                []*Item // the variables of frontend and backend
+	made                                []*Item  // the variables of frontend and backend
+	addresses                           []string // of its pages
+	tests                               []*Item  // like functions, but only naga test runs them
+}
+
+// What one page sees: its own things, and everything that isn't only for another page
+func (t *Tree) forPage(address string) *Tree {
+	if len(t.addresses) < 2 {
+		return t
+	}
+	mine := func(items []*Item) (kept []*Item) {
+		for _, item := range items {
+			if item.page == "" || item.page == address {
+				kept = append(kept, item)
+			}
+		}
+		return
+	}
+	return &Tree{imports: mine(t.imports), functions: mine(t.functions), shared: mine(t.shared), classes: mine(t.classes), made: mine(t.made), tests: t.tests}
+}
+
+// The trees of its pages. A program without a page has one too
+func (t *Tree) pages() []*Tree {
+	if len(t.addresses) < 2 {
+		return []*Tree{t}
+	}
+	var pages []*Tree
+	for _, address := range t.addresses {
+		pages = append(pages, t.forPage(address))
+	}
+	return pages
 }
 
 func (t *Tree) all() [][]*Item { return [][]*Item{t.imports, t.functions, t.shared, t.classes} }
@@ -131,6 +175,12 @@ var parserHabits = map[string]string{
 	"const":    "'let'",
 	"var":      "'let'",
 	"from":     "'import python package' and then package.name",
+
+	"switch":    "'match'",
+	"enum":      "a class or a dictionary",
+	"struct":    "'class'",
+	"interface": "'class'",
+	"lambda":    "x => x * 2",
 }
 
 func hasCall(n *Node) bool {
@@ -160,7 +210,9 @@ func sized(n *Node) *Node {
 		deepest = max(deepest, part.depth)
 	}
 	for _, part := range n.other {
-		deepest = max(deepest, part.depth)
+		if part != nil {
+			deepest = max(deepest, part.depth)
+		}
 	}
 	n.depth = deepest + 1
 	if deepest >= maxDepth {
@@ -185,9 +237,14 @@ type Parser struct {
 	free   []string        // every name that was used, but isn't one of those
 	hidden int
 
-	tree     *Tree
-	parts    []*Part
-	problems *[]*NagaError // where mistakes go, or nil to stop at the first one
+	tree  *Tree
+	parts []*Part
+
+	library   bool
+	seen      [4]int            // how many of each kind of item are given to a page, or to all of them
+	importers map[[2]string]int // a library -> the part that imports it
+	tested    []string          // the names used by tests
+	problems  *[]*NagaError     // where mistakes go, or nil to stop at the first one
 }
 
 // Where a program starts. Everything inside func frontend() runs on the page, and everything inside func backend() on the server
@@ -197,6 +254,7 @@ var places = map[string]string{"client": "the frontend", "server": "the backend"
 // Part is func frontend() { ... } or func backend() { ... }
 type Part struct {
 	side, name   string // no name means that it's code outside functions
+	address      string // of a page
 	line         int
 	body         []*Node
 	made         []string // the variables of its own code
@@ -249,7 +307,7 @@ func namesAtTop(tokens []Token) map[string]bool {
 			}
 			switch {
 			case isFunc(last) || last == "class" || last == "as",
-				last == "let" && (older == "server" || older == "client" || older == "live" || older == "saved"),
+				last == "let" && (older == "server" || older == "client" || older == "live" || older == "saved" || older == "private"),
 				older == "import" && (last == "naga" || last == "python"):
 				found[token.text] = true
 			}
@@ -459,12 +517,15 @@ func (p *Parser) checkHabit() {
 	if known && (after.kind == tName || after.kind == tKeyword) {
 		mistake(p.now.at, "use %s instead of '%s'.", fix, p.now.text)
 	}
+	if p.startsMatch("switch") {
+		mistake(p.now.at, "use 'match' instead of 'switch'.")
+	}
 }
 
 // Programs
 
 func (p *Parser) program(library bool) *Tree {
-	p.tree = &Tree{}
+	p.tree, p.library, p.importers = &Tree{}, library, map[[2]string]int{}
 	var loose []*Node // the code outside functions, and its variables
 	var outside []string
 	for p.now.kind != tEnd {
@@ -484,6 +545,11 @@ func (p *Parser) program(library bool) *Tree {
 	if p.problems == nil || len(*p.problems) == 0 {
 		p.join(library, loose)
 	}
+	for _, part := range p.parts {
+		if part.address != "" {
+			p.tree.addresses = append(p.tree.addresses, part.address)
+		}
+	}
 	return p.tree
 }
 
@@ -502,7 +568,20 @@ func (p *Parser) item(side string) bool {
 		} else if item.kind == iJS && side == "server" {
 			mistake(item.line, "npm packages only work in the frontend. Move this import into func frontend(), or to the top of the file.")
 		}
+		// Two parts can import the same library, because it's for the whole program
+		part := 0
+		if side != "" {
+			part = len(p.parts)
+		}
+		what := [2]string{item.pkg, item.name}
+		if older, found := p.importers[what]; item.kind == iNaga && found && older != part {
+			break
+		} else if item.kind == iNaga {
+			p.importers[what] = part
+		}
 		tree.imports = append(tree.imports, item)
+	case p.isPrivateLet():
+		p.privateLet(side)
 	case p.isWord("live", "let") || p.isWord("saved", "let"):
 		word := p.next().text
 		if side == "client" {
@@ -518,6 +597,8 @@ func (p *Parser) item(side string) bool {
 		tree.functions = append(tree.functions, p.function(line, side))
 	case p.now.kind == tName && p.now.text == "every" && p.tokens[p.position+1].kind == tNum:
 		tree.functions = append(tree.functions, p.every(line, side, "every"))
+	case p.now.kind == tName && p.now.text == "test" && p.tokens[p.position+1].kind == tStr:
+		p.test(line, side)
 	case p.isAt("server") || p.isAt("client"):
 		word := p.next().text
 		if side != "" {
@@ -538,6 +619,32 @@ func (p *Parser) item(side string) bool {
 	return true
 }
 
+// private let and private live let. A private on its own line is about the whole program
+func (p *Parser) isPrivateLet() bool {
+	after := p.tokens[min(p.position+1, len(p.tokens)-1)]
+	return p.now.kind == tName && p.now.text == "private" && lineOf(after.at) == lineOf(p.now.at) &&
+		(after.text == "let" || after.text == "live" || after.text == "saved")
+}
+
+func (p *Parser) privateLet(side string) {
+	line := p.next().at
+	if p.now.text == "saved" {
+		mistake(line, "a private variable is forgotten when its visitor stays away, so it can't be saved too.")
+	}
+	word := "private"
+	if p.now.text == "live" {
+		word = "private live"
+	}
+	if side == "client" {
+		mistake(line, "a %s let belongs to the backend. Move it into func backend().", word)
+	}
+	if word == "private live" {
+		p.next()
+	}
+	p.need("let", "after '"+word+"'")
+	p.sharedLet(line, word)
+}
+
 func (p *Parser) sharedLet(line int, side string) {
 	line = near(line, p.now.at)
 	name := p.needName("a variable name")
@@ -551,14 +658,28 @@ func (p *Parser) part() {
 	line = near(line, p.now.at)
 	name := p.next().text
 	part := &Part{side: starts[name], name: name, line: line}
+	p.need("(", "after the function name")
+	if part.side == "client" {
+		part.address = "/"
+		if p.now.kind == tStr {
+			part.address = p.address()
+		}
+	}
 	for _, older := range p.parts {
-		if older.side == part.side {
+		if older.side != part.side || older.address != part.address {
+			continue
+		}
+		if len(part.address) < 2 {
 			problem(line, "this program already has a func %s() on line %d. Put everything in that one.", name, lineOf(older.line)).
 				note(older.line, "the first one").stop()
 		}
+		problem(line, `the page "%s" is already on line %d. One address is one page, so put everything in that one.`, part.address, lineOf(older.line)).
+			note(older.line, "the first one").stop()
 	}
-	p.need("(", "after the function name")
 	if !p.isAt(")") {
+		if part.side == "client" {
+			mistake(p.now.at, `frontend can't have parameters, because nothing calls it with values. Only the address of a page can go here: func frontend("/about").`)
+		}
 		mistake(p.now.at, "%s can't have parameters, because nothing calls it with values.", name)
 	}
 	p.next()
@@ -566,6 +687,7 @@ func (p *Parser) part() {
 		mistake(p.now.at, "blocks go inside { } instead of after a ':'.")
 	}
 	opening := p.need("{", "to start a block")
+	p.owned("")
 	p.parts = append(p.parts, part)
 	whole := p.free
 	for !p.isAt("}") {
@@ -584,7 +706,49 @@ func (p *Parser) part() {
 		})
 	}
 	p.next()
+	p.owned(part.address)
 	p.free = whole
+}
+
+// Everything that was added since the last time belongs to this page. An import naga works everywhere
+func (p *Parser) owned(page string) {
+	for i, items := range p.tree.all() {
+		for ; p.seen[i] < len(items); p.seen[i]++ {
+			if item := items[p.seen[i]]; item.kind != iNaga {
+				item.page = page
+			}
+		}
+	}
+}
+
+var goodAddress = lazily(`^(/[a-z0-9_-]+)+$`)
+
+// The address of a page, like "/about". There's only one way to write it, so one page never gets two
+func (p *Parser) address() string {
+	token := p.next()
+	line, text := token.at, token.text
+	first, _, _ := strings.Cut(strings.TrimPrefix(text, "/"), "/")
+	switch {
+	case p.library:
+		mistake(line, "a page with its own address belongs in the program, not in a file that's imported.")
+	case !strings.HasPrefix(text, "/"):
+		if text == "" {
+			text = "about"
+		}
+		mistake(line, `the address of a page starts with a /, like "/%s".`, text)
+	case text != "/" && strings.HasSuffix(text, "/"):
+		if text = strings.TrimRight(text, "/"); text == "" {
+			text = "/"
+		}
+		mistake(line, `leave out the / at the end of an address: "%s".`, text)
+	case text != strings.ToLower(text):
+		mistake(line, `write an address in small letters: "%s".`, strings.ToLower(text))
+	case text != "/" && !goodAddress().MatchString(text):
+		mistake(line, `an address can only have letters, digits, - and _, with a / between its parts, like "/shop/new-books".`)
+	case slices.Contains([]string{"call", "live", "packages", "watch"}, first): // what the server already uses
+		mistake(line, "Naga uses /%s itself. Pick another address.", first)
+	}
+	return text
 }
 
 const noStart = "a file that's imported can't start anything. It only has funcs, classes and variables."
@@ -625,7 +789,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 		if loose != nil {
 			mistake(loose[0].line, "this program has a func %s(), so other code goes inside it too.", p.parts[0].name)
 		}
-		if plain != nil && len(p.parts) > 1 {
+		if plain != nil && slices.ContainsFunc(p.parts, func(part *Part) bool { return part.side != side }) {
 			what := "'" + plain.name + "'"
 			if strings.Contains(plain.name, ".") {
 				what = "this 'every'"
@@ -658,6 +822,9 @@ func (p *Parser) join(library bool, loose []*Node) {
 	}
 	if loose != nil {
 		p.parts = []*Part{{side: side, line: loose[0].line, body: loose}}
+		if side == "client" {
+			p.parts[0].address = "/"
+		}
 	} else if len(p.parts) == 0 {
 		for _, item := range tree.functions {
 			if item.name == "main" {
@@ -667,10 +834,25 @@ func (p *Parser) join(library bool, loose []*Node) {
 		}
 	}
 	p.needBoth()
+	var other *Part // a page that isn't the first one
+	first := false
+	for _, part := range p.parts {
+		first = first || part.address == "/"
+		if other == nil && len(part.address) > 1 {
+			other = part
+		}
+	}
+	if other != nil && !first {
+		mistake(other.line, `this program has no first page. Add func frontend() { }, which is the page at "/".`)
+	}
+	p.owned("")
 	for _, part := range p.parts {
 		used := append(slices.Clone(p.free), part.inside...)
+		if part.side == "server" {
+			used = append(used, p.tested...)
+		}
 		for _, other := range p.parts {
-			if other != part {
+			if other.side != part.side {
 				for _, name := range append(slices.Clone(other.inside), other.used...) {
 					if !slices.Contains(other.made, name) {
 						used = append(used, name)
@@ -681,7 +863,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 		made := map[string]bool{}
 		yields := false
 		for _, name := range part.made {
-			tree.made = append(tree.made, &Item{kind: iShared, side: part.side, name: name})
+			tree.made = append(tree.made, &Item{kind: iShared, side: part.side, name: name, page: part.address})
 		}
 		for i, n := range part.body {
 			// A func uses this variable, so it has to be a shared one. It still gets its value here
@@ -689,11 +871,12 @@ func (p *Parser) join(library bool, loose []*Node) {
 				made[n.text] = true
 				empty := &Node{kind: nNull, line: n.line, depth: 1}
 				tree.shared = append(tree.shared, &Item{kind: iShared, line: n.line, side: part.side, name: n.text, value: empty})
-				part.body[i] = &Node{kind: nAssign, line: n.line, a: &Node{kind: nName, line: n.line, depth: 1, text: n.text}, b: n.a}
+				part.body[i] = &Node{kind: nAssign, line: n.line, yes: true, a: &Node{kind: nName, line: n.line, depth: 1, text: n.text}, b: n.a}
 			}
 		}
 		walk(part.body, func(n *Node) { yields = yields || n.kind == nYield })
 		tree.functions = append(tree.functions, &Item{kind: iFn, line: part.line, side: part.side, name: startOf(part.side), body: part.body, yields: yields})
+		p.owned(part.address)
 	}
 }
 
@@ -759,8 +942,14 @@ func (p *Parser) importItem() *Item {
 		}
 		return &Item{kind: iPython, line: whole(), pkg: strings.Join(path, "."), name: alias}
 	}
+	if p.now.kind == tStr {
+		return p.importFile(line, whole)
+	}
 	if p.now.kind == tName && p.now.text == "naga" {
 		p.next()
+		if p.now.kind == tStr && strings.HasSuffix(p.now.text, ".naga") {
+			mistake(line, `a file of yours is imported without 'naga': import "%s".`, p.now.text)
+		}
 		library := p.needName("a library name")
 		alias := library
 		if p.take("as") {
@@ -780,12 +969,52 @@ func (p *Parser) importItem() *Item {
 	if p.now.kind == tName {
 		name, next := p.next().text, p.now
 		if next.kind == tName && next.text == "from" && p.tokens[p.position+1].kind == tStr {
+			if from := p.tokens[p.position+1].text; strings.HasSuffix(from, ".naga") {
+				mistake(line, `write it like this: import "%s" as %s.`, from, name)
+			}
 			mistake(line, "write it like this: import js \"%s\" as %s.", p.tokens[p.position+1].text, name)
 		}
 		mistake(line, "say where '%s' comes from: import python %s, import naga %s, or import js \"%s\" as %s.", name, name, name, name, name)
 	}
-	mistake(line, "expected 'python', 'js' or 'naga' after import.")
+	mistake(line, "expected 'python', 'js', 'naga' or a file in quotes after import.")
 	return nil
+}
+
+// import "shapes.naga" as shapes is a file of yours
+func (p *Parser) importFile(line int, whole func() int) *Item {
+	path := p.next().text
+	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
+	name, isNaga := strings.CutSuffix(parts[len(parts)-1], ".naga")
+	if !isNaga || name == "" {
+		what := `import js "` + path + `" as name`
+		if module, found := strings.CutSuffix(name, ".py"); found {
+			what = "import python " + module
+		}
+		mistake(line, "only .naga files are imported like this. For other things, say where they come from: %s.", what)
+	}
+	if p.take("as") {
+		name = p.needName("a name for the import")
+	} else if nameSize(name, "") != len(name) || isDigit(name[0]) || isKeyword(name) {
+		short := strings.ToLower(strings.Trim(plainName(name), "_"))
+		if short == "" || !isLetter(short[0]) || isKeyword(short) {
+			short = "mine"
+		}
+		mistake(line, `add a short name: import "%s" as %s`, path, short)
+	}
+	return &Item{kind: iNaga, line: whole(), pkg: path, name: name}
+}
+
+// Every other letter becomes a _
+func plainName(name string) string {
+	var out strings.Builder
+	for _, c := range name {
+		if c < 128 && (isLetter(byte(c)) || isDigit(byte(c))) {
+			out.WriteRune(c)
+		} else if text := out.String(); !strings.HasSuffix(text, "_") {
+			out.WriteByte('_')
+		}
+	}
+	return out.String()
 }
 
 func (p *Parser) function(line int, side string) *Item {
@@ -806,24 +1035,38 @@ func (p *Parser) function(line int, side string) *Item {
 func (p *Parser) inputs(item *Item) {
 	p.need("(", "after the function name")
 	p.scopes = [][]string{nil}
+	optional := false
+	p.inside++
 	for !p.isAt(")") {
 		line := p.now.at
 		name := p.needName("a parameter name")
-		p.scopes[0] = append(p.scopes[0], name)
 		item.parameters, item.at = append(item.parameters, name), append(item.at, line)
+		kind := ""
 		if p.take(":") {
 			switch p.now.text {
-			case "num", "str", "bool", "list", "dict":
+			case "num", "str", "bool", "list", "dict", "set":
 			default:
-				mistake(p.now.at, "'%s' isn't a type. Use num, str, bool, list, dict.", p.now.text)
+				mistake(p.now.at, "'%s' isn't a type. Use num, str, bool, list, dict, set.", p.now.text)
 			}
-			item.body = append(item.body, &Node{kind: nType, line: line, text: name, typ: p.next().text})
+			kind = p.next().text
+		}
+		if p.take("=") {
+			// Worked out at each call, so a list isn't shared between them
+			item.body = append(item.body, &Node{kind: nDefault, line: line, text: name, a: p.expr()})
+			optional = true
+		} else if optional {
+			mistake(line, "'%s' needs a value after = too, because the one before it has one.", name)
+		}
+		p.scopes[0] = append(p.scopes[0], name)
+		if kind != "" {
+			item.body = append(item.body, &Node{kind: nType, line: line, text: name, typ: kind})
 		}
 		if !p.take(",") {
 			break
 		}
 	}
 	p.need(")", "after the parameters")
+	p.inside--
 	p.yields = false
 	item.body = append(item.body, p.block()...)
 	item.yields = p.yields
@@ -840,6 +1083,25 @@ func (p *Parser) every(line int, side, word string) *Item {
 	p.yields = false
 	body := append([]*Node{first}, p.block()...)
 	return &Item{kind: iFn, line: line, side: side, name: "every." + strconv.Itoa(len(p.tree.functions)+1), body: body, yields: p.yields}
+}
+
+// test "adds numbers" { ... } is a func in the backend that only naga test runs
+func (p *Parser) test(line int, side string) {
+	p.next()
+	if side == "client" {
+		mistake(line, "a test runs without a page, so it can only test the backend. Move it out of func frontend().")
+	}
+	title := strings.TrimSpace(p.next().text)
+	if title == "" {
+		mistake(line, `say what this tests, like this: test "adds numbers" { ... }`)
+	}
+	used := p.free
+	p.free, p.yields = nil, false
+	item := &Item{kind: iFn, line: line, side: "server", name: "test." + strconv.Itoa(len(p.tree.tests)+1), title: title}
+	p.tree.tests = append(p.tree.tests, item)
+	item.body = p.block()
+	item.yields = p.yields
+	p.tested, p.free = append(p.tested, p.free...), used
 }
 
 // Statements
@@ -1007,12 +1269,19 @@ func (p *Parser) oneStatement() *Node {
 		case "try":
 			p.next()
 			n := &Node{kind: nTry, line: line, items: p.block()}
-			p.need("catch", "after the try block")
-			if !p.isAt("{") {
-				n.text = p.needName("a name for the error")
-				n.other = p.block(n.text)
-			} else {
-				n.other = p.block()
+			if !p.isWord("finally", "{") {
+				p.need("catch", "after the try block")
+				n.yes = true
+				if !p.isAt("{") {
+					n.text = p.needName("a name for the error")
+					n.other = p.block(n.text)
+				} else {
+					n.other = p.block()
+				}
+			}
+			if p.isWord("finally", "{") {
+				p.next()
+				n.c = &Node{kind: nNull, line: line, items: p.block()}
 			}
 			return n
 		case "break":
@@ -1022,6 +1291,12 @@ func (p *Parser) oneStatement() *Node {
 			p.next()
 			return &Node{kind: nContinue, line: line}
 		}
+	}
+	if p.startsMatch("match") {
+		return p.match()
+	}
+	if p.isAssert() {
+		return p.assert()
 	}
 	value := p.expr()
 	line = near(line, value.line)
@@ -1072,6 +1347,160 @@ func (p *Parser) oneStatement() *Node {
 	return &Node{kind: nExpr, line: line, a: value}
 }
 
+// match is only special in front of a value and a {, so it still works as a name
+func (p *Parser) startsMatch(word string) bool {
+	if p.now.kind != tName || p.now.text != word {
+		return false
+	}
+	depth := 0
+	for i := p.position + 1; i < len(p.tokens); i++ {
+		token, first := p.tokens[i], i == p.position+1
+		if token.line != p.now.line && depth == 0 || token.kind == tEnd {
+			return false
+		}
+		if token.kind != tSymbol {
+			continue
+		}
+		if token.text == "{" && depth == 0 && !first {
+			return true
+		}
+		switch token.text {
+		case "=", "+=", "-=", "*=", "/=":
+			if depth == 0 {
+				return false
+			}
+		}
+		if first && token.text != "(" && token.text != "[" && token.text != "{" && token.text != "-" {
+			return false
+		}
+		switch token.text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth--; depth < 0 {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// match x { case 1, 2 { } else { } } becomes a hidden variable, and an if for each case
+func (p *Parser) match() *Node {
+	line := p.next().at
+	value := p.expr()
+	hidden := p.hide("match")
+	opening := p.need("{", "to start the cases")
+	var cases []*Node
+	var other []*Node
+	hasElse, broken := false, false
+	for !p.isAt("}") {
+		at := p.now.at
+		if p.now.kind == tEnd {
+			mistake(opening.at, neverClosed)
+		}
+		if hasElse {
+			mistake(at, "else is for everything that's left, so it has to be the last one in a match.")
+		}
+		if p.isAt("else") || p.isWord("default", "{") {
+			p.next()
+			hasElse, other = true, p.block()
+			continue
+		}
+		if p.now.kind != tName || p.now.text != "case" {
+			found := problem(at, "a match only has 'case' and 'else' in it, but found %s.", p.found())
+			if p.problems == nil {
+				found.stop()
+			}
+			*p.problems, broken = append(*p.problems, found), true
+			p.statement() // so what comes after the match can still be read
+			continue
+		}
+		p.next()
+		if p.isWord("_", "{") {
+			mistake(at, "write 'else' instead of 'case _'.")
+		}
+		var test *Node
+		for {
+			same := p.expr()
+			same = sized(&Node{kind: nBin, line: near(at, same.line), text: "==", a: &Node{kind: nName, line: at, depth: 1, text: hidden}, b: same})
+			if test == nil {
+				test = same
+			} else {
+				test = sized(&Node{kind: nBin, line: at, text: "or", a: test, b: same})
+			}
+			if !p.take(",") {
+				break
+			}
+		}
+		cases = append(cases, &Node{kind: nIf, line: at, a: test, items: p.block()})
+	}
+	p.next()
+	if cases == nil && broken {
+		return &Node{kind: nList}
+	}
+	if cases == nil {
+		mistake(line, "a match needs at least one case, like this: match x { case 1 { } else { } }")
+	}
+	for i := len(cases) - 1; i >= 0; i-- {
+		cases[i].other = other
+		other = cases[i : i+1]
+	}
+	return &Node{kind: nList, items: []*Node{{kind: nLet, line: line, text: hidden, a: value}, cases[0]}}
+}
+
+// assert is only special in front of a value, and when nothing has that name
+func (p *Parser) isAssert() bool {
+	after := p.tokens[min(p.position+1, len(p.tokens)-1)]
+	if p.now.kind != tName || p.now.text != "assert" || lineOf(after.at) != lineOf(p.now.at) || p.top["assert"] {
+		return false
+	}
+	for _, scope := range p.scopes {
+		if slices.Contains(scope, "assert") {
+			return false
+		}
+	}
+	switch after.kind {
+	case tName, tNum, tStr, tFormat:
+		return true
+	}
+	return slices.Contains([]string{"not", "true", "false", "null", "(", "[", "{", "-"}, after.text)
+}
+
+// assert a == b becomes an if with a fail in it, that says what the two sides are
+func (p *Parser) assert() *Node {
+	line := p.next().at
+	test := p.expr()
+	line = near(line, test.line)
+	name := func(text string) *Node { return &Node{kind: nName, line: line, depth: 1, text: text} }
+	str := func(text string) *Node { return &Node{kind: nStr, line: line, depth: 1, text: text} }
+	one := func() *Node { return &Node{kind: nNum, line: line, depth: 1, text: "1"} }
+	call := func(what string, x *Node) *Node {
+		return sized(&Node{kind: nCall, line: line, a: name(what), items: []*Node{x}})
+	}
+	var before []*Node
+	message := str("this should be true, but it isn't")
+	if p.take(",") {
+		message = p.expr()
+	} else if test.kind == nBin && (slices.Contains([]string{"==", "!=", "<", ">", "<=", ">="}, test.text)) {
+		message = str("this should be true, but the left side is ")
+		add := func(x *Node) { message = sized(&Node{kind: nBin, line: line, text: "+", a: message, b: x}) }
+		side := func(word string, value *Node) *Node {
+			hidden := p.hide(word)
+			before = append(before, &Node{kind: nLet, line: line, text: hidden, a: value})
+			// A text in a list has quotes around it, so "5" and 5 look different
+			shown := call("str", sized(&Node{kind: nList, line: line, items: []*Node{name(hidden)}}))
+			add(sized(&Node{kind: nSlice, line: line, a: shown, b: one(), c: sized(&Node{kind: nNeg, line: line, a: one()})}))
+			return name(hidden)
+		}
+		left := side("left", test.a)
+		add(str(" and the right side is "))
+		test = sized(&Node{kind: nBin, line: test.line, text: test.text, a: left, b: side("right", test.b)})
+	}
+	fail := &Node{kind: nExpr, line: line, a: call("fail", message)}
+	return &Node{kind: nList, items: append(before, &Node{kind: nIf, line: line, a: sized(&Node{kind: nNot, line: line, a: test}), items: []*Node{fail}})}
+}
+
 func (p *Parser) ifStatement() *Node {
 	n := &Node{kind: nIf, line: p.next().at}
 	n.a = p.expr()
@@ -1095,6 +1524,11 @@ func (p *Parser) expr() *Node {
 	if p.nesting > maxNesting {
 		mistake(p.now.at, "too many brackets inside each other. Split it up using let.")
 	}
+	if p.isSmall() {
+		result := p.small()
+		p.nesting--
+		return result
+	}
 	result := p.binary(1)
 	if p.continues("if") {
 		position, now, lastLine, used := p.position, p.now, p.lastLine, len(p.free)
@@ -1111,6 +1545,47 @@ func (p *Parser) expr() *Node {
 	}
 	p.nesting--
 	return result
+}
+
+// Is this the start of x => ..., or (a, b) => ...?
+func (p *Parser) isSmall() bool {
+	i := p.position
+	arrow := func(i int) bool { return p.tokens[i].kind == tSymbol && p.tokens[i].text == "=>" }
+	if p.now.kind == tName {
+		return arrow(i + 1)
+	}
+	if !p.isAt("(") {
+		return false
+	}
+	for i++; p.tokens[i].kind == tName && p.tokens[i+1].text == ","; {
+		i += 2
+	}
+	if p.tokens[i].kind == tName {
+		i++
+	}
+	return p.tokens[i].kind == tSymbol && p.tokens[i].text == ")" && arrow(i+1)
+}
+
+// x => x * 2 is a func with one value and no name
+func (p *Parser) small() *Node {
+	line := p.now.at
+	var names []string
+	if p.take("(") {
+		for !p.take(")") {
+			names = append(names, p.needName("a parameter name"))
+			p.take(",")
+		}
+	} else {
+		names = append(names, p.needName("a parameter name"))
+	}
+	p.need("=>", "after the names")
+	if p.isAt("{") {
+		mistake(p.now.at, "only one value fits after =>. For more lines, make a func. For a dictionary, put ( ) around it.")
+	}
+	p.scopes = append(p.scopes, names)
+	n := &Node{kind: nSmall, line: line, text: strings.Join(names, " "), a: p.expr()}
+	p.scopes = p.scopes[:len(p.scopes)-1]
+	return sized(n)
 }
 
 // Higher numbers are done first. "not" is 3
@@ -1186,11 +1661,27 @@ func (p *Parser) minus() *Node {
 	for p.isAt("-") {
 		lines = append(lines, p.next().at)
 	}
-	value := p.postfix()
+	value := p.power()
 	for i := len(lines) - 1; i >= 0; i-- {
 		value = sized(&Node{kind: nNeg, line: span(lines[i], lines[i], near(lines[i], p.lastAt)), a: value})
 	}
 	return value
+}
+
+// -2 ** 2 is -(2 ** 2), and 2 ** 3 ** 2 is 2 ** (3 ** 2), like in Python and in maths
+func (p *Parser) power() *Node {
+	value := p.postfix()
+	if !p.continues("**") {
+		return value
+	}
+	line := p.next().at
+	p.nesting++
+	if p.nesting > maxNesting {
+		mistake(line, "too many brackets inside each other. Split it up using let.")
+	}
+	right := p.minus()
+	p.nesting--
+	return sized(&Node{kind: nBin, line: p.cover(line, value), text: "**", a: value, b: right})
 }
 
 func (p *Parser) postfix() *Node {
@@ -1200,7 +1691,7 @@ func (p *Parser) postfix() *Node {
 		case p.continues("("):
 			line := p.next().at
 			items := p.arguments()
-			value = sized(&Node{kind: nCall, line: p.cover(line, value), a: value, items: items})
+			value = p.withKey(&Node{kind: nCall, line: p.cover(line, value), a: value, items: items})
 		case p.continues("["):
 			line := p.next().at
 			p.inside++
@@ -1234,7 +1725,52 @@ func (p *Parser) postfix() *Node {
 	}
 }
 
-// Like values, but some can have a name: read(path, sep=";"). Only Python packages have these. The checker makes sure
+// sorted(people, key=age, reverse=true) becomes a hidden built-in. Any other call stays as it is
+func (p *Parser) withKey(n *Node) *Node {
+	word := ""
+	if n.a.kind == nName && (n.a.text == ".sorted" || n.a.text == ".max" || n.a.text == ".min") {
+		word = n.a.text[1:]
+	}
+	named, twice := map[string]*Node{}, false
+	for _, part := range n.items {
+		if part.kind == nNamed {
+			twice = twice || named[part.text] != nil
+			named[part.text] = part.a
+		}
+	}
+	if word == "" || len(named) == 0 {
+		return sized(n)
+	}
+	allowed := "key"
+	if word == "sorted" {
+		allowed = "key and reverse"
+	}
+	for _, part := range n.items {
+		if part.kind == nNamed && part.text != "key" && (part.text != "reverse" || word != "sorted") {
+			mistake(part.line, "'%s' doesn't have '%s'. It has %s.", word, part.text, allowed)
+		}
+	}
+	if len(n.items) != len(named)+1 {
+		if twice {
+			mistake(n.line, "key= or reverse= is there twice.")
+		}
+		mistake(n.line, "'%s' with key= needs one list, like this: %s(people, key=age)", word, word)
+	}
+	key, reverse := named["key"], named["reverse"]
+	if key == nil {
+		key = &Node{kind: nNull, line: n.line, depth: 1}
+	}
+	items := []*Node{n.items[0], key}
+	if word == "sorted" {
+		if reverse == nil {
+			reverse = &Node{kind: nBool, line: n.line, depth: 1}
+		}
+		items = append(items, reverse)
+	}
+	return sized(&Node{kind: nCall, line: n.line, a: &Node{kind: nName, line: n.a.line, depth: 1, text: "." + word + "_by"}, items: items})
+}
+
+// Like values, but some can have a name: read(path, sep=";"). The checker puts those in their place
 func (p *Parser) arguments() []*Node {
 	p.inside++
 	var items []*Node
@@ -1339,12 +1875,15 @@ func (p *Parser) text() *Node {
 			at := p.next().at
 			p.inside++
 			value := p.expr()
-			if p.isAt(":") {
-				mistake(p.now.at, "%s", formatHelp)
+			name, items := "str", []*Node{value}
+			if p.now.kind == tFormat {
+				format := p.next()
+				checkFormat(format)
+				name, items = ".format", append(items, &Node{kind: nStr, line: at, depth: 1, text: format.text})
 			}
 			p.need("}", "after the value")
 			p.inside--
-			part = sized(&Node{kind: nCall, line: at, a: &Node{kind: nName, line: at, depth: 1, text: "str"}, items: []*Node{value}})
+			part = sized(&Node{kind: nCall, line: at, a: &Node{kind: nName, line: at, depth: 1, text: name}, items: items})
 		}
 		if result == nil {
 			result = part
@@ -1367,22 +1906,11 @@ func (p *Parser) list(line int) *Node {
 	if !p.isAt("]") {
 		items = append(items, p.expr())
 	}
-	if items != nil && p.take("for") {
-		names := p.names("a variable name")
-		p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
-		p.free = append(p.free[:used:used], slices.DeleteFunc(slices.Clone(p.free[used:]), func(name string) bool { return slices.Contains(names, name) })...)
-		n := &Node{kind: nComp, line: line, text: strings.Join(names, " "), a: items[0], b: p.binary(1)}
-		p.scopes = append(p.scopes, names)
-		if p.take("if") {
-			n.c = p.binary(1)
-		}
-		p.scopes = p.scopes[:len(p.scopes)-1]
-		if p.isAt("for") {
-			mistake(p.now.at, "a list can only have one 'for' in it. Use a normal loop with push.")
-		}
+	if items != nil && p.isAt("for") {
+		n := p.each(line, items[0], used)
 		p.need("]", "at the end of the list")
 		p.inside--
-		return sized(n)
+		return n
 	}
 	p.inside--
 	if items != nil && p.isAt(",") {
@@ -1396,26 +1924,90 @@ func (p *Parser) list(line int) *Node {
 	return sized(&Node{kind: nList, line: span(line, line, near(line, p.lastAt)), items: items})
 }
 
+// The part after the value: for x in numbers if x > 1. used is how many free names there were before the value
+func (p *Parser) each(line int, value *Node, used int) *Node {
+	p.next()
+	names := p.names("a variable name")
+	p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
+	p.free = append(p.free[:used:used], slices.DeleteFunc(slices.Clone(p.free[used:]), func(name string) bool { return slices.Contains(names, name) })...)
+	n := &Node{kind: nComp, line: line, text: strings.Join(names, " "), a: value, b: p.binary(1)}
+	p.scopes = append(p.scopes, names)
+	if p.take("if") {
+		n.c = p.binary(1)
+	}
+	p.scopes = p.scopes[:len(p.scopes)-1]
+	if p.isAt("for") {
+		mistake(p.now.at, "a list can only have one 'for' in it. Use a normal loop with push.")
+	}
+	return sized(n)
+}
+
+const keyHelp = `dictionary keys need quotes, like "name". Found %s.`
+
+// {"name": 1}, {key: value}, {word: 1 for word in words}, or a set: {1, 2}
 func (p *Parser) dictionary(line int) *Node {
+	used := len(p.free)
 	p.inside++
 	n := &Node{kind: nDict, line: line}
-	defer func() { n.line = span(line, line, near(line, p.lastAt)) }()
+	whole := func() int { return span(line, line, near(line, p.lastAt)) }
+	hidden := func(name string, item *Node) *Node {
+		return sized(&Node{kind: nCall, line: whole(), a: &Node{kind: nName, line: line, depth: 1, text: name}, items: []*Node{item}})
+	}
+	var items []*Node
 	for !p.isAt("}") {
-		if p.now.kind != tStr {
-			found := problem(p.now.at, `dictionary keys need quotes, like "name". Found %s.`, p.found())
-			if p.problems == nil || p.now.kind != tName || p.tokens[p.position+1].text != ":" {
-				found.stop()
+		first, after := p.now, p.tokens[min(p.position+1, len(p.tokens)-1)]
+		colon := after.kind == tSymbol && after.text == ":"
+		word, key := "", (*Node)(nil)
+		if first.kind == tStr && colon {
+			word = p.next().text
+		} else {
+			if first.kind == tKeyword && colon {
+				found := problem(first.at, keyHelp, p.found())
+				if p.problems == nil {
+					found.stop()
+				}
+				*p.problems = append(*p.problems, found) // it's clear what was meant, so the rest can be read
+				word = p.next().text
+			} else {
+				key = p.expr()
 			}
-			*p.problems = append(*p.problems, found) // it's clear what was meant, so the rest can be read
+			if n.items == nil && !p.isAt(":") {
+				if p.isAt("for") {
+					mistake(p.now.at, "for a set, make a list and turn it into one: set([x * 2 for x in numbers])")
+				}
+				if items = append(items, key); !p.take(",") {
+					break
+				}
+				continue
+			}
+			if items != nil {
+				mistake(p.now.at, "this has a ':', but the ones before it don't. A dictionary has one for every key, and a set has none.")
+			}
+			if key != nil && key.kind == nNum {
+				mistake(first.at, `dictionary keys are always text, so put quotes around it: "%s".`, first.text)
+			}
 		}
-		n.keys = append(n.keys, p.next().text)
 		p.need(":", "after the key")
-		n.items = append(n.items, p.expr())
+		value := p.expr()
+		if p.isAt("for") && n.items == nil {
+			if key == nil {
+				key = &Node{kind: nStr, line: first.at, depth: 1, text: word}
+			}
+			pairs := p.each(line, sized(&Node{kind: nList, line: line, items: []*Node{key, value}}), used)
+			p.need("}", "to close the dictionary")
+			p.inside--
+			return hidden(".dict_of", pairs)
+		}
+		n.keys, n.other, n.items = append(n.keys, word), append(n.other, key), append(n.items, value)
 		if !p.take(",") {
 			break
 		}
 	}
 	p.need("}", "to close the dictionary")
 	p.inside--
+	if items != nil {
+		return hidden(".set", sized(&Node{kind: nList, line: line, items: items}))
+	}
+	n.line = whole()
 	return sized(n)
 }
