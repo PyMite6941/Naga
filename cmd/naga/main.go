@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 const help = `Naga: one language for the whole web app
 
