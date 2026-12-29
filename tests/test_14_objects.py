@@ -12,6 +12,7 @@ from naga.errors import NagaError
 from tests.test_06_server import ask
 from tests.test_11_native import ROOT, answers, needs_go, run, serve
 from tests.test_11_native import naga as naga  # the fixture that builds the native version
+from tests.test_12_live import plain
 from tests.tools import call_client, call_server, client_script, needs_node, node
 
 ANIMALS = """
@@ -225,7 +226,7 @@ def test_objects_cross_the_network(port):
     assert "belongs to the backend" in call("leak")["error"]
     assert "error" in call("round")
     assert call("keep", point) == {"result": 1}
-    assert news[-1]["values"] == {"points": [point]}
+    assert plain(news[-1]) == {"points": [point]}
 
 
 @needs_node

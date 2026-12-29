@@ -859,6 +859,35 @@ def _every(seconds, run):
     _thread.start_new_thread(work, ())
 
 
+# private let: every visitor has their own. The server says who's visiting, in _here
+_here = __import__("_thread")._local()
+
+
+class _NoVisitor(RuntimeError):
+    pass
+
+
+class _Mine:
+    def __init__(self, firsts):
+        self.__dict__["_firsts"] = firsts
+
+    def _values(self, name):
+        visitor = getattr(_here, "visitor", None)
+        if visitor is None:
+            word = name[1:-1].replace("__", ".", 1) if name[0] == "_" else name[:-1]
+            raise _NoVisitor(f"every visitor has their own '{word}', and nobody is visiting here. Use it in a func that the page calls, and allow cookies in the browser.")
+        return visitor.values
+
+    def __getattr__(self, name):
+        values = self._values(name)
+        if name not in values:
+            values.setdefault(name, self._firsts[name]())
+        return values[name]
+
+    def __setattr__(self, name, value):
+        self._values(name)[name] = value
+
+
 # saved let: what's still there the next time. _saved gives the values now
 _saved = {}
 _kept_text = None

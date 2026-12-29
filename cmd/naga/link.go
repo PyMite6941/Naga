@@ -274,7 +274,7 @@ func (l *Linker) link(tree *Tree, prefix, folder string) *Tree {
 			rename.checkNew(parameter, item.parameterAt(i), true)
 		}
 	}
-	result := &Tree{made: tree.made}
+	result := &Tree{made: tree.made, addresses: tree.addresses}
 	for _, item := range kept {
 		result.imports = append(result.imports, rename.item(item))
 	}
@@ -400,7 +400,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 			visitItem(item)
 		}
 	}
-	result := &Tree{made: tree.made}
+	result := &Tree{made: tree.made, addresses: tree.addresses}
 	keep := func(items []*Item, to *[]*Item) {
 		for _, item := range items {
 			if wanted[item.name] {

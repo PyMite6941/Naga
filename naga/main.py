@@ -168,12 +168,15 @@ def prepare(path, out=None):
 
     from naga.compile import compile_file
 
-    server, client, sources = compile_file(path, packages.split())
+    from naga.write_python import client_file
+
+    server, clients, sources = compile_file(path, packages.split())
     is_page = "\n_functions = {" in server
     os.makedirs(out, exist_ok=True)
     write(server_path, server)
     if is_page:
-        write(os.path.join(out, "client.js"), client)
+        for address, client in clients.items():
+            write(os.path.join(out, client_file(address)), client)
     if packages:
         import shutil
 

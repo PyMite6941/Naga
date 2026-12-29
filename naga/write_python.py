@@ -3,7 +3,7 @@ import json
 import keyword
 
 from naga.builtins import BUILTINS, HELPER
-from naga.checker import least, names_in
+from naga.checker import LIVE, PRIVATE, least, names_in
 from naga.link import in_order
 from naga.runtime import PYTHON, PYTHON_SERVER
 
@@ -18,8 +18,13 @@ def mangle(name):
     return f"_{name.replace('.', '__')}_" if "." in name else name + "_"
 
 
+def client_file(address):
+    # "/shop/new-books" -> "client.shop.new-books.js"
+    return f"client{address.rstrip('/').replace('/', '.')}.js"
+
+
 def live_names(tree):
-    # The live variables that the page uses. Only these are sent to it
+    # The live variables that this page uses. Only these are sent to it
     used = set()
     for item in tree[3]:
         if item[2] == "client":
@@ -27,7 +32,7 @@ def live_names(tree):
     for item in tree[5]:
         if item[2] == "client":
             names_in(item[5:], used)
-    return [item[3] for item in tree[4] if item[2] in ("live", "saved") and item[3] in used]
+    return [item[3] for item in tree[4] if item[2] in LIVE and item[3] in used]
 
 
 def timers(tree, side):
@@ -56,6 +61,12 @@ def is_terminal(functions):
 
 def write_python(tree):
     _, _, imports, functions, shared, classes = tree
+    private = [item for item in shared if item[2] in PRIVATE]
+    if private:
+        names = {item[3] for item in private}
+        functions = [mine(item, names) if item[2] == "server" else item for item in functions]
+        shared = [mine(item, names) if item[2] != "client" else item for item in shared]
+        classes = [mine(item, names) if item[2] == "server" else item for item in classes]
     lines = ["# Made by the Naga compiler. Change the .naga file, not this one.", PYTHON]
     if not is_terminal(functions) and any(kind == "import_python" for kind, *_ in imports):
         lines.append('__import__("os").environ.setdefault("MPLBACKEND", "Agg")  # pictures go to the page, not into a window')
@@ -68,7 +79,10 @@ def write_python(tree):
         if item[2] != "client":
             # A class for both sides has no shared variables, so a name that's also one of those is its own
             lines += ["", "", *class_(item, changeable if item[2] == "server" else set())]
-    lines += [""] + [first_value(item) for item in shared if item[2] != "client"]
+    if private:
+        firsts = [f"    {json.dumps(mangle(item[3]))}: lambda: {expr(item[4])}," for item in shared if item[2] in PRIVATE]
+        lines += ["", "", "_mine = _Mine({", *firsts, "})"]
+    lines += [""] + [first_value(item) for item in shared if item[2] != "client" and item[2] not in PRIVATE]
     if saved := [item[3] for item in shared if item[2] == "saved"]:
         lines += ["", "_saved = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in saved), "}"]
 
@@ -87,10 +101,26 @@ def write_python(tree):
         lines += ["", "", 'if __name__ == "__main__":', *start, "    _run_main(backend_)", ""]
     else:
         lines += ["", "", "_functions = {", *table, "}"]
-        lines += ["_live = {", *(f"    {json.dumps(name)}: lambda: {mangle(name)}," for name in live_names(tree)), "}"]
+        pages = getattr(tree, "pages", None) or {"/": tree}
+        hidden = {item[3] for item in private}
+        used = dict.fromkeys(name for page in pages.values() for name in live_names(page))
+        lines += ["_live = {", *(f"    {json.dumps(name)}: lambda: {'_mine.' if name in hidden else ''}{mangle(name)}," for name in used), "}"]
+        lines += [f"_private = {{{', '.join(json.dumps(name) for name in used if name in hidden)}}}" if hidden & {*used} else "_private = ()"]
+        lines += ["_pages = {", *(f"    {json.dumps(address)}: ({json.dumps(client_file(address))}, {json.dumps(live_names(page))})," for address, page in pages.items()), "}"]
         lines.append("_begin = " + ("backend_" if any(item[3] == "backend" for item in functions) else "None"))
         lines += [f"_timers = [{', '.join(f'({seconds}, {name})' for seconds, name in timers(tree, 'server'))}]", PYTHON_SERVER]
     return "\n".join(lines)
+
+
+def mine(item, names):
+    # Every visitor has their own of these, so they're looked up in _mine
+    if type(item) is list:
+        return [mine(part, names) for part in item]
+    if not isinstance(item, tuple):
+        return item
+    if len(item) == 3 and item[0] == "name" and item[2] in names:
+        return (*item, "mine")
+    return tuple(mine(part, names) for part in item)
 
 
 def first_value(item):
@@ -165,7 +195,7 @@ def statement(item, depth):
     if kind == "assign":
         target = item[2]
         if target[0] == "name":
-            return [f"{space}{mangle(target[2])} = {expr(item[3])}"]
+            return [f"{space}{expr(target)} = {expr(item[3])}"]
         if target[0] == "attr":
             return [f"{space}setattr({expr(target[2])}, {target[3]!r}, {expr(item[3])})"]
         return [f"{space}_set({expr(target[2])}, {expr(target[3])}, {expr(item[3])})"]
@@ -200,7 +230,7 @@ def expr(item):
     if kind == "str":
         return repr(item[2])
     if kind == "name":
-        return mangle(item[2])
+        return ("_mine." if item[-1] == "mine" else "") + mangle(item[2])
     if kind == "bool":
         return str(item[2])
     if kind == "null":

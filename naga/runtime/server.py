@@ -32,7 +32,7 @@ _MAX_REQUEST = 1_000_000
 _MAX_SECONDS = 30
 _MAX_CONNECTIONS = 200
 _CALLS_PER_MINUTE = 120  # for each visitor, when online
-_STATUS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+_STATUS = {200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
            413: "Content Too Large", 415: "Unsupported Media Type", 429: "Too Many Requests",
            500: "Internal Server Error", 503: "Service Unavailable"}
 _hosts = ["127.0.0.1", "localhost"]
@@ -45,49 +45,153 @@ class _Refuse(Exception):
     pass
 
 
-_live_lock = _thread.allocate_lock()
-_live_last = [int(_time.time() * 1000), ""]  # the version goes up each time a value changes
+# The variables that every visitor has their own of. The browser's cookie says who it is
 
 
-def _live_now():
+class _Visitor:
+    def __init__(self):
+        self.values, self.history, self.used = {}, {}, _time.monotonic()
+
+
+def _is_visitor(name):
+    return len(name) == 32 and all(letter in "0123456789abcdef" for letter in name)
+
+
+def _cookie(headers):
+    for part in headers.get("cookie", "").split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == "naga_visitor" and _is_visitor(value):
+            return value
+    return None
+
+
+def _visit(headers):
+    # From here, this thread works for this visitor
+    name = _cookie(headers)
+    if not _private_lets() or name is None:
+        return
     with _live_lock:
-        while True:
-            try:
-                text = _json().dumps({name: read() for name, read in _live.items()}, allow_nan=False, default=_pack)
-                break
-            except _Local as problem:
-                raise _Refuse(500, problem.args[0]) from None
-            except RuntimeError:
+        visitor = _visitors.pop(name, None) or _Visitor()
+        visitor.used = now = _time.monotonic()
+        _visitors[name] = visitor  # at the end, so the first one is who was away the longest
+        while len(_visitors) > _MAX_VISITORS or _visitors[next(iter(_visitors))].used < now - _KEEP_VISITOR:
+            del _visitors[next(iter(_visitors))]
+    _here.visitor = visitor
+
+
+def _private_lets():
+    return "_mine" in globals()
+
+
+_KEEP_VISITOR = 24 * 60 * 60  # seconds
+_MAX_VISITORS = 10_000
+_visitors = {}
+
+# Live variables. Every value has the number of its last change, so a page only gets what's new to it
+
+_BIG = 2000  # for values longer than this, only the part that changed is sent
+_live_lock = _thread.allocate_lock()
+_live_last = int(_time.time() * 1000)
+_everyone = {}  # name -> the last texts of its value, as (version, text)
+
+
+def _live_text(name):
+    while True:
+        try:
+            return _json().dumps(_live[name](), allow_nan=False, default=_pack)
+        except _Local as problem:
+            raise _Refuse(500, problem.args[0]) from None
+        except _NoVisitor as problem:
+            raise _Refuse(403, problem.args[0]) from None
+        except RuntimeError as problem:
+            if "during iteration" in str(problem):
                 continue  # another visitor changed it while we were reading
-            except (TypeError, ValueError):
-                raise _Refuse(500, "a live let can only have numbers, strings, true/false, null, lists and dictionaries") from None
-        if text != _live_last[1]:
-            _live_last[:] = _live_last[0] + 1, text
-        return f'{{"version": {_live_last[0]}, "values": {text}}}'
+            raise _Refuse(500, _message(problem)) from None
+        except (TypeError, ValueError):
+            raise _Refuse(500, "a live let can only have numbers, strings, true/false, null, lists and dictionaries") from None
 
 
-def _stream(connection):
+def _news(names, since):
+    """What changed after this version, as JSON. Gives (version, text), and the text is empty if nothing did."""
+    global _live_last
+    changed = []
+    texts = {name: _live_text(name) for name in names}
+    with _live_lock:
+        for name, text in texts.items():
+            history = (_here.visitor.history if name in _private else _everyone).setdefault(name, [])
+            if not history or history[-1][1] != text:
+                _live_last += 1
+                history.append((_live_last, text))
+                del history[: -5 if len(text) > _BIG else -1]
+            version = history[-1][0]
+            if version > since:
+                changed.append(f'{_json().dumps(name)}: {{"version": {version}, {_change(history, since)}}}')
+        return _live_last, f'{{"version": {_live_last}, "values": {{{", ".join(changed)}}}}}' if changed else ""
+
+
+def _change(history, since):
+    text = history[-1][1]
+    if len(text) <= _BIG:
+        return f'"value": {text}'
+    # The page still has the older text, so it can use the parts that are the same
+    older = next((one for one in reversed(history[:-1]) if one[0] <= since and len(one[1]) > _BIG), None)
+    if older is None:
+        return f'"text": {_json().dumps(text)}'
+    start = _same(older[1], text)
+    end = _same(older[1][start:][::-1], text[start:][::-1])
+    return f'"from": {older[0]}, "start": {start}, "end": {end}, "text": {_json().dumps(text[start : len(text) - end])}'
+
+
+def _same(a, b):
+    # How many letters at the start are the same. Comparing big pieces is much quicker than going letter by letter
+    low, high = 0, min(len(a), len(b))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if a[low:middle] == b[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _number(text):
+    return int(text) if text.isascii() and text.isdigit() and len(text) < 16 else 0
+
+
+def _stream(connection, names, since):
     # Stays open, and sends the live values whenever they change
-    now = _live_now()
+    version, now = _news(names, since)
     connection.settimeout(_MAX_SECONDS)
     connection.sendall(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n"
         b"Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
     )
-    sent, quiet = None, 0
+    # The first message always comes, because the page waits for it
+    now = now or f'{{"version": {version}, "values": {{}}}}'
+    quiet = 0
     while True:
-        if now != sent:
-            connection.sendall(f"data: {now}\n\n".encode())
-            sent, quiet = now, 0
+        if now:
+            connection.sendall(f"id: {version}\ndata: {now}\n\n".encode())
+            since, quiet = version, 0
         elif quiet > 150:
             connection.sendall(b":\n\n")  # finds out if the visitor left
             quiet = 0
         _time.sleep(0.1)
         quiet += 1
-        now = _live_now()
+        if hasattr(_here, "visitor"):
+            _here.visitor.used = _time.monotonic()
+        version, now = _news(names, since)
 
 
-def _send_values(connection, values):
+def _asker(headers):
+    """The live variables of the page that's asking, and the last version that it has."""
+    page = _pages.get(headers.get("naga-page", "/"))
+    if page is None:
+        raise _Refuse(404, "no such page")
+    return page[1], _number(headers.get("naga-since", ""))
+
+
+def _send_values(connection, values, asker):
     # For a function with yield. Every line is JSON, and the last one has no value in it
     json = _json()
     connection.settimeout(_MAX_SECONDS)
@@ -103,7 +207,8 @@ def _send_values(connection, values):
                 except (TypeError, ValueError, RecursionError):
                     raise RuntimeError(_CANNOT_SEND) from None
             _keep()
-            yield f'{{"live": {_live_now()}}}' if _live else "{}"
+            now = _news(*asker)[1]
+            yield f'{{"live": {now}}}' if now else "{}"
         except _Refuse as problem:
             yield json.dumps({"error": problem.args[1]})
         except Exception as problem:
@@ -176,6 +281,7 @@ def _call(connection, path, headers, body, end):
         raise _Refuse(400, "that isn't JSON") from None
     if type(values) is not list or not least <= len(values) <= most:
         raise _Refuse(400, f"this function needs {_amount(least, most).replace('argument', 'value')}")
+    asker = _asker(headers)
     try:
         if b'"naga ' in body:
             left_out = {"naga missing": True}
@@ -189,11 +295,12 @@ def _call(connection, path, headers, body, end):
         print(f"error in the backend: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None
     if hasattr(result, "send") and hasattr(result, "gi_frame"):
-        return result
+        return result, asker
     try:
         _keep()
         text = json.dumps({"result": result}, allow_nan=False, default=_pack)
-        return (f'{text[:-1]}, "live": {_live_now()}}}' if _live else text).encode()
+        now = _news(*asker)[1]
+        return (f'{text[:-1]}, "live": {now}}}' if now else text).encode()
     except _Local as problem:
         raise _Refuse(500, problem.args[0]) from None
     except (TypeError, ValueError, RecursionError):
@@ -201,12 +308,12 @@ def _call(connection, path, headers, body, end):
 
 
 def _file(path):
-    if path == "/":
-        return "text/html", _PAGE
+    if path in _pages:
+        return "text/html", _PAGE.replace(b"/client.js", b"/" + _pages[path][0].encode())
     if path == "/icon.svg":
         return "image/svg+xml", _ICON
-    if path == "/client.js":
-        with open(_os.path.join(_FOLDER, "client.js"), "rb") as file:
+    if path[1:] in [name for name, _ in _pages.values()]:
+        with open(_os.path.join(_FOLDER, path[1:]), "rb") as file:
             return "text/javascript", file.read()
     folder = _os.path.join(_FOLDER, "packages")
     name = path.removeprefix("/packages/")
@@ -233,7 +340,7 @@ def _check_visitor(address, headers):
 
 
 def _answer(connection, address):
-    status, kind, body = 200, "application/json", b""
+    status, kind, body, more = 200, "application/json", b"", ""
     end = _time.monotonic() + _MAX_SECONDS
     try:
         try:
@@ -242,14 +349,28 @@ def _answer(connection, address):
             method, path, headers, body = _read_head(connection, end)
             if method == "GET":
                 _check_visitor(address, {"host": headers.get("host", "")} if not _online else headers)
+                path, _, question = path.partition("?")
                 if path == "/live" and _live:
-                    return _stream(connection)
-                kind, body = _file(path)
+                    _visit(headers)
+                    asked = dict(part.partition("=")[::2] for part in question.split("&"))
+                    # A browser that lost the connection says what it got last
+                    since = headers.get("last-event-id") or asked.get("since", "")
+                    page = asked.get("page", "/").replace("%2F", "/")
+                    return _stream(connection, *_asker({"naga-page": page, "naga-since": since}))
+                right = "/" + path.strip("/").lower()
+                if right != path and right in _pages:
+                    status, more = 302, f"Location: {right}\r\n"  # a page has only one address
+                else:
+                    kind, body = _file(path)
+                    if path in _pages and _private_lets():
+                        safe = "; Secure" if _online and headers.get("x-forwarded-proto") == "https" else ""
+                        more = f"Set-Cookie: naga_visitor={_cookie(headers) or _os.urandom(16).hex()}; Path=/; Max-Age={_KEEP_VISITOR}; HttpOnly; SameSite=Lax{safe}\r\n"
             elif method == "POST":
                 _check_visitor(address, headers)
+                _visit(headers)
                 body = _call(connection, path, headers, body, end)
                 if type(body) is not bytes:
-                    return _send_values(connection, body)
+                    return _send_values(connection, *body)
             else:
                 raise _Refuse(405, "use GET or POST")
         except _Refuse as problem:
@@ -258,7 +379,7 @@ def _answer(connection, address):
         head = (
             f"HTTP/1.1 {status} {_STATUS[status]}\r\nContent-Type: {kind}; charset=utf-8\r\n"
             f"Content-Length: {len(body)}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
-            "Referrer-Policy: no-referrer\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+            f"Referrer-Policy: no-referrer\r\nCache-Control: no-cache\r\n{more}Connection: close\r\n\r\n"
         )
         connection.settimeout(_MAX_SECONDS)
         connection.sendall(head.encode() + body)

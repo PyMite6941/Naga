@@ -12,7 +12,7 @@ import re
 from naga.checker import check, names_in
 from naga.errors import NagaError
 from naga.lexer import lex
-from naga.parser import Node, node, parse
+from naga.parser import Node, Tree, node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 PACKAGES = "naga_env/libraries"
@@ -219,7 +219,11 @@ class Linker:
         return (*tree[:3], *([look(item) if item[2] in ("client", "both") else item for item in part] for part in tree[3:]))
 
     def program(self, text):
-        return self.combine(self.link(parse(lex(text))))
+        """Every page is a program of its own with the same backend. That's how two pages can use the same names."""
+        whole = parse(lex(text))
+        tree = Tree(self.combine(self.link(whole)))
+        tree.pages = {address: self.combine(self.link(page)) for address, page in whole.pages.items()}
+        return tree
 
     def combine(self, tree):
         """Adds the parts of the libraries that this tree uses, and nothing else.

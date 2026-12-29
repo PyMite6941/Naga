@@ -115,6 +115,15 @@ var explanations = []explanation{
 		"funcs go directly in func frontend() or func backend(). frontend and backend themselves are outside everything, and nothing calls them.",
 		"func backend() {\n    if true {\n        func hi() {\n            print(1)\n        }\n    }\n}", "func backend() {\n    func hi() {\n        print(1)\n    }\n    if true {\n        hi()\n    }\n}",
 		[]string{"a func can't be in here", "an import can't be in here", "where a program starts", "runs by itself when", "already runs in", "can't start anything"}},
+	{"N305", "a page needs its own address",
+		"func frontend() { } is the first page, at /. Every other page says its address: func frontend(\"/about\") { }.\nOne page has one address, and one address has one page.",
+		"func frontend() {\n    show(\"Shop\")\n}\nfunc frontend(\"about/\") {\n    show(\"About\")\n}", "func frontend() {\n    show(\"Shop\")\n    show(<a href=\"/about\">About</a>)\n}\nfunc frontend(\"/about\") {\n    show(\"About\")\n}",
+		[]string{"One address is one page", "address of a page", "end of an address", "write an address in small letters", "an address can only have", "Pick another address", "has no first page", "page with its own address"}},
+	{"N306", "a variable of a visitor, but nobody is visiting",
+		"Every visitor has their own value of a private let. So only a func that the page calls can use it, because then it's clear whose it is.\nfunc backend() itself and every run without a visitor.",
+		"func backend() {\n    private let clicks = 0\n    clicks = 5\n}\nfunc frontend() {\n    show(\"hi\")\n}",
+		"func backend() {\n    private let clicks = 0\n    func click() {\n        clicks += 1\n        return clicks\n    }\n}\nfunc frontend() {\n    show(click())\n}",
+		[]string{"nobody is visiting", "it has no visitors", "is only for the backend", "forgotten when its visitor"}},
 	// 4: calls and loops
 	{"N401", "the wrong number of values",
 		"A func needs a value for every name between its ( ), apart from the ones that have a value after an =, like func greet(name, word=\"Hi\").\n" +

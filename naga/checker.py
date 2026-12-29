@@ -41,7 +41,9 @@ def needs(item, thing="argument"):
 RESERVED = ("then", "prototype", "self", "super")
 
 # The shared variables that every page can see
-LIVE = ("live", "saved")
+LIVE = ("live", "saved", "private live")
+# The ones that every visitor has their own of
+PRIVATE = ("private", "private live")
 
 
 def yields(body):
@@ -152,6 +154,10 @@ class Checker:
             self.at_top = True
             self.expr(value)
             self.at_top = False
+            if side not in PRIVATE:
+                self.nobody_visits(value)
+            elif self.needs_main and not any(item[3] == "frontend" for item in functions):
+                raise NagaError(line, "this program has no page, so it has no visitors. Write let instead of private let.")
             if self.side == "client" and self.calls_server(value):
                 raise NagaError(line, "a client let can't call the backend. Set it to null, and load it in func frontend().")
             self.add_top(name, item)
@@ -211,6 +217,21 @@ class Checker:
             raise NagaError(line, "nothing is waiting for the values here, so it can't use yield.")
         self.block(body)
         self.yields = False
+        if item[3] in START or item[3].startswith("every."):
+            self.nobody_visits(body)
+
+    def nobody_visits(self, item):
+        """func backend() and every run by themselves, so there are no variables of a visitor there."""
+        if isinstance(item, (tuple, list)):
+            if item[:1] == ("name",) and len(item) == 3:
+                self.no_visitor(item[2], item[1])
+            for part in item:
+                self.nobody_visits(part)
+
+    def no_visitor(self, name, line):
+        found = self.top.get(name, " ")
+        if self.side == "server" and found[0] == "shared" and found[2] in PRIVATE:
+            raise NagaError(line, f"every visitor has their own '{name}', and nobody is visiting here. Use it in a func that the page calls.")
 
     def parameters(self, names, body, line):
         """Creates them in order, so the value after a = can only use the ones before it."""
@@ -701,6 +722,10 @@ class Checker:
                 raise NagaError(line, f"a client let can't use '{name}', because the page doesn't have it yet. Use it in func frontend().")
             return
         if item[0] == "shared" and item[2] != self.side:
+            if item[2] == "private" and self.side == "server":
+                return
+            if item[2] == "private":
+                raise NagaError(line, f"'{name}' is only for the backend. To show it on the page, write: private live let {name}")
             fix = "Return it from a func in the backend instead." if self.side == "client" else "Pass the value in instead."
             raise NagaError(line, f"'{name}' belongs to {PLACES[item[2]]}, so {PLACES[self.side]} can't use it. {fix}")
         if item[0] == "fn" and item[2] == "client" and self.side == "server":

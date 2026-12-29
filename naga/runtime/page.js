@@ -158,7 +158,7 @@ function _number_of(x) {
 function _look(x) {
     const met = new Set();
     try {
-        return JSON.stringify([_live_version, _page_lets(), x], (key, value) => {
+        return JSON.stringify([_live_changes, _page_lets(), x], (key, value) => {
             if (_num(value) && !Number.isFinite(value)) return String(value);
             if (_is_set(value)) return ["set", ...value];
             if (typeof value !== "object" && typeof value !== "function" || value === null || Array.isArray(value) || _dict(value)) return value;
@@ -258,7 +258,10 @@ async function _ask_server(name, values) {
     if (_parent !== null) throw new Error("a live block can't call the backend, because it runs again and again. Use a live let instead.");
     const body = JSON.stringify(values.map(x => (x === undefined ? { "naga missing": true } : _sendable(x))));
     try {
-        return await fetch("/call/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        const headers = { "Content-Type": "application/json" };
+        // The server only sends the live values that changed after what this page has
+        if (_source !== null) Object.assign(headers, { "Naga-Page": location.pathname, "Naga-Since": String(_live_version) });
+        return await fetch("/call/" + name, { method: "POST", headers, body });
     } catch {
         _no_server();
     }
@@ -307,26 +310,52 @@ async function* _stream_server(name, values) {
     }
 }
 
-// Live variables. The server sends their values each time one changes, and then every live block runs again
-let _live = {}, _live_version = -1, _blocks = [];
+// Live variables. The server sends the ones that changed, and then every live block runs again
+let _live = {}, _live_version = 0, _live_changes = 0, _source = null, _blocks = [];
+const _known = new Map(); // name -> the version of its value, and the last texts of a big one
 const _live_get = name => _live[name];
 function _freeze(x) {
     if (typeof x === "object" && x !== null) Object.values(Object.freeze(x)).forEach(_freeze); // objects too
     return x;
 }
 async function _use_live(news) {
-    // An older message can arrive after a newer one
-    if (news.version <= _live_version) return;
-    _live_version = news.version;
-    const values = await _receive(news.values);
-    if (news.version !== _live_version) return;
-    _live = _freeze(values);
+    const fresh = [];
+    for (const [name, item] of Object.entries(news.values)) {
+        if (!_known.has(name)) _known.set(name, { version: 0, texts: new Map() });
+        const known = _known.get(name);
+        let text = item.text;
+        if ("from" in item) {
+            // Only the middle of a big value changed. The rest is the same as in an older one
+            const old = known.texts.get(item.from);
+            if (old === undefined && item.version > known.version) return _start_live(0);
+            if (old === undefined) continue;
+            text = old.slice(0, item.start) + text + old.slice(old.length - item.end);
+        }
+        if (text !== undefined) {
+            known.texts.set(item.version, text);
+            if (known.texts.size > 5) known.texts.delete(known.texts.keys().next().value);
+        }
+        if (item.version <= known.version) continue; // an older message can arrive after a newer one
+        known.version = item.version;
+        fresh.push([name, known, item.version, text === undefined ? item.value : JSON.parse(text)]);
+    }
+    _live_version = Math.max(_live_version, news.version);
+    let changed = false;
+    for (const [name, known, version, sent] of fresh) {
+        const value = _freeze(await _receive(sent));
+        if (known.version !== version) continue;
+        _live = { ..._live, [name]: value };
+        changed = true;
+    }
+    if (!changed) return;
+    _live_changes++;
     _touch();
     for (const run of [..._blocks]) await run();
 }
-function _start_live() {
+function _start_live(since = _live_version) {
+    _source?.close();
     return new Promise((resolve, reject) => {
-        const source = new EventSource("/live");
+        const source = (_source = new EventSource(`/live?page=${location.pathname}&since=${since}`));
         source.onmessage = event => _use_live(JSON.parse(event.data)).then(resolve);
         // It connects again by itself, unless the server said no
         source.onerror = () => source.readyState === EventSource.CLOSED && reject(new Error("can't reach the server"));

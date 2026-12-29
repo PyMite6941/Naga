@@ -175,7 +175,12 @@ func command(words []string) error {
 		return err
 	}
 	if first == "js" {
-		fmt.Print(writeJS(tree, app.Versions))
+		for i, page := range tree.pages() {
+			if len(tree.addresses) > 1 {
+				fmt.Printf("%s// The page at %s\n", strings.Repeat("\n", min(i, 1)), tree.addresses[i])
+			}
+			fmt.Print(writeJS(page, app.Versions))
+		}
 		return nil
 	}
 	return app.run(linker, tree, options, rest)
@@ -289,9 +294,16 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	if !isPage {
 		return nil
 	}
-	server := &Server{program: program, calls: map[string]*Func{}, client: app.client(tree, options["--online"] == ""), packages: app.file,
+	server := &Server{program: program, calls: map[string]*Func{}, pages: map[string]*Page{}, live: map[string]*LiveValue{}, packages: app.file,
 		hosts: []string{"127.0.0.1", "localhost"},
-		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree), private: program.private}
+		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), private: program.private}
+	for i, page := range tree.pages() {
+		address := "/"
+		if i < len(tree.addresses) {
+			address = tree.addresses[i]
+		}
+		server.pages[address] = &Page{script: clientFile(address), client: app.client(page, options["--online"] == ""), live: liveNames(page)}
+	}
 	for name := range calledFunctions(tree) {
 		if fn := program.functions[name]; fn != nil {
 			server.calls[name] = fn
