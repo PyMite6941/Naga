@@ -121,7 +121,7 @@ error on line 3: use 'and' instead of '&&'.
 - `f"Age: {age}"` works, and so do the most used formats: `{price:.2f}`, `{big:,}`, `{part:.0%}` and `{name:>10}`.
 - `func add(x, to=[])` makes a new list each time. In Python, all calls share one.
 - Instead of `lambda x: x * 2`, write `x => x * 2`.
-- `max`, `sum`, `sorted`, `enumerate`, `zip` and more [are built in](#13-all-the-built-in-functions). Text, lists and dictionaries have the functions you know, like `.split()`, `.append()` and `.items()`, on the page too.
+- `max`, `sum`, `sorted`, `enumerate`, `zip` and more [are built in](#15-all-the-built-in-functions). Text, lists and dictionaries have the functions you know, like `.split()`, `.append()` and `.items()`, on the page too.
 - Python packages work in the backend: `import python math`. So do the rest of Python's own functions:
 
 ```naga
@@ -263,7 +263,28 @@ func frontend() {
 }
 ```
 
-A variable in the frontend is new for every visitor. One in the backend is shared by all of them, and starts again when the program does. The other part can't see it, so give it back from a func, like `visit` does. Use [files](libraries.md#files) for things that have to last.
+A variable in the frontend is new for every visitor. One in the backend is shared by all of them, and starts again when the program does. The other part can't see it, so give it back from a func, like `visit` does. Use a [database](libraries.md#database) for things that have to last.
+
+### One for each visitor
+
+Write `private` in front, and every visitor has their own. This is how a shopping cart works:
+
+```naga
+func backend() {
+    private live let cart = []
+
+    func add(thing: str) { cart.append(thing) }
+}
+
+func frontend() {
+    button("Add tea", add, "Tea")
+    live { show(f"In your cart: {len(cart)}") }
+}
+```
+
+Open it in two different browsers, and each one has a cart of its own. A visitor is one browser, not a person: it's remembered with a cookie, until it stays away for 24 hours or the program stops. For people who log in, use [accounts](libraries.md#accounts).
+
+`private let` works for things that the page shouldn't show, and `private live let` for things that it should. (`private` alone on a line means [something else](ai.md): then nothing leaves your computer.)
 
 ## 9. Live variables
 
@@ -297,6 +318,8 @@ func frontend() {
 
 Everyone who opens the page can read the live variables that the page uses, so keep secrets in a normal `let`. Put boxes from `input` outside `live { }`, or they're emptied each time it's drawn.
 
+Only what changed is sent. If someone adds one message to a chat with 5,000 of them, every page gets that one message, and not the whole list again.
+
 ### One value at a time
 
 `yield` gives back a value and then goes on, so the page can use each one as soon as it's there:
@@ -321,7 +344,39 @@ func frontend() {
 
 A function with `yield` only works in a `for` loop. When the loop stops early, or the visitor leaves, the function stops too. `show` gives back the line it made, so you can change its text later.
 
-## 10. Classes
+## 10. More pages
+
+Give `frontend` an address, and it's another page:
+
+```naga
+func backend() {
+    live let visits = 0
+
+    func visit() { visits += 1 }
+}
+
+func frontend() {
+    visit()
+    <h1>Home</h1>
+    <a href="/about">About us</a>
+}
+
+func frontend("/about") {
+    <h1>About us</h1>
+    live { show(f"Our home page was opened {visits} times") }
+    <a href="/">Home</a>
+}
+```
+
+- `func frontend()` without an address is the first page, `/`. Every program with pages needs that one.
+- **Every address is one page.** Two pages with `"/about"` is a mistake, and Naga shows you where the other one is.
+- An address has small letters, digits, `-` and `_`, like `"/shop/new-books"`. If someone types `/About` or `/about/`, they still get to `/about`.
+- All pages share one backend. Each page has its own names, so both can have a func called `draw`. Something for every page goes outside the parts, like `client func menu() { }`.
+- Going to another page starts that page from the beginning. So what has to stay, like a cart, goes in the backend.
+
+[shop.naga](https://github.com/PyMite6941/Naga/blob/main/examples/shop.naga) has two pages and a cart.
+
+## 11. Classes
 
 ```naga
 class Cat {
@@ -340,7 +395,7 @@ func frontend() {
 
 [Objects](objects.md) has the rest: `init`, `extends`, objects that go to the server and back, and objects that draw themselves.
 
-## 11. When things go wrong
+## 12. When things go wrong
 
 ```naga
 func backend() {
@@ -365,7 +420,27 @@ When nothing catches a mistake, Naga shows the line, what was in the variables a
 
 `n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list`, `dict` and `set`, and you can leave them out.
 
-## 12. Try things in the shell
+## 13. Test your code
+
+A test says what should be true. Write it next to your code, and run all of them with `naga test`:
+
+```naga
+func price(amount, each) {
+    if amount >= 10 { return amount * each * 0.9 }
+    return amount * each
+}
+
+print(price(3, 2))
+
+test "10 or more is cheaper" {
+    assert price(3, 2) == 6
+    assert price(10, 2) == 18
+}
+```
+
+`assert` does nothing if it's true. If it isn't, it shows you both sides. [Test, watch and your editor](tools.md) has more.
+
+## 14. Try things in the shell
 
 Type `naga` on its own:
 
@@ -380,7 +455,7 @@ naga> double(21)
 
 It's for the backend, because there's no page. `help` shows what it can do.
 
-## 13. All the built-in functions
+## 15. All the built-in functions
 
 | Name | Where | Does |
 |---|---|---|
@@ -407,7 +482,7 @@ It's for the backend, because there's no page. `help` shows what it can do.
 
 You can still use the last eight rows as names of your own, like `let sum = 0`.
 
-## 14. Give it to someone
+## 16. Give it to someone
 
 ```
 naga build hello.naga
@@ -417,10 +492,11 @@ This makes one file in the `build` folder, with everything in it. Whoever gets i
 
 ## Next
 
+- [Test, watch and your editor](tools.md): make changes quicker, and find mistakes sooner
 - [Tags and colours](tags.md): HTML inside Naga
 - [Data science](data.md) with pandas and matplotlib
 - [Build an app](ui.md) with tables, charts and tabs
-- [Libraries](libraries.md): AI, accounts, files and internet
+- [Libraries](libraries.md): AI, accounts, a database, files and internet
 - [Packages](packages.md): everything on PyPI and npm
 - [Convert](convert.md) your old Python and JavaScript
 - [Go online](online.md)

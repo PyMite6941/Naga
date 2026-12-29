@@ -53,7 +53,9 @@ func frontend() {
 ```
 
 - [ ] **AI is behind a log in**, or strangers can spend your money.
-- [ ] **`.env`, `accounts.json` and your data files aren't in the repo.** Add them to `.gitignore`.
+- [ ] **A cart or a choice can be in a `private let`, but a secret can't.** That variable belongs to a browser, not to someone who logged in. Use `accounts.who` to know who it is.
+- [ ] **`.env`, `accounts.json`, `*.table`, `*.saved.json` and your data files aren't in the repo.** Add them to `.gitignore`. A folder from `naga new` already has most of them there.
+- [ ] **It runs with `naga app.naga`, not with `naga watch`.** Watching is for while you're making it.
 - [ ] **You have a copy of your data.** Some hosting companies delete files each time the program restarts.
 
 ## What Naga does for you
@@ -63,5 +65,6 @@ func frontend() {
 - Slow visitors are cut off after 30 seconds.
 - Text is always shown as text, so nobody can put code in your page through a message.
 - Requests from other websites are refused.
+- If you use `private let`, visitors get one cookie with a random number. JavaScript can't read it, it's only sent over HTTPS, and it's gone after a day. It isn't used to follow anyone. Without a `private let`, there's no cookie.
 
 Naga is young, and nobody outside the project has checked its security yet. Don't use it for anything where a mistake would really hurt someone.

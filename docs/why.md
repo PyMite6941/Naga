@@ -124,7 +124,9 @@ A library could make some of that shorter. But you'd still have two languages, a
 | checking what visitors send | the type: `name: str` |
 | sending errors back, and showing them | `fail("...")` and `catch` |
 | a connection for live updates | `live let` and `live { }` |
-| saving to a file or database, for small apps | `saved let` |
+| saving to a file or database, for small apps | `saved let`, or `database.table("notes")` |
+| cookies and sessions, to give each visitor their own cart | `private let` |
+| a list of addresses with a file for each page | `func frontend("/about") { }` |
 | turning objects into JSON and back | send the object. It still has its functions |
 | starting two programs, and allowing them to talk (CORS) | `naga app.naga` |
 
