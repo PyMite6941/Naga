@@ -213,7 +213,7 @@ class Checker:
         self.scopes = [{}]
         self.parameters(parameters, body, line)
         self.yields = yields(body)
-        if self.yields and self.side == "server" and (item[3] in START or item[3].startswith("every.")):
+        if self.yields and self.side == "server" and (item[3] in START or item[3].startswith(("every.", "test."))):
             raise NagaError(line, "nothing is waiting for the values here, so it can't use yield.")
         self.block(body)
         self.yields = False

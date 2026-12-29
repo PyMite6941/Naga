@@ -32,8 +32,11 @@ server func table(name: str) {
 
 server func _is_name(name) { return re.fullmatch("[A-Za-z0-9_-]{1,100}", name) != null }
 
+# A test gets empty tables, so it never touches the real ones
+server func _file(name) { return name + ".table" }
+
 server func _open(name) {
-    let path = name + ".table"
+    let path = _file(name)
     let result = Table(name, path, {}, 1)
     if not files.exists(path) { return result }
     let text = files.read(path)

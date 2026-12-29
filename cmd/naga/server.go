@@ -53,6 +53,7 @@ type Server struct {
 	online   bool
 	title    string
 	private  bool
+	watch    string // different each time naga watch starts the program, or nothing
 
 	busy        atomic.Int32
 	lock        sync.Mutex
@@ -342,6 +343,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) file(path string) (kind string, contents []byte) {
 	if at := s.pages[path]; at != nil {
 		text := strings.Replace(page, "/client.js", "/"+at.script, 1)
+		if s.watch != "" {
+			text = strings.Replace(text, "</html>", `<script type="module" src="/watch.js"></script>`+"\n</html>", 1)
+		}
 		text = strings.Replace(text, "<title>Naga<", "<title>"+html.EscapeString(s.title)+"<", 1)
 		if s.private {
 			// Some browsers send what you type to their maker, to suggest words
@@ -351,6 +355,9 @@ func (s *Server) file(path string) (kind string, contents []byte) {
 	}
 	if path == "/icon.svg" {
 		return "image/svg+xml", []byte(own("runtime/icon.svg"))
+	}
+	if path == "/watch.js" && s.watch != "" {
+		return "text/javascript", []byte(watchScript)
 	}
 	for _, page := range s.pages {
 		if path == "/"+page.script {
@@ -375,6 +382,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if problem = s.checkVisitor(r); problem == nil {
 		switch r.Method {
 		case "GET":
+			if r.URL.Path == "/watch" && s.watch != "" {
+				s.streamWatch(w, r)
+				return
+			}
 			if r.URL.Path == "/live" && s.hasLive() {
 				s.stream(w, r)
 				return

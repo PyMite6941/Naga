@@ -13,6 +13,8 @@ from tests.test_11_native import ROOT, batch, programs
 from tests.test_20_more_everyday import MISTAKES, SAME
 from tests.test_22_pages import MISTAKES as PAGE_MISTAKES
 from tests.test_22_pages import SHOP
+from tests.test_24_tests import MISTAKES as TEST_MISTAKES
+from tests.test_24_tests import TESTED
 
 ROUND = 6000  # programs at a time, because keeping the output of all of them takes gigabytes
 
@@ -20,7 +22,7 @@ ROUND = 6000  # programs at a time, because keeping the output of all of them ta
 def main(seconds=25, seed=1):
     dice = random.Random(seed)
     good = []
-    newer = [text.replace("say(", "show(") for text, _ in SAME] + [text for text, _, _ in [*MISTAKES, *PAGE_MISTAKES]] + [SHOP] * 10
+    newer = [text.replace("say(", "show(") for text, _ in SAME] + [text for text, _, _ in [*MISTAKES, *PAGE_MISTAKES, *TEST_MISTAKES]] + [SHOP, TESTED] * 10
     for text in [*programs(), *newer]:
         try:
             compile_source(text, ROOT / "examples")

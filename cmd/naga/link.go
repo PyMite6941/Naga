@@ -260,7 +260,7 @@ func (l *Linker) link(tree *Tree, prefix, folder string) *Tree {
 			}
 		}
 	}
-	for _, items := range [][]*Item{kept, tree.functions, tree.shared, tree.classes} {
+	for _, items := range [][]*Item{kept, tree.functions, tree.shared, tree.classes, tree.tests} {
 		for _, item := range items {
 			rename.checkNew(item.name, item.line, false)
 		}
@@ -280,6 +280,9 @@ func (l *Linker) link(tree *Tree, prefix, folder string) *Tree {
 	}
 	for _, item := range tree.functions {
 		result.functions = append(result.functions, rename.item(item))
+	}
+	for _, item := range tree.tests {
+		result.tests = append(result.tests, rename.item(item))
 	}
 	for _, item := range tree.shared {
 		result.shared = append(result.shared, rename.item(item))
@@ -400,7 +403,7 @@ func (l *Linker) combine(tree *Tree, native bool) *Tree {
 			visitItem(item)
 		}
 	}
-	result := &Tree{made: tree.made, addresses: tree.addresses}
+	result := &Tree{made: tree.made, addresses: tree.addresses, tests: tree.tests}
 	keep := func(items []*Item, to *[]*Item) {
 		for _, item := range items {
 			if wanted[item.name] {

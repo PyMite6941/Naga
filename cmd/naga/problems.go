@@ -812,7 +812,7 @@ func warnings(tree *Tree) (found []*NagaError) {
 		}
 		stops(body)
 	}
-	for _, item := range tree.functions {
+	for _, item := range append(slices.Clone(tree.functions), tree.tests...) {
 		look(item.body)
 	}
 	for _, item := range tree.classes {

@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -92,6 +93,14 @@ func (th *Thread) place(v Value) string {
 		fail("a private program can't use files on another computer")
 	}
 	return path
+}
+
+// Where Naga keeps a file of its own. A test has a folder for that, so it never touches the real one
+func (th *Thread) kept(name string) Value {
+	if th.program.testing != "" {
+		name = filepath.Join(th.program.testing, name)
+	}
+	return text(name)
 }
 
 func isHere(host string) bool {
@@ -401,6 +410,8 @@ func init() {
 		"accounts._free":    func(th *Thread, a []Value) Value { accounts.Unlock(); return null },
 		"database._hold":    func(th *Thread, a []Value) Value { th.wait(databases.Lock); return null },
 		"database._free":    func(th *Thread, a []Value) Value { databases.Unlock(); return null },
+		"database._file":    func(th *Thread, a []Value) Value { return th.kept(said(a, 0) + ".table") },
+		"accounts._file":    func(th *Thread, a []Value) Value { return th.kept("accounts.json") },
 		"database._is_name": func(th *Thread, a []Value) Value { return truth(tableName().MatchString(said(a, 0))) },
 		"accounts._scramble": func(th *Thread, a []Value) Value {
 			password, salt := said(a, 0), []byte(said(a, 1))

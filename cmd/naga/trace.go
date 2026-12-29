@@ -102,6 +102,8 @@ func (p *Program) position(one call) string {
 	switch what := short(one.fn.name); {
 	case what == "":
 		return name
+	case strings.HasPrefix(one.fn.name, "test."):
+		return name
 	case strings.HasPrefix(one.fn.name, "every."):
 		return name + ", in every"
 	default:
@@ -215,11 +217,13 @@ func brief(v Value, depth int) string {
 }
 
 // How a mistake looks in the terminal. short is for programs that read it
-func shown(err error) string {
+func shown(err error) string { return shownOn(os.Stderr, err) }
+
+func shownOn(out *os.File, err error) string {
 	if one, ok := err.(interface{ show() string }); ok && os.Getenv("NAGA_ERRORS") != "short" {
-		return painted(os.Stderr, one.show())
+		return painted(out, one.show())
 	}
-	return painted(os.Stderr, err.Error())
+	return painted(out, err.Error())
 }
 
 // Prints what went wrong while the program goes on

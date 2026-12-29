@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -32,6 +33,8 @@ type App struct {
 	pythonStart int64
 	folder      string // where .env and naga_env are
 	built       bool
+	testing     bool   // are the tests part of the program?
+	key         string // where it is in the folder, when it's a file of another program
 }
 
 func webFolder(folder string) string { return filepath.Join(folder, "naga_env", "web") }
@@ -60,13 +63,16 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 	problem := guard(func() {
 		linker = newLinker(app.folder, app.Name)
 		linker.name = app.Name
+		if app.key != "" {
+			linker.program = app.key
+		}
 		if app.built {
 			linker.packed = app.Libraries
 			if linker.packed == nil {
 				linker.packed = map[string]string{}
 			}
 		}
-		own := linker.link(parse(app.Source, false), "", "")
+		own := linker.link(parse(app.Source, false), "", pathpkg.Dir(app.key))
 		found := guard(func() { linker.checkPages(own) })
 		if problems := linker.problems; len(problems) > 0 {
 			if more, wrong := found.(*NagaError); wrong {
@@ -77,6 +83,9 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 		} else if found != nil {
 			panic(found)
 		}
+		if app.testing {
+			own = own.withTests()
+		}
 		tree = linker.combine(own, true)
 	})
 	if found, wrong := problem.(*NagaError); wrong {
@@ -85,11 +94,23 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 	return
 }
 
+// A program with its tests as normal functions
+func (t *Tree) withTests() *Tree {
+	with := *t
+	with.functions = append(slices.Clone(t.functions), t.tests...)
+	return &with
+}
+
 // Every page is a program of its own with the same backend. That's how two pages can use the same names
 func (l *Linker) checkPages(tree *Tree) {
 	var problems []*NagaError
-	for _, page := range tree.pages() {
-		found, wrong := guard(func() { check(l.combine(page, false), true) }).(*NagaError)
+	pages := tree.pages()
+	if len(tree.tests) > 0 {
+		pages = append(pages, pages[0].withTests())
+	}
+	for i, page := range pages {
+		onlyTests := i == len(pages)-1 && len(tree.tests) > 0
+		found, wrong := guard(func() { check(l.combine(page, false), !onlyTests) }).(*NagaError)
 		if !wrong {
 			continue
 		}
