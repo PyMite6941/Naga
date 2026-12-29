@@ -775,6 +775,9 @@ func warnings(tree *Tree) (found []*NagaError) {
 			if n.kind == nIf || n.kind == nTry {
 				stops(n.other)
 			}
+			if n.kind == nTry && n.c != nil {
+				stops(n.c.items)
+			}
 		}
 	}
 	look := func(body []*Node) {

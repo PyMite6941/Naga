@@ -58,9 +58,12 @@ def statement(item, depth):
     if kind == "comment":
         return [f"{space}# {item[2]}".rstrip()]
     if kind == "try":
-        name = f" {item[3]}" if item[3] else ""
-        middle = f"{space}}} catch{name} {{"
-        return [f"{space}try {{", *block(item[2], depth + 1), middle, *block(item[4], depth + 1), space + "}"]
+        lines = [f"{space}try {{", *block(item[2], depth + 1)]
+        if item[4] is not None:
+            lines += [f"{space}}} catch{' ' + item[3] if item[3] else ''} {{", *block(item[4], depth + 1)]
+        if item[5] is not None:
+            lines += [f"{space}}} finally {{", *block(item[5], depth + 1)]
+        return [*lines, space + "}"]
     if kind == "let":
         return [f"{space}let {item[2]} = {expr(item[3])}"]
     if kind == "return":

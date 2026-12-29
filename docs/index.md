@@ -72,7 +72,7 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 - **Data science.** [pandas, numpy and matplotlib](data.md) on the server, and their tables and pictures on the page.
 - **Apps with a window.** `naga build` makes [one file that opens as its own window](windows.md): JavaScript draws it, and Python works behind it.
 - **[Private AI apps](ai.md).** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours.
-- **Live variables.** Change a [`live let`](learn.md#8-live-variables) on the server, and every open page shows it by itself.
+- **Live variables.** Change a [`live let`](learn.md#9-live-variables) on the server, and every open page shows it by itself.
 - **Both worlds of packages.** [PyPI and npm](packages.md) in the same file, in one environment folder.
 - **Libraries with both halves.** One import can bring its page part and its server part. [AI, accounts, files, internet and more](libraries.md) come with Naga.
 - **One answer everywhere.** Python and JavaScript disagree about `[]`, `-1 % 5` and more. Naga gives the same answer on the page and on the server.

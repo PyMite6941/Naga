@@ -39,6 +39,9 @@ def f(xs):
     ("items", "def f(d):\n    out = []\n    for k, v in d.items():\n        out.append(k * v)\n    return out", [{"a": 2, "b": 3}]),
     ("enumerate and zip", "def f(xs):\n    return [i * x for i, x in enumerate(xs)] + [a - b for a, b in zip(xs, xs[1:])]", [[5, 3, 1]]),
     ("sum of a generator", "def f(xs):\n    return sum(x * x for x in xs) + max(xs)", [[1, 2, 3]]),
+    ("finally", "def f(x):\n    out = []\n    for i in range(3):\n        try:\n            if i == x: continue\n            if i == 2: return out\n            out.append(1 // i)\n"
+     "        except ZeroDivisionError:\n            out.append('zero')\n        finally:\n            made = i * 10\n            out.append(made)\n", [1]),
+    ("only finally", "def f(x):\n    out = [x]\n    try:\n        out.append(2)\n    finally:\n        out.append(3)\n    return out", [1]),
     ("choose", "def f(x):\n    return 'yes' if x else 'no'", [[]]),
     ("only one side runs", "def f(xs):\n    return xs[0] if xs else None", [[]]),
     ("choose inside and", "def f(xs):\n    return len(xs) > 0 and (xs[0] if xs[0] > 1 else -1)", [[]]),
@@ -146,6 +149,8 @@ function f(xs) {
     return out
 }""", [[1, 2, "a", 9, 7]]),
     ("return in switch", "function f(x) { switch (x) { case 1: return 'one'; default: return 'many' } }", [1]),
+    ("finally", "function f(x) { const out = []; for (const i of [0, 1, 2]) { try { if (i === x) continue; if (i === 2) throw new Error('two'); out.push(i) } "
+     "catch (e) { out.push('oops') } finally { const n = i * 2; out.push(n) } } try { return out } finally { out.push('end') } }", [1]),
     ("for in", "function f(o) { const out = []; for (const k in o) out.push(k); return out }", [{"b": 1, "a": 2}]),
     ("browser functions", "function f(x) { return [Math.max(1, x), Math.floor(2.7), JSON.stringify({a: [x]}), parseInt('12px'), x ** 2, Object.keys({q: 1}), +'3'] }", [5]),
     ("new", "function f() { const m = new Map(); m.set('a', 1); return [m.get('a'), new Date(0).toISOString()] }", []),
@@ -226,12 +231,12 @@ def test_callbacks_that_run_later():
     "kind, source, line, hint",
     [
         (".py", "x = 1\nclass A: pass", 2, "classes"),
-        (".py", "def f():\n    try: pass\n    finally: pass", 2, "finally"),
+        (".py", "def f():\n    try: pass\n    finally: return 1", 3, "inside finally"),
         (".py", "try: a = 1\nexcept ValueError: a = 2\nexcept KeyError: a = 3", 1, "single except"),
         (".py", "try: a = 1\nexcept OSError as e:\n    print(e.errno)", 3, "only the text"),
         (".py", "def f():\n    raise SystemExit(1)", 2, "sys.exit"),
         (".py", "raise 2", 1, "only raise"),
-        (".js", "try { f() } finally { g() }", 1, "finally"),
+        (".js", "function f() { try { g() } finally { return 1 } }", 1, "inside finally"),
         (".js", "try { f() } catch (e) { g(e.stack) }", 1, "only the message"),
         (".js", "throw 5", 1, "only throw"),
         (".py", "def f(*a): pass", 1, "*args"),

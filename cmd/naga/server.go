@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,8 +159,18 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) ([]byte, *refusal)
 		return nil, &refusal{400, "that isn't JSON"}
 	}
 	values, ok := given.p.(*List)
-	if !ok || len(values.items) != fn.parameters {
-		return nil, &refusal{400, fmt.Sprintf("this function needs %d values", fn.parameters)}
+	if !ok || len(values.items) < fn.least || len(values.items) > fn.parameters {
+		return nil, &refusal{400, "this function needs " + amounts(fn.least, fn.parameters, "value")}
+	}
+	if marked := bytes.Contains(body, []byte(`"naga `)); marked {
+		for i, x := range values.items {
+			if box, is := x.p.(*Dict); is && len(box.keys) == 1 && box.keys[0] == missingMark && box.values[0] == yes {
+				if i < fn.least {
+					return nil, &refusal{400, "this function needs that value"}
+				}
+				values.items[i] = missing
+			}
+		}
 	}
 	if s.program.streams[fn.name] {
 		s.streamCall(w, r, fn, values.items)

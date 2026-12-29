@@ -10,6 +10,7 @@ from pathlib import Path
 from naga.compile import compile_source
 from naga.errors import NagaError
 from tests.test_11_native import ROOT, batch, programs
+from tests.test_20_more_everyday import MISTAKES, SAME
 
 
 ROUND = 6000  # programs at a time, because keeping the output of all of them takes gigabytes
@@ -18,7 +19,8 @@ ROUND = 6000  # programs at a time, because keeping the output of all of them ta
 def main(seconds=25, seed=1):
     dice = random.Random(seed)
     good = []
-    for text in programs():
+    newer = [text.replace("say(", "show(") for text, _ in SAME] + [text for text, _, _ in MISTAKES]
+    for text in [*programs(), *newer]:
         try:
             compile_source(text, ROOT / "examples")
             good.append(re.findall(r"\w+|\s+|.", text, re.S))

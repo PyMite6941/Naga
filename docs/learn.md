@@ -56,7 +56,7 @@ func frontend() {
 
 You don't write routes, `fetch`, JSON or `await`. A backend func also works as a value, so `button("Roll", roll, 6)` runs it on the server at each click.
 
-Each part has its own names, so both can have a `total`. The frontend only sees the backend's funcs and its [live variables](#8-live-variables).
+Each part has its own names, so both can have a `total`. The frontend only sees the backend's funcs and its [live variables](#9-live-variables).
 
 What happens when:
 
@@ -82,6 +82,11 @@ A program with only one part is fine too. Only a `frontend` is a page, and only 
 | Equal | `==` | `===` | `==` |
 | True, false, nothing | `True` `False` `None` | `true` `false` `null` | `true` `false` `null` |
 | One or the other | `1 if x else 2` | `x ? 1 : 2` | `1 if x else 2` |
+| A value if you leave it out | `def f(a, b=1):` | `function f(a, b = 1) {` | `func f(a, b=1) {` |
+| Give a value by name | `f(1, b=2)` | | `f(1, b=2)` |
+| A small function | `lambda x: x * 2` | `x => x * 2` | `x => x * 2` |
+| Two digits | `f"{x:.2f}"` | `x.toFixed(2)` | `f"{x:.2f}"` |
+| Pick from many | `match x:` `case 1:` | `switch (x) {` `case 1:` | `match x {` `case 1 { }` |
 | Change every item | `[x * 2 for x in xs]` | `xs.map(x => x * 2)` | `[x * 2 for x in xs]` |
 | Keep some items | `[x for x in xs if x > 1]` | `xs.filter(x => x > 1)` | `[x for x in xs if x > 1]` |
 | Keys and values | `for k, v in d.items():` | `for (const [k, v] of Object.entries(d)) {` | `for k, v in d.items() {` |
@@ -93,8 +98,12 @@ A program with only one part is fine too. Only a `frontend` is a page, and only 
 | Part of a list | `xs[1:3]` | `xs.slice(1, 3)` | `xs[1:3]` |
 | Is it in there? | `x in xs` | `xs.includes(x)` | `x in xs` |
 | Dictionary | `{"a": 1}` | `{a: 1}` | `{"a": 1}` |
+| A variable as the key | `{key: 1}` | `{[key]: 1}` | `{key: 1}` |
+| Set | `{1, 2}` | `new Set([1, 2])` | `{1, 2}` |
+| To the power of | `2 ** 8` | `2 ** 8` | `2 ** 8` |
 | Read from it | `d["a"]` | `d.a` | `d["a"]` |
 | Divide and round down | `7 // 2` | `Math.floor(7 / 2)` | `7 // 2` |
+| Sort by something | `sorted(xs, key=age)` | `xs.sort((a, b) => a.age - b.age)` | `sorted(xs, key=age)` |
 | Catch an error | `try:` `except Exception as e:` | `try {` `} catch (e) {` | `try {` `} catch e {` |
 | Make an error | `raise ValueError("no")` | `throw new Error("no")` | `fail("no")` |
 | Comment | `# hi` | `// hi` | `# hi` |
@@ -109,8 +118,10 @@ error on line 3: use 'and' instead of '&&'.
 
 - Blocks use `{ }`. Indentation is up to you.
 - New variables need `let`, and they only exist inside their own block.
-- `f"Age: {age}"` works. For fewer digits, write `{round(age, 2)}` instead of `{age:.2f}`.
-- `max`, `sum`, `sorted`, `enumerate`, `zip` and more [are built in](#12-all-the-built-in-functions). Text, lists and dictionaries have the functions you know, like `.split()`, `.append()` and `.items()`, on the page too.
+- `f"Age: {age}"` works, and so do the most used formats: `{price:.2f}`, `{big:,}`, `{part:.0%}` and `{name:>10}`.
+- `func add(x, to=[])` makes a new list each time. In Python, all calls share one.
+- Instead of `lambda x: x * 2`, write `x => x * 2`.
+- `max`, `sum`, `sorted`, `enumerate`, `zip` and more [are built in](#13-all-the-built-in-functions). Text, lists and dictionaries have the functions you know, like `.split()`, `.append()` and `.items()`, on the page too.
 - Python packages work in the backend: `import python math`. So do the rest of Python's own functions:
 
 ```naga
@@ -136,6 +147,7 @@ func frontend() {
   - `==` is strict, and compares what's inside lists and dictionaries
   - `"a" + 1` is an error. Use `str(1)`
   - `xs[99]` is an error, not `undefined`
+  - `{name: 1}` uses what's *in* `name` as the key. For a key called name, write `{"name": 1}`
 - Lists and text have Python's functions: `.append(x)`, `.upper()`, `len(xs)`. `.sort()` puts numbers in order of size.
 - No `async` or `await`. Naga always waits for you.
 - npm packages work in the frontend: `import js "canvas-confetti" as confetti`. So do the browser's own functions:
@@ -149,7 +161,61 @@ func frontend() {
 }
 ```
 
-## 6. Buttons and boxes
+## 6. Funcs that are nice to call
+
+An input with a value after `=` can be left out. Values can also be given by name, in any order:
+
+```naga
+func greet(name, word="Hello", loud=false) {
+    let text = f"{word} {name}!"
+    return text.upper() if loud else text
+}
+
+print(greet("Ana"))
+print(greet("Bo", loud=true))
+print(greet(word="Bye", name="Cy"))
+```
+
+`x => x * 2` is a small func without a name. It takes `x` and gives back `x * 2`. That's handy when something wants a func:
+
+```naga
+let people = [{"name": "Ana", "age": 31}, {"name": "Bo", "age": 7}]
+
+let youngest = min(people, key=p => p["age"])
+print(youngest["name"])
+
+for p in sorted(people, key=p => p["age"], reverse=true) {
+    print(f"{p['name']:<8}{p['age']:>3}")
+}
+```
+
+`key` says what to sort by: here, the age of each person. In the last line, `:<8` fills up the name to 8 characters, and `:>3` puts the age on the right of 3.
+
+### match, and always tidying up
+
+`match` picks one of many. `finally` runs at the end, whether it worked or not:
+
+```naga
+func kind(day) {
+    match day {
+        case "sat", "sun" { return "weekend" }
+        case "fri" { return "almost" }
+        else { return "work" }
+    }
+}
+
+try {
+    print(kind("sun"))
+} catch problem {
+    print("Oh no: " + problem)
+} finally {
+    print("done")
+}
+```
+
+There's no `break` at the end of a case, because only one case runs.
+
+## 7. Buttons and boxes
 
 ```naga
 func frontend() {
@@ -178,7 +244,7 @@ func frontend() {
 
 [Tags and colours](tags.md) has the rest.
 
-## 7. Variables that funcs share
+## 8. Variables that funcs share
 
 A `let` directly in `backend` or `frontend` can be used by every func in that part.
 
@@ -199,7 +265,7 @@ func frontend() {
 
 A variable in the frontend is new for every visitor. One in the backend is shared by all of them, and starts again when the program does. The other part can't see it, so give it back from a func, like `visit` does. Use [files](libraries.md#files) for things that have to last.
 
-## 8. Live variables
+## 9. Live variables
 
 This is something neither Python nor JavaScript has. A `live let` is kept on the server, and every open page sees it change by itself:
 
@@ -255,7 +321,7 @@ func frontend() {
 
 A function with `yield` only works in a `for` loop. When the loop stops early, or the visitor leaves, the function stops too. `show` gives back the line it made, so you can change its text later.
 
-## 9. Classes
+## 10. Classes
 
 ```naga
 class Cat {
@@ -274,7 +340,7 @@ func frontend() {
 
 [Objects](objects.md) has the rest: `init`, `extends`, objects that go to the server and back, and objects that draw themselves.
 
-## 10. When things go wrong
+## 11. When things go wrong
 
 ```naga
 func backend() {
@@ -297,9 +363,9 @@ func frontend() {
 
 When nothing catches a mistake, Naga shows the line, what was in the variables and how the program got there. `naga check` finds many mistakes before you run anything. [Errors](errors.md) has more.
 
-`n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list` and `dict`, and you can leave them out.
+`n: num` is a **type**. Anything else gives an error. The types are `num`, `str`, `bool`, `list`, `dict` and `set`, and you can leave them out.
 
-## 11. Try things in the shell
+## 12. Try things in the shell
 
 Type `naga` on its own:
 
@@ -314,7 +380,7 @@ naga> double(21)
 
 It's for the backend, because there's no page. `help` shows what it can do.
 
-## 12. All the built-in functions
+## 13. All the built-in functions
 
 | Name | Where | Does |
 |---|---|---|
@@ -332,15 +398,16 @@ It's for the backend, because there's no page. `help` shows what it can do.
 | `push(list, x)` | both | adds to the end of a list |
 | `int(x)`, `float(x)` | both | text to a number. `int` also cuts off the part behind the point |
 | `round(x)`, `round(x, digits)`, `abs(x)` | both | like in Python, so `round(2.5)` is 2 and `round(1234, -2)` is 1200 |
-| `max(list)`, `min(list)`, `max(a, b)` | both | the biggest or smallest |
+| `max(list)`, `min(list)`, `max(a, b)` | both | the biggest or smallest. `max(people, key=age)` asks the func `age` about each one |
 | `sum(list)` | both | adds numbers |
-| `sorted(x)`, `reversed(x)`, `list(x)` | both | a new list |
+| `sorted(x)`, `reversed(x)`, `list(x)` | both | a new list. `sorted(x, key=func, reverse=true)` sorts by what the func gives back |
+| `set(x)` | both | a set: every value once. `set()` is an empty one |
 | `enumerate(x)`, `zip(a, b)` | both | pairs for a loop: `for i, name in enumerate(names) { }` |
 | `any(list)`, `all(list)` | both | is one of them true, are all of them? |
 
-You can still use the last seven rows as names of your own, like `let sum = 0`.
+You can still use the last eight rows as names of your own, like `let sum = 0`.
 
-## 13. Give it to someone
+## 14. Give it to someone
 
 ```
 naga build hello.naga

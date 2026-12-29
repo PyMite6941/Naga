@@ -251,6 +251,18 @@ func (k *packer) add(out []byte, v Value) []byte {
 			out = append(out, ']')
 		}
 		return append(out, "]]"...)
+	case *Set:
+		out, first := open('s', x)
+		if !first {
+			return out
+		}
+		for i, item := range x.items {
+			if i > 0 {
+				out = append(out, ',')
+			}
+			out = k.add(out, item)
+		}
+		return append(out, "]]"...)
 	case *PyObject:
 		out = append(strconv.AppendInt(append(out, `["o",`...), int64(x.id), 10), ']')
 		return out
@@ -296,6 +308,12 @@ func (k *packer) unpack(x any) Value {
 			return list(k.items(x[2].([]any)))
 		case "d":
 			return Value{p: k.dictionary(x[2].([]any))}
+		case "s":
+			result := &Set{}
+			for _, x := range k.items(x[2].([]any)) {
+				result.add(x)
+			}
+			return Value{p: result}
 		}
 	}
 	return null
@@ -365,6 +383,11 @@ func (th *Thread) python(op, name string, a ...Value) Value {
 				box.items = k.items(contents)
 			case *Dict:
 				*box = *k.dictionary(contents)
+			case *Set:
+				*box = Set{}
+				for _, x := range k.items(contents) {
+					box.add(x)
+				}
 			}
 		}
 		runtime.KeepAlive(a)

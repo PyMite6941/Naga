@@ -76,6 +76,14 @@ func packageName(pkg string) string {
 
 func packageFile(name string) string { return strings.ReplaceAll(name, "/", "__") + ".js" }
 
+// How many values it takes: 2, or 1, 2 for one or two
+func (item *Item) amount() string {
+	if least := item.least(); least != len(item.parameters) {
+		return fmt.Sprintf("%d, %d", least, len(item.parameters))
+	}
+	return strconv.Itoa(len(item.parameters))
+}
+
 type jsWriter struct {
 	servers   map[string]*Item
 	classes   map[string]*Item
@@ -329,12 +337,20 @@ func (w *jsWriter) statement(n *Node, space string) {
 	case nTry:
 		w.line(space, "try {")
 		w.block(n.items, deeper)
-		w.line(space, "} catch (_error) {")
-		if n.text != "" {
-			w.line(space, "    let ", mangle(n.text), " = _message(_error);")
+		if n.yes {
+			w.line(space, "} catch (_error) {")
+			if n.text != "" {
+				w.line(space, "    let ", mangle(n.text), " = _message(_error);")
+			}
+			w.block(n.other, deeper)
 		}
-		w.block(n.other, deeper)
+		if n.c != nil {
+			w.line(space, "} finally {")
+			w.block(n.c.items, deeper)
+		}
 		w.line(space, "}")
+	case nDefault:
+		w.line(space, "if (", mangle(n.text), " === undefined) ", mangle(n.text), " = ", w.expr(n.a), ";")
 	case nType:
 		w.line(space, "_need_type(", mangle(n.text), `, "`, n.typ, `", "`, strings.TrimSuffix(n.text, "."), `");`)
 	case nExpr:
@@ -383,7 +399,7 @@ func (w *jsWriter) all(items []*Node) string {
 
 var helperNames = map[string]string{
 	"//": "_floor", "in": "_has", "+=": "_grow", "+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "%": "_mod",
-	"==": "_eq", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
+	"**": "_pow", "==": "_eq", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
 }
 
 func (w *jsWriter) expr(n *Node) string {
@@ -397,20 +413,28 @@ func (w *jsWriter) expr(n *Node) string {
 			return "_live_get(" + quoteJS(n.text) + ")"
 		}
 		if item := w.servers[n.text]; item != nil {
-			return fmt.Sprintf("_backend(%s, %d)", quoteJS(n.text), len(item.parameters))
+			return "_backend(" + quoteJS(n.text) + ", " + item.amount() + ")"
 		}
 		return mangle(n.text)
 	case nBool:
 		return strconv.FormatBool(n.yes)
 	case nNull:
 		return "null"
+	case nMissing:
+		return "undefined"
+	case nSmall:
+		return w.small(n)
 	case nList:
 		return "[" + w.all(n.items) + "]"
 	case nDict:
 		// [key] keeps "__proto__" an ordinary key
 		pairs := make([]string, len(n.items))
 		for i, value := range n.items {
-			pairs[i] = "[" + quoteJS(n.keys[i]) + "]: " + w.expr(value)
+			key := quoteJS(n.keys[i])
+			if n.other[i] != nil {
+				key = "_key(" + w.expr(n.other[i]) + ")"
+			}
+			pairs[i] = "[" + key + "]: " + w.expr(value)
 		}
 		return "{" + strings.Join(pairs, ", ") + "}"
 	case nNot:
@@ -455,6 +479,15 @@ func (w *jsWriter) expr(n *Node) string {
 	case nAttr:
 		return "_attr(" + w.expr(n.a) + ", " + quoteJS(n.text) + ")"
 	case nCall:
+		if last := len(n.items) - 1; last >= 0 && n.items[last].kind == nNamed {
+			at := slices.IndexFunc(n.items, func(part *Node) bool { return part.kind == nNamed })
+			plain := w.all(n.items[:at])
+			named := make([]string, 0, len(n.items)-at)
+			for _, part := range n.items[at:] {
+				named = append(named, "["+quoteJS(part.text)+"]: "+w.expr(part.a))
+			}
+			return "(await _run_named(" + w.expr(n.a.a) + ", " + quoteJS(n.a.text) + ", [" + plain + "], {" + strings.Join(named, ", ") + "}))"
+		}
 		arguments := w.all(n.items)
 		if n.a.kind == nAttr {
 			if n.a.a.kind == nName && n.a.a.text == "super" {
@@ -464,7 +497,14 @@ func (w *jsWriter) expr(n *Node) string {
 		}
 		if n.a.kind == nName {
 			if _, found := builtins[n.a.text]; found {
-				return "_" + strings.TrimPrefix(n.a.text, ".") + "(" + arguments + ")"
+				name := "_" + strings.TrimPrefix(n.a.text, ".")
+				if n.a.text == ".set" { // _set is the one for box[key] = value
+					name = "_set_of"
+				}
+				if strings.HasSuffix(name, "_by") { // these call a func, so they wait for it
+					return "(await " + name + "(" + arguments + "))"
+				}
+				return name + "(" + arguments + ")"
 			}
 			if w.classes[n.a.text] != nil {
 				return "(await _new(" + mangle(n.a.text) + ", [" + arguments + "]))"
@@ -490,4 +530,41 @@ func (w *jsWriter) expr(n *Node) string {
 		return "(!_eq(" + w.all([]*Node{n.a, n.b}) + "))"
 	}
 	return helperNames[n.text] + "(" + w.all([]*Node{n.a, n.b}) + ")"
+}
+
+// This runs later, so it can't share its temporaries with the code around it
+func (w *jsWriter) later(n *Node) (inside, text string) {
+	before := w.temporary
+	w.temporary = 0
+	text = w.expr(n)
+	inside = strings.TrimSpace(w.temporaries(""))
+	if inside != "" {
+		inside += " "
+	}
+	w.temporary = before
+	return inside, text
+}
+
+func (w *jsWriter) small(n *Node) string {
+	inside, text := w.later(n.a)
+	if inside != "" {
+		text = "{ " + inside + "return " + text + "; }"
+	} else if strings.HasPrefix(text, "{") {
+		text = "(" + text + ")"
+	}
+	list := func(names string) (string, int) {
+		words := strings.Fields(names)
+		for i, word := range words {
+			words[i] = mangle(word)
+		}
+		return strings.Join(words, ", "), len(words)
+	}
+	names, amount := list(n.text)
+	text = "async (" + names + ") => " + text
+	if n.typ != "" {
+		// The variables around it are remembered as they are now
+		around, _ := list(n.typ)
+		text = "((" + around + ") => " + text + ")(" + around + ")"
+	}
+	return "_small(" + strconv.Itoa(amount) + ", " + text + ")"
 }

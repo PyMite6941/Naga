@@ -41,4 +41,4 @@ Each feature is tested by running a program before and after, and comparing the 
 
 ## What doesn't work yet
 
-Classes, `finally`, `with`, `lambda`, functions inside functions, `yield`, regular expressions written like `/this/`, and unpacking with `...`.
+Classes, `with`, `lambda`, `match` with patterns, functions inside functions, `yield`, regular expressions written like `/this/`, and unpacking with `...`.

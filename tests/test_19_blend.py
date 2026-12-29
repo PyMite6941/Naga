@@ -107,5 +107,5 @@ def test_only_what_the_page_uses_can_be_reached(naga, tmp_path):
         process.kill()
         process.wait()
     server, client = compile_source(USED)
-    assert '"now": (now_, 0)' in server and '"hidden"' not in server
+    assert '"now": (now_, 0, 0)' in server and '"hidden"' not in server
     assert '_backend("add", 2)' in client

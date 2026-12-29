@@ -8,20 +8,24 @@ function _dict(x) {
 }
 
 // Things from npm packages (dates, page elements...) follow their own rules
-const _foreign = x => (typeof x === "object" || typeof x === "function") && x !== null && !Array.isArray(x) && !_dict(x) && !_own(x);
+const _foreign = x => (typeof x === "object" || typeof x === "function") && x !== null && !Array.isArray(x) && !_dict(x) && !_own(x) && !_is_set(x);
+const _is_set = x => x instanceof Set;
 
 // What every class in a Naga program extends
 class _Object {
     static _fields = [];
     static _side = "both";
+    static _inputs = {};
     static async _fill() {}
 }
 const _own = x => x instanceof _Object;
 const _classes = {}; // only the ones whose objects can cross the network
-function _class(made, name, side, fields) {
+// inputs has what each method takes: how many values it needs at least, and their names
+function _class(made, name, side, fields, inputs = {}) {
     made._name = name;
     made._side = side;
     made._fields = [...made._fields, ...fields];
+    made._inputs = { ...made._inputs, ...inputs };
     if (side === "both") _classes[name] = made;
 }
 async function _new(made, values) {
@@ -30,19 +34,58 @@ async function _new(made, values) {
         await made._fill(x, {});
         await x.init(...values);
     } else {
-        await made._fill(x, Object.fromEntries(values.map((value, i) => [made._fields[i], value])));
+        await made._fill(x, Object.fromEntries(values.map((value, i) => [made._fields[i], value]).filter(pair => pair[1] !== undefined)));
     }
     return x;
 }
-function _count(name, given, amount) {
-    if (given.length !== amount) throw new Error(`'${name}' needs ${amount} argument${amount === 1 ? "" : "s"}`);
+const _amount = (least, most, thing) => (least === most ? `${least} ${thing}${least === 1 ? "" : "s"}` : `${least} to ${most} ${thing}s`);
+function _count(name, given, least, most = least) {
+    if (given.length < least || given.length > most) throw new Error(`'${name}' needs ${_amount(least, most, "argument")}`);
+}
+const _called = run => (run._word === undefined ? "this func" : `'${run._word}'`);
+// x => x * 2. A browser often gives a func more than it asked for, so those are left out
+function _small(amount, run) {
+    const checked = async (...given) => {
+        if (given.length < amount) throw new Error(`this func needs ${_amount(amount, amount, "argument")}`);
+        return run(...given.slice(0, amount));
+    };
+    return Object.assign(checked, { _least: amount, _most: amount });
+}
+// dog.say(word="hi")
+function _run_named(box, name, given, named) {
+    const listed = _own(box) && (box.constructor._inputs[name] ?? (typeof box.constructor.prototype[name] === "function" ? [0] : null));
+    if (listed) return _run(box, name, _arrange(name, listed.slice(1), listed[0], given, named));
+    if (!Array.isArray(box) || name !== "sort") throw new Error("values with a name only work for your own funcs, and functions from Python packages");
+    for (const word of Object.keys(named)) if (word !== "key" && word !== "reverse") throw new Error(`'sort' doesn't have '${word}'. It has key and reverse.`);
+    if (given.length > 0) throw new Error("'sort' needs 0 arguments");
+    _changeable(box);
+    return _sorted_by(box, named.key ?? null, named.reverse ?? false).then(sorted => {
+        box.splice(0, box.length, ...sorted);
+        _touch();
+        return null;
+    });
+}
+function _arrange(word, names, least, given, named) {
+    const result = [...given];
+    let last = -1;
+    for (const name of Object.keys(named)) {
+        const i = names.indexOf(name);
+        if (i < 0) throw new Error(`'${word}' doesn't have '${name}'. It has ${names.join(", ") || "no values"}.`);
+        if (i < given.length) throw new Error(`'${name}' already has a value, because the values without a name are used first.`);
+        last = Math.max(last, i);
+    }
+    for (let i = given.length; i <= last; i++) {
+        if (!Object.hasOwn(named, names[i]) && i < least) throw new Error(`'${word}' needs a value for '${names[i]}' too.`);
+        result.push(named[names[i]]);
+    }
+    return result;
 }
 // A method taken from its object still has to know which object it's for
 const _taken = new WeakMap();
 function _method(x, name) {
     if (!_taken.has(x)) _taken.set(x, {});
     const known = _taken.get(x);
-    if (!Object.hasOwn(known, name)) known[name] = Object.assign(x[name].bind(x), { _needs: x[name].length, _word: name });
+    if (!Object.hasOwn(known, name)) known[name] = Object.assign(x[name].bind(x), { _least: x.constructor._inputs[name]?.[0] ?? 0, _most: x[name].length, _word: name });
     return known[name];
 }
 // Private programs check with this that something is their own object, and not a part of the browser
@@ -55,6 +98,7 @@ function _mine(x) {
 function _true(x) {
     if (Array.isArray(x)) return x.length > 0;
     if (_dict(x)) return Object.keys(x).length > 0;
+    if (_is_set(x)) return x.size > 0;
     return Number.isNaN(x) || Boolean(x);
 }
 function _add(a, b) {
@@ -102,6 +146,26 @@ function _floor(a, b) {
     const exact = (a - _mod(a, b)) / b, floor = Math.floor(exact);
     return exact - floor > 0.5 ? floor + 1 : floor;
 }
+function _pow(a, b) {
+    _numbers(a, b, "**");
+    if (a === 0 && b < 0) throw new Error("division by zero");
+    let result = 1;
+    if (Number.isInteger(b)) {
+        // Always in the same order, so Python gets exactly the same answer
+        let base = a;
+        for (let left = Math.abs(b); left > 0; left = Math.floor(left / 2)) {
+            if (left % 2 === 1) result *= base;
+            if (left > 1) base *= base;
+        }
+        if (b < 0) result = 1 / result;
+    } else if (a < 0) {
+        throw new Error("a number below 0 can only have a whole number after **");
+    } else {
+        result = b === 0.5 ? Math.sqrt(a) : a ** b;
+    }
+    if (!Number.isFinite(result)) throw new Error("this number is too big");
+    return result;
+}
 function _neg(a) {
     if (!_num(a)) throw new Error("- needs a number");
     return -a;
@@ -134,6 +198,7 @@ function _eq(a, b) {
         const keys = Object.keys(a);
         return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && _eq(a[key], b[key]));
     }
+    if (_is_set(a) && _is_set(b)) return a.size === b.size && [...a].every(x => b.has(x));
     return a === b;
 }
 
@@ -168,6 +233,7 @@ function _has(x, box) {
         throw new Error("only text can be in a string");
     }
     if (_dict(box)) return _text(x) && Object.hasOwn(box, x);
+    if (_is_set(box)) return box.has(x);
     if (_foreign(box) && typeof box.has === "function") return box.has(x);
     throw new Error("in needs a list, a string or a dictionary");
 }
@@ -214,6 +280,7 @@ function _set_attr(box, name, value) {
 
 function _iter(x) {
     if (_dict(x)) return Object.keys(x);
+    if (_is_set(x)) return [...x]; // so it can change in the loop
     if (x?.[Symbol.iterator]) return x;
     throw new Error("for needs a list, a string or a dictionary");
 }
@@ -229,7 +296,7 @@ function _len(x) {
     if (_text(x)) return Array.from(x).length;
     if (_dict(x)) return Object.keys(x).length;
     if (Array.isArray(x) || _foreign(x) && typeof x.length === "number") return x.length;
-    if (_foreign(x) && typeof x.size === "number") return x.size;
+    if ((_is_set(x) || _foreign(x)) && typeof x.size === "number") return x.size;
     throw new Error("len needs a list, a string or a dictionary");
 }
 function _push(box, x) {
@@ -304,6 +371,25 @@ function _before(a, b) {
 }
 const _in_order = (a, b) => (_before(a, b) ? -1 : _before(b, a) ? 1 : 0);
 const _sorted = x => [..._iter(x)].sort(_in_order);
+// sorted, max and min with key=. The func can be one that waits for the backend, so these wait too
+async function _with_keys(x, key) {
+    const items = [..._iter(x)], result = [];
+    if (key !== null && typeof key !== "function") throw new Error("key needs a func");
+    for (const item of items) result.push([key === null ? item : await key(item), item]);
+    return result;
+}
+async function _sorted_by(x, key, reverse) {
+    const pairs = await _with_keys(x, key), sign = _true(reverse) ? -1 : 1;
+    return pairs.sort((a, b) => sign * _in_order(a[0], b[0])).map(pair => pair[1]);
+}
+async function _best_by(word, x, key, better) {
+    if (!_text(x) && !x?.[Symbol.iterator] && !_dict(x)) throw new Error(word + " needs a list, or more than one value");
+    const pairs = await _with_keys(x, key);
+    if (pairs.length === 0) throw new Error(word + " needs at least one value");
+    return pairs.reduce((best, pair) => (better(pair[0], best[0]) ? pair : best))[1];
+}
+const _max_by = (x, key) => _best_by("max", x, key, (x, best) => _before(best, x));
+const _min_by = (x, key) => _best_by("min", x, key, _before);
 const _reversed = x => [..._iter(x)].reverse();
 function _enumerate(x, start = 0) {
     if (!Number.isInteger(start)) throw new Error("enumerate needs a whole number to start at");
@@ -314,6 +400,16 @@ function _zip(...lists) {
     return Array.from({ length: Math.min(...all.map(x => x.length)) }, (_, i) => all.map(x => x[i]));
 }
 const _list = x => [..._iter(x)];
+function _in_set(x) {
+    if (_num(x) || _text(x) || typeof x === "boolean" || x === null) return x;
+    throw new Error("a set can only have numbers, text, true, false and null in it");
+}
+const _set_of = (x = []) => new Set(Array.from(_iter(x), _in_set));
+function _dict_of(pairs) {
+    const result = {};
+    for (const [key, value] of pairs) Object.defineProperty(result, _key(key), { value, writable: true, enumerable: true, configurable: true });
+    return result;
+}
 const _any = x => [..._iter(x)].some(_true);
 const _all = x => [..._iter(x)].every(_true);
 function _int(x) {
@@ -474,14 +570,27 @@ const _dict_methods = {
     copy: x => Object.fromEntries(Object.entries(x)),
     clear: x => { for (const key of Object.keys(x)) delete x[key]; },
 };
-const _changes = new Set(["append", "extend", "insert", "remove", "pop", "sort", "reverse", "clear", "setdefault", "update"]);
+const _set_methods = {
+    add: (x, item) => { x.add(_in_set(item)); },
+    discard: (x, item) => { x.delete(item); },
+    remove: (x, item) => { if (!x.delete(item)) throw new Error("set.remove(x): x not in set"); },
+    union: (x, more) => _set_of([...x, ..._iter(more)]),
+    intersection: (x, other) => { const both = _set_of(other); return new Set([...x].filter(item => both.has(item))); },
+    difference: (x, other) => { const less = _set_of(other); return new Set([...x].filter(item => !less.has(item))); },
+    issubset: (x, other) => { const all = _set_of(other); return [...x].every(item => all.has(item)); },
+    issuperset: (x, other) => [..._set_of(other)].every(item => x.has(item)),
+    update: (x, more) => { for (const item of _set_of(more)) x.add(item); },
+    copy: x => new Set(x),
+    clear: x => { x.clear(); },
+};
+const _changes = new Set(["add", "discard", "append", "extend", "insert", "remove", "pop", "sort", "reverse", "clear", "setdefault", "update"]);
 // How many values the ones with a choice can get. The others need what they have
 const _amounts = {
     strip: [0, 1], lstrip: [0, 1], rstrip: [0, 1], split: [0, 2], rsplit: [0, 2], center: [1, 2], ljust: [1, 2], rjust: [1, 2],
     replace: [2, 3], get: [1, 2], setdefault: [1, 2],
 };
 function _method_for(box, name) {
-    const all = _text(box) ? _text_methods : Array.isArray(box) ? _list_methods : _dict(box) ? _dict_methods : null;
+    const all = _text(box) ? _text_methods : Array.isArray(box) ? _list_methods : _dict(box) ? _dict_methods : _is_set(box) ? _set_methods : null;
     return all && Object.hasOwn(all, name) ? all[name] : null;
 }
 // JavaScript's list functions that take a func. Naga's funcs can wait for the backend, so these wait for each answer
@@ -531,7 +640,9 @@ function _run(box, name, given) {
         if (Array.isArray(box) && Object.hasOwn(_lists, name) && typeof given[0] === "function") {
             if (name === "sort") _changeable(box);
             const [run, ...more] = given;
-            return _lists[name](box, run._needs === undefined ? run : (...values) => run(...values.slice(0, run._needs)), ...more);
+            // The second value is its place in the list. That shouldn't end up in something with a value of its own
+            const amount = run._least === run._most ? run._most : Math.max(run._least, 1);
+            return _lists[name](box, amount === undefined ? run : (...values) => run(...values.slice(0, name === "reduce" ? run._most : amount)), ...more);
         }
         const answer = box[name](...given);
         if (Array.isArray(box)) _touch();
@@ -552,17 +663,19 @@ function _inside(x, short = false) {
     if (_text(x)) return JSON.stringify(x);
     if (Array.isArray(x)) return "[" + x.map(item => _inside(item, short)).join(", ") + "]";
     if (_dict(x)) return "{" + Object.keys(x).map(key => JSON.stringify(key) + ": " + _inside(x[key], short)).join(", ") + "}";
+    if (_is_set(x)) return x.size === 0 ? "set()" : "{" + [...x].map(item => _inside(item)).join(", ") + "}";
     if (_own(x)) return x.constructor._name + (short ? "" : " " + _inside({ ...x }, true));
     return String(x ?? null);
 }
 
 // Objects cross the network as a dictionary with the name of their class in it
-const _MARK = "naga class";
+const _MARK = "naga class", _SET_MARK = "naga set";
 async function _receive(x) {
     if (Array.isArray(x)) {
         for (let i = 0; i < x.length; i++) x[i] = await _receive(x[i]);
     } else if (_dict(x)) {
         for (const key of Object.keys(x)) if (typeof x[key] === "object") _set(x, key, await _receive(x[key]));
+        if (Array.isArray(x[_SET_MARK]) && Object.keys(x).length === 1) return _set_of(x[_SET_MARK]);
         const made = _text(x[_MARK]) && Object.hasOwn(_classes, x[_MARK]) && _classes[x[_MARK]];
         if (made) {
             const result = new made();
@@ -580,6 +693,7 @@ function _sendable(x) {
     if (_dict(x)) {
         return Object.fromEntries(Object.keys(x).map(key => [key, _sendable(x[key])]));
     }
+    if (_is_set(x)) return { [_SET_MARK]: [...x].map(_sendable) };
     if (_own(x)) {
         const { _name, _side, _fields } = x.constructor;
         if (_side === "both") return { [_MARK]: _name, ...Object.fromEntries(_fields.map(field => [field, _sendable(x[field])])) };
@@ -592,8 +706,38 @@ function _fail(x) {
     throw new Error(_str(x));
 }
 const _message = error => String(error?.message || error);
+const _kind = x =>
+    _num(x) ? "num" : _text(x) ? "str" : typeof x === "boolean" ? "bool" : Array.isArray(x) ? "list"
+        : _dict(x) ? "dict" : _is_set(x) ? "set" : _own(x) ? x.constructor._name : x === null || x === undefined ? "null" : "something else";
 function _need_type(x, kind, name) {
-    const found = _num(x) ? "num" : _text(x) ? "str" : typeof x === "boolean" ? "bool" : Array.isArray(x) ? "list"
-        : _dict(x) ? "dict" : _own(x) ? x.constructor._name : x === null || x === undefined ? "null" : "something else";
+    const found = _kind(x);
     if (found !== kind) throw new Error(`'${name}' has to be a ${kind}, but it got ${found}`);
+}
+
+// f"{x:.2f}". The compiler already made sure that the format is right
+const _FORMAT = /^(?:([^{}])?([<>^]))?(\+)?(0)?([1-9]\d*)?(,)?(?:\.(\d+))?([fd%])?$/u;
+function _format(x, text) {
+    const [, fill = " ", align = _num(x) ? ">" : "<", plus, zero, width = 0, comma, digits = 6, kind] = _FORMAT.exec(text);
+    let result = _str(x);
+    if (_num(x)) {
+        if (kind === "d" && !Number.isInteger(x)) throw new Error(`the format ':${text}' needs a whole number, but it got ${result}`);
+        result = kind === "f" ? _fixed(x, Number(digits)) : kind === "%" ? _fixed(x * 100, Number(digits)) : kind === "d" ? _fixed(x, 0) : _inside(Math.abs(x));
+        if (comma && /^[\d.]+$/.test(result)) result = result.replace(/^\d+/, whole => whole.replace(/\B(?=(\d{3})+$)/g, ","));
+        if (kind === "%") result += "%";
+        const sign = x < 0 && /[1-9I]/.test(result) ? "-" : plus ?? "";
+        result = sign + (zero ? result.padStart(width - sign.length, "0") : result);
+    } else if (plus || zero || comma || kind) {
+        throw new Error(`the format ':${text}' needs a number, but it got ${_kind(x)}`);
+    }
+    const missing = Math.max(width - _size(result), 0), before = align === "<" ? 0 : align === ">" ? missing : Math.floor(missing / 2);
+    return fill.repeat(before) + result + fill.repeat(missing - before);
+}
+// Exactly this many digits. In the middle goes to the even one, like in Python
+function _fixed(x, digits) {
+    x = Math.abs(x);
+    if (!Number.isFinite(x)) return _inside(x);
+    if (x >= 1e21) return BigInt(x) + (digits > 0 ? "." + "0".repeat(digits) : "");
+    const near = x.toFixed(digits), all = x.toFixed(digits + 60);
+    if (!/^50*$/.test(all.slice(all.length - 60)) || Number(near.at(-1)) % 2 === 0) return near;
+    return digits === 0 ? all.slice(0, all.length - 61) : all.slice(0, all.length - 60);
 }

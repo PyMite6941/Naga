@@ -5,7 +5,7 @@ from naga.errors import NagaError
 
 
 class Token:
-    # kind is num, str, name, keyword, symbol or end, and tag, attr, tagend, words or close for a <tag>. line starts at 1
+    # kind is num, str, name, keyword, symbol, format or end, and tag, attr, tagend, words or close for a <tag>. line starts at 1
     # Text with values in it is an open, then every str and { value }, and then a shut
     # For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
     __slots__ = ("kind", "text", "line")
@@ -26,12 +26,12 @@ TOKEN = re.compile(
     r"""
     (?P<space>   [ \t\r]+ | \#[^\n]* )
   | (?P<newline> \n )
-  | (?P<habit>   ===|!==|&&|\|\||\+\+|=>|/\* )
+  | (?P<habit>   ===|!==|&&|\|\||\+\+|/\* )
   | (?P<num>     [0-9]+(?:\.[0-9]+)? )
   | (?P<str>     "(?:[^"\\\n]|\\["'\\nt]|\\\[\\?[^\]\\"'\n]*\])*" | '(?:[^'\\\n]|\\["'\\nt]|\\\[\\?[^\]\\"'\n]*\])*' )
   | (?P<name>    [A-Za-z_][A-Za-z0-9_]* )
   | (?P<tick>    ` )
-  | (?P<symbol>  ==|!=|<=|>=|\+=|-=|\*=|/=|//|[-+*/%<>=(){}\[\],.:] )
+  | (?P<symbol>  =>|\*\*|==|!=|<=|>=|\+=|-=|\*=|/=|//|[-+*/%<>=(){}\[\],.:] )
     """,
     re.VERBOSE,
 )
@@ -43,7 +43,6 @@ JS_HABITS = {
     "&&": "use 'and' instead of '&&'.",
     "||": "use 'or' instead of '||'.",
     "++": "use '+= 1' instead of '++'.",
-    "=>": "Naga has no arrow functions. Make a func, or a list like this: [x * 2 for x in numbers].",
     "/*": "comments start with #.",
 }
 ESCAPES = {"\\'": "'", '\\"': '"', "\\\\": "\\", "\\n": "\n", "\\t": "\t", "\\`": "`", "\\$": "$"}
@@ -61,7 +60,7 @@ def code(source, position, line, tokens, depth):
     """Reads Naga code until the end of the file, or until the } that ends a value in a tag."""
     add = tokens.append
     start = line
-    braces = 0
+    braces = 0  # how many are open: { and also ( and [
     scan = TOKEN.scanner(source, position).match
     while match := scan():
         kind = match.lastgroup
@@ -85,8 +84,6 @@ def code(source, position, line, tokens, depth):
                 text = swap(text, line)
         elif kind == "num":
             if re.match(r"[A-Za-z0-9_]", source[position : position + 1]):
-                if depth and tokens[-1].text in (".", ":") and ":" in (tokens[-1].text, tokens[-2].text):
-                    raise NagaError(line, FORMAT_HELP)
                 raise NagaError(line, f"a name can't start with a digit: '{text}{source[position]}...'")
             if len(text) > MAX_NUMBER_LENGTH:
                 raise NagaError(line, "this number is too long")
@@ -100,10 +97,17 @@ def code(source, position, line, tokens, depth):
             )
             scan = TOKEN.scanner(source, position).match
             continue
-        elif depth and text == "{":
+        elif depth and text == ":" and not braces:
+            # {price:.2f} has a format, up to the }
+            end = FORMAT.match(source, position).end()
+            add(Token("format", source[position:end], line))
+            position = end
+            scan = TOKEN.scanner(source, position).match
+            continue
+        elif depth and text in OPENS:
             braces += 1
-        elif depth and text == "}":
-            braces -= 1
+        elif depth and text in CLOSES:
+            braces -= braces > 0 or text == "}"
             if braces < 0:
                 add(Token(kind, text, line))
                 return position, line
@@ -115,6 +119,8 @@ def code(source, position, line, tokens, depth):
     return position, line
 
 
+OPENS, CLOSES = ("{", "(", "["), ("}", ")", "]")
+FORMAT = re.compile(r"[^}\n]*")
 PLAIN = re.compile(r"""[^"'`\\{}$\n]+""")
 COLOUR = re.compile(r"""\\\[\\?[^\]\\"'\n]*\]""")
 MAX_INSIDE = 40
@@ -166,7 +172,6 @@ def with_values(source, position, line, tokens, depth):
 
 
 BAD_ESCAPE = '{} is not allowed in text. Use \\" \\\\ \\n or \\t.'
-FORMAT_HELP = "a value in text can't have a format after ':'. For fewer digits, write {round(x, 2)}."
 COLOUR_HELP = "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\."
 
 LETTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")

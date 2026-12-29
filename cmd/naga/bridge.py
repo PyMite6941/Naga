@@ -3,6 +3,7 @@
 #
 # Text, numbers, true, false and null travel as JSON. Everything else is a list that starts with its kind:
 #   ["l", number, items], ["d", number, pairs]   a list or dictionary. The number is its place in this message
+#   ["s", number, items]                         a set
 #   ["r", number]                                one that was already in this message
 #   ["o", id]   something that stays here        ["f", id]   a Naga function        ["n", "nan"]   an odd number
 import importlib
@@ -81,11 +82,15 @@ class Message:
             return float(value)
         if kind == "f":
             return functions.setdefault(value, Function(value))
-        box = [] if kind == "l" else {}
+        box = [] if kind == "l" else {} if kind == "d" else HELP["_Set"]()
         before = []
         self.places[id(box)] = len(self.boxes)
         self.boxes.append((box, before))
-        if kind == "l":
+        if kind == "s":
+            for item in x[2]:
+                box.add(item)
+            before.extend(box)
+        elif kind == "l":
             box.extend(map(self.unpack, x[2]))
             before.extend(box)
         else:
@@ -115,6 +120,10 @@ class Message:
                     return ["l", -1, [self.pack(item, IN_LIST) for item in x]]
                 if all(type(key) is str for key in x):
                     return self.pairs(x)
+        if kind is HELP["_Set"]:
+            # These are always copied. Only Naga's own code makes them, so nothing in Python holds on to one
+            place = self.places.get(id(x))
+            return ["r", place] if place is not None else ["s", -1, [self.pack(item, 0) for item in x]]
         return ["o", keep(x)]
 
     def pairs(self, x):
@@ -130,6 +139,9 @@ class Message:
                 if len(box) != len(before) or any(a is not b for a, b in zip(box, before)):
                     values = list(box)
                     result.append([place, ["l", -1, [self.pack(item, IN_DICT) for item in values]]])
+            elif type(box) is not dict:
+                if list(box) != before:
+                    result.append([place, ["s", -1, [self.pack(item, 0) for item in box]]])
             else:
                 now = list(box.items())
                 if len(now) != len(before) or any(a[0] != b[0] or a[1] is not b[1] for a, b in zip(now, before)):
