@@ -196,7 +196,7 @@ func frontend() {
 Then use it:
 
 ```
-import naga greet
+import "greet.naga" as greet
 
 func frontend() {
     greet.hello("Ana")
@@ -206,4 +206,5 @@ func frontend() {
 - A library uses `func frontend()` and `func backend()` too, but it can't start anything. So there are only funcs, classes and variables in them.
 - Names that start with `_` are private.
 - Libraries can import packages and other libraries.
-- To use one in a project, put it next to the program or in `naga_env/libraries`.
+- The quotes say that it's a file of yours. The path starts at the folder of the program: `"parts/greet.naga"` works too.
+- A library that you got from someone else goes in `naga_env/libraries`. That one is imported without quotes, like Naga's own: `import naga greet`.

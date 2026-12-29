@@ -20,6 +20,6 @@ def compile_source(source, folder=".", packages=(), linker=None):
 def compile_file(path, packages=()):
     """Gives back server.py, client.js, and every source file that was read."""
     data, text = read(path)
-    linker = Linker(os.path.dirname(os.path.abspath(path)))
+    linker = Linker(os.path.dirname(os.path.abspath(path)), os.path.basename(path))
     server, client = compile_source(text, packages=packages, linker=linker)
     return server, client, [(os.path.abspath(path), data), *linker.sources]

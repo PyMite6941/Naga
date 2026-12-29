@@ -777,8 +777,14 @@ func (p *Parser) importItem() *Item {
 		}
 		return &Item{kind: iPython, line: whole(), pkg: strings.Join(path, "."), name: alias}
 	}
+	if p.now.kind == tStr {
+		return p.importFile(line, whole)
+	}
 	if p.now.kind == tName && p.now.text == "naga" {
 		p.next()
+		if p.now.kind == tStr && strings.HasSuffix(p.now.text, ".naga") {
+			mistake(line, `a file of yours is imported without 'naga': import "%s".`, p.now.text)
+		}
 		library := p.needName("a library name")
 		alias := library
 		if p.take("as") {
@@ -798,12 +804,52 @@ func (p *Parser) importItem() *Item {
 	if p.now.kind == tName {
 		name, next := p.next().text, p.now
 		if next.kind == tName && next.text == "from" && p.tokens[p.position+1].kind == tStr {
+			if from := p.tokens[p.position+1].text; strings.HasSuffix(from, ".naga") {
+				mistake(line, `write it like this: import "%s" as %s.`, from, name)
+			}
 			mistake(line, "write it like this: import js \"%s\" as %s.", p.tokens[p.position+1].text, name)
 		}
 		mistake(line, "say where '%s' comes from: import python %s, import naga %s, or import js \"%s\" as %s.", name, name, name, name, name)
 	}
-	mistake(line, "expected 'python', 'js' or 'naga' after import.")
+	mistake(line, "expected 'python', 'js', 'naga' or a file in quotes after import.")
 	return nil
+}
+
+// import "shapes.naga" as shapes is a file of yours
+func (p *Parser) importFile(line int, whole func() int) *Item {
+	path := p.next().text
+	parts := strings.Split(strings.ReplaceAll(path, `\`, "/"), "/")
+	name, isNaga := strings.CutSuffix(parts[len(parts)-1], ".naga")
+	if !isNaga || name == "" {
+		what := `import js "` + path + `" as name`
+		if module, found := strings.CutSuffix(name, ".py"); found {
+			what = "import python " + module
+		}
+		mistake(line, "only .naga files are imported like this. For other things, say where they come from: %s.", what)
+	}
+	if p.take("as") {
+		name = p.needName("a name for the import")
+	} else if nameSize(name, "") != len(name) || isDigit(name[0]) || isKeyword(name) {
+		short := strings.ToLower(strings.Trim(plainName(name), "_"))
+		if short == "" || !isLetter(short[0]) || isKeyword(short) {
+			short = "mine"
+		}
+		mistake(line, `add a short name: import "%s" as %s`, path, short)
+	}
+	return &Item{kind: iNaga, line: whole(), pkg: path, name: name}
+}
+
+// Every other letter becomes a _
+func plainName(name string) string {
+	var out strings.Builder
+	for _, c := range name {
+		if c < 128 && (isLetter(byte(c)) || isDigit(byte(c))) {
+			out.WriteRune(c)
+		} else if text := out.String(); !strings.HasSuffix(text, "_") {
+			out.WriteByte('_')
+		}
+	}
+	return out.String()
 }
 
 func (p *Parser) function(line int, side string) *Item {

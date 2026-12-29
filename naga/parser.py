@@ -4,7 +4,7 @@ import re
 
 from naga.builtins import PLACES, SPARE, START
 from naga.errors import NagaError
-from naga.lexer import CLOSES, OPENS
+from naga.lexer import CLOSES, KEYWORDS, OPENS
 
 # Python refuses very deeply nested brackets, so Naga stops well before that
 MAX_DEPTH = 80
@@ -382,8 +382,12 @@ class Parser:
             else:
                 alias = path[0]
             return ("import_python", line, ".".join(path), alias)
+        if self.now.kind == "str":
+            return self.import_file(line)
         if self.now.kind == "name" and self.now.text == "naga":
             self.next()
+            if self.now.kind == "str" and self.now.text.endswith(".naga"):
+                raise NagaError(line, f"a file of yours is imported without 'naga': import \"{self.now.text}\".")
             library = self.need_name("a library name")
             alias = self.need_name("a name for the import") if self.take("as") else library
             return ("import_naga", line, library, alias)
@@ -396,10 +400,28 @@ class Parser:
         if self.now.kind == "name":
             name = self.next().text
             after = self.tokens[self.position + 1] if self.now.kind == "name" and self.now.text == "from" else None
+            if after and after.kind == "str" and after.text.endswith(".naga"):
+                raise NagaError(line, f'write it like this: import "{after.text}" as {name}.')
             if after and after.kind == "str":
                 raise NagaError(line, f'write it like this: import js "{after.text}" as {name}.')
             raise NagaError(line, f"say where '{name}' comes from: import python {name}, import naga {name}, or import js \"{name}\" as {name}.")
-        raise NagaError(line, "expected 'python', 'js' or 'naga' after import.")
+        raise NagaError(line, "expected 'python', 'js', 'naga' or a file in quotes after import.")
+
+    def import_file(self, line):
+        """import "shapes.naga" as shapes is a file of yours."""
+        path = self.next().text
+        file = path.replace("\\", "/").split("/")[-1]
+        name = file.removesuffix(".naga")
+        if name == file or not name:
+            what = f"import python {name[:-3]}" if name.endswith(".py") else f'import js "{path}" as name'
+            raise NagaError(line, f"only .naga files are imported like this. For other things, say where they come from: {what}.")
+        if self.take("as"):
+            name = self.need_name("a name for the import")
+        elif not name.isidentifier() or not name.isascii() or name in KEYWORDS:
+            short = re.sub("[^A-Za-z0-9]+", "_", name).strip("_").lower()
+            short = short if short[:1].isalpha() and short not in KEYWORDS else "mine"
+            raise NagaError(line, f'add a short name: import "{path}" as {short}')
+        return ("import_naga", line, path, name)
 
     def function(self, line, side):
         if not self.is_at(*FUNC):

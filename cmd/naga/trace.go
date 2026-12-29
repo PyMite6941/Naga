@@ -96,7 +96,7 @@ func (p *Program) sourceOf(file string) (text string, found bool) {
 func (p *Program) position(one call) string {
 	name := p.name
 	if one.fn.file != "" {
-		name = one.fn.file + ".naga"
+		name = one.fn.file
 	}
 	name += ":" + strconv.Itoa(lineOf(one.at))
 	switch what := short(one.fn.name); {

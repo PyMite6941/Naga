@@ -10,7 +10,7 @@ from tests.test_11_native import END, naga, needs_go, run, serve  # noqa: F401
 from tests.tools import call_client, call_server, needs_node
 
 # This library has something for both sides, and imports a library and a package itself
-GREET = """import naga deeper
+GREET = """import "deeper.naga"
 import python math
 
 func backend() {
@@ -59,9 +59,9 @@ PROGRAMS = [
     ("import python builtins\nprint(builtins.pow(2, 5))", "32"),
     ("import naga json\nprint(json.write([1, null]))", "[1, null]"),
     ("func backend() { import naga files print(files.exists('helper.py'), files.exists('no')) }", "true false"),
-    ("import naga greet\nprint(greet.next(), greet.next(), greet.root(81))", "1 2 10"),
-    ("import naga greet as g\nprint(g.Point(3, 4).sum())", "7"),
-    ("import naga greet\nimport naga deeper\nprint(greet.root(4) + deeper.one())", "4"),
+    ("import 'greet.naga'\nprint(greet.next(), greet.next(), greet.root(81))", "1 2 10"),
+    ("import 'greet.naga' as g\nprint(g.Point(3, 4).sum())", "7"),
+    ("import 'greet.naga'\nimport 'deeper.naga'\nprint(greet.root(4) + deeper.one())", "4"),
 ]
 
 
@@ -90,14 +90,14 @@ MISTAKES = [
     ("import js 'x' as y\nfunc frontend() { }\nfunc backend() { y() }", 3, "'y' is a js import"),
     ("import numpy as np", 1, "import python numpy"),
     ("import confetti from 'canvas-confetti'", 1, 'import js "canvas-confetti" as confetti'),
-    ("import { a } from 'b'", 1, "'python', 'js' or 'naga'"),
+    ("import { a } from 'b'", 1, "'python', 'js', 'naga' or a file"),
     ("from math import pi", 1, "import python package"),
     ("import python os.path", 1, "import python os.path as path"),
     ("import js 'x'\nshow(1)", 2, "expected 'as'"),
     ("import naga nothing", 1, "there is no library called 'nothing'"),
-    ("import naga greet\nprint(greet._hidden())", 2, "doesn't have '_hidden'"),
-    ("import naga greet\nprint(greet.nope())", 2, "doesn't have 'nope'"),
-    ("import naga greet\nprint(greet)", 2, "is a library"),
+    ("import 'greet.naga'\nprint(greet._hidden())", 2, "doesn't have '_hidden'"),
+    ("import 'greet.naga'\nprint(greet.nope())", 2, "doesn't have 'nope'"),
+    ("import 'greet.naga'\nprint(greet)", 2, "is a library"),
     ("import python math\nimport python math", 2, "already created on line 1"),
     ("import naga files\nfunc backend() { }\nfunc frontend() { files.read('a') }", 3, "can't be used from the page"),
     ("func frontend() { }\nfunc frontend() { }", 2, "already has a func frontend()"),
@@ -137,7 +137,7 @@ def test_a_package_that_is_not_there(naga, folder):
         assert not out and wanted in problems and "Traceback" not in problems
 
 
-PAGE = """import naga greet
+PAGE = """import "greet.naga"
 func backend() {
     let ready = false
     func check() { return ready }

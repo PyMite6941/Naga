@@ -1,9 +1,13 @@
 # Joins a program and the libraries it imports into one tree
 #
-# import naga ai      looks for ai.naga next to the program, then in naga_env/libraries, then in Naga itself.
+# import naga ai                     one of Naga's own libraries, or one in naga_env/libraries
+# import "shapes.naga" as shapes     a file of yours. The path starts at the file that this is written in
+#
 # Everything in a library gets the library's name in front: ask becomes ai.ask. A dot can't be typed in a
 # name, so these never clash with the program's own names.
 import os
+import posixpath
+import re
 
 from naga.checker import check, names_in
 from naga.errors import NagaError
@@ -11,6 +15,7 @@ from naga.lexer import lex
 from naga.parser import Node, node, parse
 
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
+PACKAGES = "naga_env/libraries"
 # A page can't call these directly. Otherwise a visitor could pick any file or address
 SERVER_ONLY = {"data", "files", "internet", "search", "system", "time"}
 # What a private program can use from something on the page. Anything else could reach the whole browser
@@ -32,47 +37,92 @@ def read(path):
         raise NagaError(1, f"{os.path.basename(path)} isn't saved as UTF-8 text.") from None
 
 
+def own_names():
+    return sorted(file[:-5] for file in os.listdir(OWN) if file.endswith(".naga"))
+
+
 class Linker:
-    def __init__(self, folder):
+    def __init__(self, folder, program=None):
         self.folder = folder
         self.sources = []  # (path, contents) for every library file used
-        self.libraries = {}  # path -> (name, tree)
-        self.loading = []
+        self.libraries = {}  # key -> (name, tree)
+        self.loading = [program]
+        self.names = {name: "own:" + name for name in own_names()}  # what everything in a library starts with -> its key
         self.private = False  # can't the program send anything out?
 
-    def find(self, name, line):
-        if "__" in name:
+    def find(self, package, line, folder):
+        """Gives back the key of a library: own:math, or the path of its file from the program's folder."""
+        if package.endswith(".naga"):
+            return self.find_file(package, line, folder)
+        if "__" in package:
             raise NagaError(line, "a library name can't have two _ in a row.")
-        places = [self.folder, os.path.join(self.folder, "naga_env", "libraries"), OWN]
-        for place in places:
-            path = os.path.join(place, name + ".naga")
-            if os.path.isfile(path):
-                return path
-        known = ", ".join(sorted(file[:-5] for file in os.listdir(OWN) if file.endswith(".naga")))
-        raise NagaError(line, f"there is no library called '{name}'. Naga has {known}. Your own needs a file called {name}.naga.")
+        if "own:" + package in self.names.values():
+            return "own:" + package
+        file = package + ".naga"
+        if self.exists(f"{PACKAGES}/{file}"):
+            return f"{PACKAGES}/{file}"
+        mine = posixpath.join(folder, file)
+        if mine != self.loading[0] and self.exists(mine):
+            raise NagaError(line, f"'{package}' is a file of yours, not a library. Write it like this: import \"{file}\" as {package}")
+        known = ", ".join(own_names())
+        raise NagaError(line, f"there is no library called '{package}'. Naga has {known}. For a file of yours, write import \"{file}\" as {package}.")
 
-    def library(self, name, line):
-        path = self.find(name, line)
-        if path in self.libraries:
-            return self.libraries[path]
-        if path in self.loading:
-            raise NagaError(line, f"'{name}' ends up importing itself.")
-        self.loading.append(path)
+    def find_file(self, package, line, folder):
+        if "\\" in package:
+            raise NagaError(line, f"write / between folders, on Windows too: \"{package.replace(chr(92), '/')}\".")
+        key = posixpath.normpath(posixpath.join(folder, package))
+        if key.startswith(("/", "..")) or ":" in key:
+            raise NagaError(line, f"can't import '{package}', because it isn't in the program's folder. Copy it there, or into a folder inside it.")
+        if not self.exists(key):
+            raise NagaError(line, f"can't find '{package}'. The path starts at the folder of the file that this import is in.")
+        return key
+
+    def exists(self, key):
+        # Capital letters have to be right, so a program from Windows works on Linux too
+        place = self.folder
+        for part in key.split("/"):
+            try:
+                if part not in os.listdir(place):
+                    return False
+            except OSError:
+                return False
+            place = os.path.join(place, part)
+        return os.path.isfile(place)
+
+    def name_of(self, key):
+        """A short name for everything in this library. It's in the output, so it can only have letters, digits and _."""
+        name = re.sub("[^A-Za-z0-9]+", "_", key.split("/")[-1].removesuffix(".naga")).strip("_") or "file"
+        found, number = name, 2
+        while self.names.get(found, key) != key:
+            found, number = f"{name}{number}", number + 1
+        self.names[found] = key
+        return found
+
+    def library(self, package, line, folder):
+        key = self.find(package, line, folder)
+        if key in self.libraries:
+            return self.libraries[key]
+        if key in self.loading:
+            raise NagaError(line, f"'{package}' ends up importing itself.")
+        self.loading.append(key)
+        own = key.startswith("own:")
+        path = os.path.join(OWN, package + ".naga") if own else os.path.join(self.folder, *key.split("/"))
+        name = package if own else self.name_of(key)
         try:
             data, text = read(path)
             parsed = parse(lex(text), library=True)
-            if self.private and os.path.dirname(path) != OWN:
+            if self.private and not own:
                 self.keep_private(parsed)
-            tree = self.link(parsed, name)
+            tree = self.link(parsed, name, "" if own else posixpath.dirname(key))
             check(self.combine(tree), needs_main=False)
         except NagaError as problem:
-            raise NagaError(line, f"in {name}.naga, {problem}") from None
+            raise NagaError(line, f"in {key}, {problem}") from None
         self.loading.pop()
         self.sources.append((path, data))
-        self.libraries[path] = name, tree
+        self.libraries[key] = name, tree
         return name, tree
 
-    def link(self, tree, prefix=None):
+    def link(self, tree, prefix=None, folder=""):
         """Gives back the tree with every library name written in full."""
         _, line, imports, functions, shared, classes = tree
         found = next((item for item in imports if item[0] == "private"), None)
@@ -88,7 +138,7 @@ class Linker:
         kept = []
         for item in imports:
             if item[0] == "import_naga":
-                library, inside = self.library(item[2], item[1])
+                library, inside = self.library(item[2], item[1], folder)
                 sides = {x[3]: x for x in [*inside[3], *inside[4], *inside[5]]}
                 names[item[3]] = library, sides
             else:
@@ -103,7 +153,7 @@ class Linker:
         rename = Renamer(prefix, own, names)
         for item in [*kept, *functions, *shared, *classes]:
             rename.check_new(item[3], item[1], names)
-        rename.built_in = {name for path, (name, _) in self.libraries.items() if os.path.dirname(path) == OWN}
+        rename.built_in = {name for key, (name, _) in self.libraries.items() if key.startswith("own:")}
         for item in [*functions, *(method for item in classes for method in item[6])]:
             for parameter in item[4]:
                 rename.check_new(parameter, item[1], [*names, *own])
@@ -128,11 +178,11 @@ class Linker:
                 raise NagaError(line, f"a private program can't use Python packages, because '{package}' could go online by itself.")
             if kind == "import_js":
                 raise NagaError(line, "a private program can't use js imports, because they could go online by themselves.")
-            if kind == "import_naga" and package == "internet" and os.path.dirname(self.find(package, line)) == OWN:
+            if kind == "import_naga" and package == "internet":
                 raise NagaError(line, "a private program can't use the internet.")
 
     def is_own(self, name):
-        return name and os.path.dirname(self.find(name, 1)) == OWN
+        return name and self.names[name].startswith("own:")
 
     def keep_page(self, tree, names):
         """Only lets the page's code use harmless names after a dot, and what the program's own objects have."""
@@ -292,7 +342,7 @@ class Renamer:
         found = inside.get(f"{library}.{key}")
         if found is None or key.startswith("_"):
             has = ", ".join(sorted(x.split(".")[-1] for x in inside if not x.split(".")[-1].startswith("_")))
-            raise NagaError(line, f"'{library}' doesn't have '{key}'. It has {has}.")
+            raise NagaError(line, f"'{box[2]}' doesn't have '{key}'. It has {has}.")
         if library in SERVER_ONLY and library in self.built_in and self.side == "client":
             raise NagaError(
                 line,

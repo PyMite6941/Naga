@@ -44,11 +44,13 @@ def test_changes_are_noticed(folder, capsys):
     assert (run(), run()) == ("1", "1")
     write(folder / "naga_env/libraries/lib.naga", "server func f() { return 2 }")
     assert run() == "2"
-    # A library next to the program is used first
+    # A file next to the program is something else than a library
     write(folder / "lib.naga", "server func f() { return 3 }")
-    assert run() == "3"
-    (folder / "lib.naga").unlink()
     assert run() == "2"
+    write(folder / "a.naga", "import 'lib.naga'\nfunc backend() { print(lib.f()) }")
+    assert run() == "3"
+    write(folder / "lib.naga", "server func f() { return 5 }")
+    assert run() == "5"
     write(folder / "a.naga", "func backend() { print(4) }")
     assert run() == "4"
 

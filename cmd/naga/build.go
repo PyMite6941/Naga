@@ -58,7 +58,7 @@ func openApp(path string) (*App, error) {
 
 func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 	problem := guard(func() {
-		linker = newLinker(app.folder)
+		linker = newLinker(app.folder, app.Name)
 		linker.name = app.Name
 		if app.built {
 			linker.packed = app.Libraries
@@ -66,7 +66,7 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 				linker.packed = map[string]string{}
 			}
 		}
-		own := linker.link(parse(app.Source, false), "")
+		own := linker.link(parse(app.Source, false), "", "")
 		found := guard(func() { check(linker.combine(own, false), true) })
 		if problems := linker.problems; len(problems) > 0 {
 			if more, wrong := found.(*NagaError); wrong {
@@ -80,7 +80,7 @@ func (app *App) compile() (linker *Linker, tree *Tree, err error) {
 		tree = linker.combine(own, true)
 	})
 	if found, wrong := problem.(*NagaError); wrong {
-		err = app.report(found, linker)
+		err = app.report(found)
 	}
 	return
 }

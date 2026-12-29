@@ -23,7 +23,7 @@ func TestPrivateRequests(t *testing.T) {
 	}))
 	defer away.Close()
 	t.Setenv("HTTP_PROXY", "http://example.invalid:1")
-	p := newProgram(newLinker("."), ".", nil)
+	p := newProgram(newLinker(".", ""), ".", nil)
 	p.private = true
 	for _, address := range []string{"https://api.anthropic.com/v1/messages", "http://127.0.0.1.example.com/", "http://10.0.0.1/", "http://user@example.com:80/"} {
 		if message := try(p, func(th *Thread) { fetch(th, address, &Dict{}, nil, 1) }); !strings.Contains(message, "private program can't talk to") {

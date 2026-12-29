@@ -68,7 +68,7 @@ def test_the_new_words_still_work_as_names():
 def test_a_library_cannot_use_every(tmp_path):
     (tmp_path / "lib.naga").write_text("server every 1 { }\nserver func f() { }", encoding="utf-8")
     with pytest.raises(NagaError, match="library can't use 'every'"):
-        compile_source("import naga lib\nfunc frontend() { }", tmp_path)
+        compile_source("import 'lib.naga'\nfunc frontend() { }", tmp_path)
 
 
 @pytest.fixture(scope="module", params=["python", pytest.param("native", marks=needs_go)])

@@ -300,7 +300,7 @@ server func guess() { for i in range(9) { try { accounts.log_in("bob", "whatever
 
 def test_your_own_library_is_not_replaced(naga, tmp_path):
     (tmp_path / "math.naga").write_text("server func _work(a, b, c) { return 'mine' }\nserver func f() { return _work(1, 2, 3) }", encoding="utf-8")
-    (tmp_path / "a.naga").write_text("import naga math\nfunc backend() { print(math.f()) }", encoding="utf-8")
+    (tmp_path / "a.naga").write_text("import 'math.naga'\nfunc backend() { print(math.f()) }", encoding="utf-8")
     assert run(naga, "a.naga", folder=tmp_path) == ("mine\n", "")
 
 
@@ -395,7 +395,7 @@ def test_online(naga, tmp_path):
 
 def test_a_built_program(naga, tmp_path):
     (tmp_path / "lib.naga").write_text("server func f() { return 'from lib' }", encoding="utf-8")
-    source = "import naga lib\nimport naga system\nfunc backend() { print([lib.f(), system.words(), system.setting('NAGA_X')]) }"
+    source = "import 'lib.naga'\nimport naga system\nfunc backend() { print([lib.f(), system.words(), system.setting('NAGA_X')]) }"
     (tmp_path / "a.naga").write_text(source, encoding="utf-8")
     out, problems = run(naga, "build", "a.naga", folder=tmp_path)
     assert out.startswith("made ") and not problems
