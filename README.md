@@ -67,6 +67,8 @@ naga hello.naga
 | `naga add python requests`, `naga add js three` | adds a package |
 | `naga convert app.py` | turns Python or JavaScript (`.js`) into Naga |
 
+Already have Naga? [What's new, and how to update](https://pymite6941.github.io/Naga/changes.html)
+
 ## An app in three commands
 
 ```

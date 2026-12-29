@@ -67,6 +67,8 @@ Next, [learn Naga in 10 minutes](learn.md). If you know Python or JavaScript, yo
 
 ## What you get
 
+**New in 0.9:** more pages, a cart for every visitor, a database, tests, and Naga in VS Code. [What's new, and how to update](changes.md)
+
 - **Apps made of objects.** Windows, tables, charts and forms are [objects](ui.md), like in Java. Change `table.rows`, and the page changes. No HTML or CSS.
 - **HTML in the code.** `show(<p>Hi {name}</p>)` works [as it is](tags.md), without React or anything to install. `"\[red]Stop\[\red]"` gives text a colour.
 - **Data science.** [pandas, numpy and matplotlib](data.md) on the server, and their tables and pictures on the page.
