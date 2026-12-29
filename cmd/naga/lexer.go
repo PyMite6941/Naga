@@ -22,6 +22,7 @@ const (
 	tClose
 	tOpen // text with values in it: an open, then every str and { value }, and then a shut
 	tShut
+	tFormat // what's after the : in f"{x:.2f}"
 )
 
 // For a str, text is what's inside the quotes, with \n, \" etc. already swapped in
@@ -52,7 +53,6 @@ var jsHabits = []struct {
 	{"&&", "use 'and' instead of '&&'.", tKeyword, "and"},
 	{"||", "use 'or' instead of '||'.", tKeyword, "or"},
 	{"++", "use '+= 1' instead of '++'.", tEnd, ""},
-	{"=>", "Naga has no arrow functions. Make a func, or a list like this: [x * 2 for x in numbers].", tEnd, ""},
 	{"/*", "comments start with #.", tEnd, ""},
 }
 
@@ -126,9 +126,6 @@ func (x *lexer) code(depth int) {
 				}
 			}
 			if i < len(source) && isWord(source[i]) {
-				if n := len(tokens); depth > 0 && (tokens[n-1].text == ":" || tokens[n-1].text == "." && tokens[n-2].text == ":") {
-					mistake(spot(line, start, i-start+1), "%s", formatHelp)
-				}
 				from, digit := i, i
 				for i < len(source) && isWord(source[i]) {
 					i++
@@ -187,7 +184,7 @@ func (x *lexer) code(depth int) {
 			size := 0
 			if i+1 < len(source) {
 				switch source[i : i+2] {
-				case "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "//":
+				case "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "//", "=>", "**":
 					size = 2
 				}
 			}
@@ -220,12 +217,26 @@ func (x *lexer) code(depth int) {
 			}
 			i += size
 			tokens = append(tokens, Token{tSymbol, source[start:i], line, spot(line, start, size)})
-			if depth > 0 && c == '{' {
+			if depth == 0 || size > 1 {
+				continue
+			}
+			switch c { // braces counts ( and [ too
+			case '{', '(', '[':
 				braces++
-			} else if depth > 0 && c == '}' {
+			case ')', ']':
+				braces = max(braces-1, 0)
+			case '}':
 				if braces--; braces < 0 {
 					x.tokens, x.line, x.i = tokens, line, i
 					return
+				}
+			case ':':
+				if braces == 0 {
+					// {price:.2f} has a format, up to the }
+					for i < len(source) && source[i] != '}' && source[i] != '\n' {
+						i++
+					}
+					tokens[len(tokens)-1] = Token{tFormat, source[start+1 : i], line, spot(line, start, i-start)}
 				}
 			}
 		}
@@ -238,7 +249,6 @@ func (x *lexer) code(depth int) {
 
 const maxInside = 40
 
-const formatHelp = "a value in text can't have a format after ':'. For fewer digits, write {round(x, 2)}."
 const colourHelp = "\\[ starts a colour, like this: \\[red]text\\[\\red]. For a normal [, leave out the \\."
 const badEscape = "\\%c is not allowed in text. Use \\\" \\\\ \\n or \\t."
 

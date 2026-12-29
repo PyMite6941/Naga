@@ -50,14 +50,21 @@ const (
 	nHandler
 	nPick
 	nComp
+	nDefault
+	nSmall
+	nMissing
 )
 
 // Node is one piece of code. Which parts are used depends on its kind:
 //
-//	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items, dict keys and items
-//	let text = a, return a, if a items else other, while a items, for text in a items, try items catch text other,
+//	bin a text b, not a, neg a, index a[b], slice a[b:c], attr a.text, call a(items), list items,
+//	dict keys and items (with the key in other instead, if it isn't only text)
+//	let text = a, return a, if a items else other, while a items, for text in a items,
+//	try items catch text other finally c.items (yes says if there's a catch, and c is nil without a finally)
 //	assign a = b, expr a, yield a, mine a, named text = a, handler a, tag (see markup.go), type text is typ, live items, every typ seconds,
 //	pick b if a else c, comp [a for text in b if c]. text has every name, with a space between them
+//	default text = a (the first value of a parameter), missing (a value that a call left out)
+//	small text => a. typ has the names around it that it uses. Only the checker knows those
 type Node struct {
 	kind        nodeKind
 	yes         bool
@@ -131,6 +138,12 @@ var parserHabits = map[string]string{
 	"const":    "'let'",
 	"var":      "'let'",
 	"from":     "'import python package' and then package.name",
+
+	"switch":    "'match'",
+	"enum":      "a class or a dictionary",
+	"struct":    "'class'",
+	"interface": "'class'",
+	"lambda":    "x => x * 2",
 }
 
 func hasCall(n *Node) bool {
@@ -160,7 +173,9 @@ func sized(n *Node) *Node {
 		deepest = max(deepest, part.depth)
 	}
 	for _, part := range n.other {
-		deepest = max(deepest, part.depth)
+		if part != nil {
+			deepest = max(deepest, part.depth)
+		}
 	}
 	n.depth = deepest + 1
 	if deepest >= maxDepth {
@@ -458,6 +473,9 @@ func (p *Parser) checkHabit() {
 	after := p.tokens[min(p.position+1, len(p.tokens)-1)]
 	if known && (after.kind == tName || after.kind == tKeyword) {
 		mistake(p.now.at, "use %s instead of '%s'.", fix, p.now.text)
+	}
+	if p.startsMatch("switch") {
+		mistake(p.now.at, "use 'match' instead of 'switch'.")
 	}
 }
 
@@ -806,24 +824,38 @@ func (p *Parser) function(line int, side string) *Item {
 func (p *Parser) inputs(item *Item) {
 	p.need("(", "after the function name")
 	p.scopes = [][]string{nil}
+	optional := false
+	p.inside++
 	for !p.isAt(")") {
 		line := p.now.at
 		name := p.needName("a parameter name")
-		p.scopes[0] = append(p.scopes[0], name)
 		item.parameters, item.at = append(item.parameters, name), append(item.at, line)
+		kind := ""
 		if p.take(":") {
 			switch p.now.text {
-			case "num", "str", "bool", "list", "dict":
+			case "num", "str", "bool", "list", "dict", "set":
 			default:
-				mistake(p.now.at, "'%s' isn't a type. Use num, str, bool, list, dict.", p.now.text)
+				mistake(p.now.at, "'%s' isn't a type. Use num, str, bool, list, dict, set.", p.now.text)
 			}
-			item.body = append(item.body, &Node{kind: nType, line: line, text: name, typ: p.next().text})
+			kind = p.next().text
+		}
+		if p.take("=") {
+			// Worked out at each call, so a list isn't shared between them
+			item.body = append(item.body, &Node{kind: nDefault, line: line, text: name, a: p.expr()})
+			optional = true
+		} else if optional {
+			mistake(line, "'%s' needs a value after = too, because the one before it has one.", name)
+		}
+		p.scopes[0] = append(p.scopes[0], name)
+		if kind != "" {
+			item.body = append(item.body, &Node{kind: nType, line: line, text: name, typ: kind})
 		}
 		if !p.take(",") {
 			break
 		}
 	}
 	p.need(")", "after the parameters")
+	p.inside--
 	p.yields = false
 	item.body = append(item.body, p.block()...)
 	item.yields = p.yields
@@ -1007,12 +1039,19 @@ func (p *Parser) oneStatement() *Node {
 		case "try":
 			p.next()
 			n := &Node{kind: nTry, line: line, items: p.block()}
-			p.need("catch", "after the try block")
-			if !p.isAt("{") {
-				n.text = p.needName("a name for the error")
-				n.other = p.block(n.text)
-			} else {
-				n.other = p.block()
+			if !p.isWord("finally", "{") {
+				p.need("catch", "after the try block")
+				n.yes = true
+				if !p.isAt("{") {
+					n.text = p.needName("a name for the error")
+					n.other = p.block(n.text)
+				} else {
+					n.other = p.block()
+				}
+			}
+			if p.isWord("finally", "{") {
+				p.next()
+				n.c = &Node{kind: nNull, line: line, items: p.block()}
 			}
 			return n
 		case "break":
@@ -1022,6 +1061,9 @@ func (p *Parser) oneStatement() *Node {
 			p.next()
 			return &Node{kind: nContinue, line: line}
 		}
+	}
+	if p.startsMatch("match") {
+		return p.match()
 	}
 	value := p.expr()
 	line = near(line, value.line)
@@ -1072,6 +1114,108 @@ func (p *Parser) oneStatement() *Node {
 	return &Node{kind: nExpr, line: line, a: value}
 }
 
+// match is only special in front of a value and a {, so it still works as a name
+func (p *Parser) startsMatch(word string) bool {
+	if p.now.kind != tName || p.now.text != word {
+		return false
+	}
+	depth := 0
+	for i := p.position + 1; i < len(p.tokens); i++ {
+		token, first := p.tokens[i], i == p.position+1
+		if token.line != p.now.line && depth == 0 || token.kind == tEnd {
+			return false
+		}
+		if token.kind != tSymbol {
+			continue
+		}
+		if token.text == "{" && depth == 0 && !first {
+			return true
+		}
+		switch token.text {
+		case "=", "+=", "-=", "*=", "/=":
+			if depth == 0 {
+				return false
+			}
+		}
+		if first && token.text != "(" && token.text != "[" && token.text != "{" && token.text != "-" {
+			return false
+		}
+		switch token.text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth--; depth < 0 {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// match x { case 1, 2 { } else { } } becomes a hidden variable, and an if for each case
+func (p *Parser) match() *Node {
+	line := p.next().at
+	value := p.expr()
+	hidden := p.hide("match")
+	opening := p.need("{", "to start the cases")
+	var cases []*Node
+	var other []*Node
+	hasElse, broken := false, false
+	for !p.isAt("}") {
+		at := p.now.at
+		if p.now.kind == tEnd {
+			mistake(opening.at, neverClosed)
+		}
+		if hasElse {
+			mistake(at, "else is for everything that's left, so it has to be the last one in a match.")
+		}
+		if p.isAt("else") || p.isWord("default", "{") {
+			p.next()
+			hasElse, other = true, p.block()
+			continue
+		}
+		if p.now.kind != tName || p.now.text != "case" {
+			found := problem(at, "a match only has 'case' and 'else' in it, but found %s.", p.found())
+			if p.problems == nil {
+				found.stop()
+			}
+			*p.problems, broken = append(*p.problems, found), true
+			p.statement() // so what comes after the match can still be read
+			continue
+		}
+		p.next()
+		if p.isWord("_", "{") {
+			mistake(at, "write 'else' instead of 'case _'.")
+		}
+		var test *Node
+		for {
+			same := p.expr()
+			same = sized(&Node{kind: nBin, line: near(at, same.line), text: "==", a: &Node{kind: nName, line: at, depth: 1, text: hidden}, b: same})
+			if test == nil {
+				test = same
+			} else {
+				test = sized(&Node{kind: nBin, line: at, text: "or", a: test, b: same})
+			}
+			if !p.take(",") {
+				break
+			}
+		}
+		cases = append(cases, &Node{kind: nIf, line: at, a: test, items: p.block()})
+	}
+	p.next()
+	if cases == nil && broken {
+		return &Node{kind: nList}
+	}
+	if cases == nil {
+		mistake(line, "a match needs at least one case, like this: match x { case 1 { } else { } }")
+	}
+	for i := len(cases) - 1; i >= 0; i-- {
+		cases[i].other = other
+		other = cases[i : i+1]
+	}
+	return &Node{kind: nList, items: []*Node{{kind: nLet, line: line, text: hidden, a: value}, cases[0]}}
+}
+
 func (p *Parser) ifStatement() *Node {
 	n := &Node{kind: nIf, line: p.next().at}
 	n.a = p.expr()
@@ -1095,6 +1239,11 @@ func (p *Parser) expr() *Node {
 	if p.nesting > maxNesting {
 		mistake(p.now.at, "too many brackets inside each other. Split it up using let.")
 	}
+	if p.isSmall() {
+		result := p.small()
+		p.nesting--
+		return result
+	}
 	result := p.binary(1)
 	if p.continues("if") {
 		position, now, lastLine, used := p.position, p.now, p.lastLine, len(p.free)
@@ -1111,6 +1260,47 @@ func (p *Parser) expr() *Node {
 	}
 	p.nesting--
 	return result
+}
+
+// Is this the start of x => ..., or (a, b) => ...?
+func (p *Parser) isSmall() bool {
+	i := p.position
+	arrow := func(i int) bool { return p.tokens[i].kind == tSymbol && p.tokens[i].text == "=>" }
+	if p.now.kind == tName {
+		return arrow(i + 1)
+	}
+	if !p.isAt("(") {
+		return false
+	}
+	for i++; p.tokens[i].kind == tName && p.tokens[i+1].text == ","; {
+		i += 2
+	}
+	if p.tokens[i].kind == tName {
+		i++
+	}
+	return p.tokens[i].kind == tSymbol && p.tokens[i].text == ")" && arrow(i+1)
+}
+
+// x => x * 2 is a func with one value and no name
+func (p *Parser) small() *Node {
+	line := p.now.at
+	var names []string
+	if p.take("(") {
+		for !p.take(")") {
+			names = append(names, p.needName("a parameter name"))
+			p.take(",")
+		}
+	} else {
+		names = append(names, p.needName("a parameter name"))
+	}
+	p.need("=>", "after the names")
+	if p.isAt("{") {
+		mistake(p.now.at, "only one value fits after =>. For more lines, make a func. For a dictionary, put ( ) around it.")
+	}
+	p.scopes = append(p.scopes, names)
+	n := &Node{kind: nSmall, line: line, text: strings.Join(names, " "), a: p.expr()}
+	p.scopes = p.scopes[:len(p.scopes)-1]
+	return sized(n)
 }
 
 // Higher numbers are done first. "not" is 3
@@ -1186,11 +1376,27 @@ func (p *Parser) minus() *Node {
 	for p.isAt("-") {
 		lines = append(lines, p.next().at)
 	}
-	value := p.postfix()
+	value := p.power()
 	for i := len(lines) - 1; i >= 0; i-- {
 		value = sized(&Node{kind: nNeg, line: span(lines[i], lines[i], near(lines[i], p.lastAt)), a: value})
 	}
 	return value
+}
+
+// -2 ** 2 is -(2 ** 2), and 2 ** 3 ** 2 is 2 ** (3 ** 2), like in Python and in maths
+func (p *Parser) power() *Node {
+	value := p.postfix()
+	if !p.continues("**") {
+		return value
+	}
+	line := p.next().at
+	p.nesting++
+	if p.nesting > maxNesting {
+		mistake(line, "too many brackets inside each other. Split it up using let.")
+	}
+	right := p.minus()
+	p.nesting--
+	return sized(&Node{kind: nBin, line: p.cover(line, value), text: "**", a: value, b: right})
 }
 
 func (p *Parser) postfix() *Node {
@@ -1200,7 +1406,7 @@ func (p *Parser) postfix() *Node {
 		case p.continues("("):
 			line := p.next().at
 			items := p.arguments()
-			value = sized(&Node{kind: nCall, line: p.cover(line, value), a: value, items: items})
+			value = p.withKey(&Node{kind: nCall, line: p.cover(line, value), a: value, items: items})
 		case p.continues("["):
 			line := p.next().at
 			p.inside++
@@ -1234,7 +1440,52 @@ func (p *Parser) postfix() *Node {
 	}
 }
 
-// Like values, but some can have a name: read(path, sep=";"). Only Python packages have these. The checker makes sure
+// sorted(people, key=age, reverse=true) becomes a hidden built-in. Any other call stays as it is
+func (p *Parser) withKey(n *Node) *Node {
+	word := ""
+	if n.a.kind == nName && (n.a.text == ".sorted" || n.a.text == ".max" || n.a.text == ".min") {
+		word = n.a.text[1:]
+	}
+	named, twice := map[string]*Node{}, false
+	for _, part := range n.items {
+		if part.kind == nNamed {
+			twice = twice || named[part.text] != nil
+			named[part.text] = part.a
+		}
+	}
+	if word == "" || len(named) == 0 {
+		return sized(n)
+	}
+	allowed := "key"
+	if word == "sorted" {
+		allowed = "key and reverse"
+	}
+	for _, part := range n.items {
+		if part.kind == nNamed && part.text != "key" && (part.text != "reverse" || word != "sorted") {
+			mistake(part.line, "'%s' doesn't have '%s'. It has %s.", word, part.text, allowed)
+		}
+	}
+	if len(n.items) != len(named)+1 {
+		if twice {
+			mistake(n.line, "key= or reverse= is there twice.")
+		}
+		mistake(n.line, "'%s' with key= needs one list, like this: %s(people, key=age)", word, word)
+	}
+	key, reverse := named["key"], named["reverse"]
+	if key == nil {
+		key = &Node{kind: nNull, line: n.line, depth: 1}
+	}
+	items := []*Node{n.items[0], key}
+	if word == "sorted" {
+		if reverse == nil {
+			reverse = &Node{kind: nBool, line: n.line, depth: 1}
+		}
+		items = append(items, reverse)
+	}
+	return sized(&Node{kind: nCall, line: n.line, a: &Node{kind: nName, line: n.a.line, depth: 1, text: "." + word + "_by"}, items: items})
+}
+
+// Like values, but some can have a name: read(path, sep=";"). The checker puts those in their place
 func (p *Parser) arguments() []*Node {
 	p.inside++
 	var items []*Node
@@ -1339,12 +1590,15 @@ func (p *Parser) text() *Node {
 			at := p.next().at
 			p.inside++
 			value := p.expr()
-			if p.isAt(":") {
-				mistake(p.now.at, "%s", formatHelp)
+			name, items := "str", []*Node{value}
+			if p.now.kind == tFormat {
+				format := p.next()
+				checkFormat(format)
+				name, items = ".format", append(items, &Node{kind: nStr, line: at, depth: 1, text: format.text})
 			}
 			p.need("}", "after the value")
 			p.inside--
-			part = sized(&Node{kind: nCall, line: at, a: &Node{kind: nName, line: at, depth: 1, text: "str"}, items: []*Node{value}})
+			part = sized(&Node{kind: nCall, line: at, a: &Node{kind: nName, line: at, depth: 1, text: name}, items: items})
 		}
 		if result == nil {
 			result = part
@@ -1367,22 +1621,11 @@ func (p *Parser) list(line int) *Node {
 	if !p.isAt("]") {
 		items = append(items, p.expr())
 	}
-	if items != nil && p.take("for") {
-		names := p.names("a variable name")
-		p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
-		p.free = append(p.free[:used:used], slices.DeleteFunc(slices.Clone(p.free[used:]), func(name string) bool { return slices.Contains(names, name) })...)
-		n := &Node{kind: nComp, line: line, text: strings.Join(names, " "), a: items[0], b: p.binary(1)}
-		p.scopes = append(p.scopes, names)
-		if p.take("if") {
-			n.c = p.binary(1)
-		}
-		p.scopes = p.scopes[:len(p.scopes)-1]
-		if p.isAt("for") {
-			mistake(p.now.at, "a list can only have one 'for' in it. Use a normal loop with push.")
-		}
+	if items != nil && p.isAt("for") {
+		n := p.each(line, items[0], used)
 		p.need("]", "at the end of the list")
 		p.inside--
-		return sized(n)
+		return n
 	}
 	p.inside--
 	if items != nil && p.isAt(",") {
@@ -1396,26 +1639,90 @@ func (p *Parser) list(line int) *Node {
 	return sized(&Node{kind: nList, line: span(line, line, near(line, p.lastAt)), items: items})
 }
 
+// The part after the value: for x in numbers if x > 1. used is how many free names there were before the value
+func (p *Parser) each(line int, value *Node, used int) *Node {
+	p.next()
+	names := p.names("a variable name")
+	p.need("in", "after 'for "+strings.Join(names, ", ")+"'")
+	p.free = append(p.free[:used:used], slices.DeleteFunc(slices.Clone(p.free[used:]), func(name string) bool { return slices.Contains(names, name) })...)
+	n := &Node{kind: nComp, line: line, text: strings.Join(names, " "), a: value, b: p.binary(1)}
+	p.scopes = append(p.scopes, names)
+	if p.take("if") {
+		n.c = p.binary(1)
+	}
+	p.scopes = p.scopes[:len(p.scopes)-1]
+	if p.isAt("for") {
+		mistake(p.now.at, "a list can only have one 'for' in it. Use a normal loop with push.")
+	}
+	return sized(n)
+}
+
+const keyHelp = `dictionary keys need quotes, like "name". Found %s.`
+
+// {"name": 1}, {key: value}, {word: 1 for word in words}, or a set: {1, 2}
 func (p *Parser) dictionary(line int) *Node {
+	used := len(p.free)
 	p.inside++
 	n := &Node{kind: nDict, line: line}
-	defer func() { n.line = span(line, line, near(line, p.lastAt)) }()
+	whole := func() int { return span(line, line, near(line, p.lastAt)) }
+	hidden := func(name string, item *Node) *Node {
+		return sized(&Node{kind: nCall, line: whole(), a: &Node{kind: nName, line: line, depth: 1, text: name}, items: []*Node{item}})
+	}
+	var items []*Node
 	for !p.isAt("}") {
-		if p.now.kind != tStr {
-			found := problem(p.now.at, `dictionary keys need quotes, like "name". Found %s.`, p.found())
-			if p.problems == nil || p.now.kind != tName || p.tokens[p.position+1].text != ":" {
-				found.stop()
+		first, after := p.now, p.tokens[min(p.position+1, len(p.tokens)-1)]
+		colon := after.kind == tSymbol && after.text == ":"
+		word, key := "", (*Node)(nil)
+		if first.kind == tStr && colon {
+			word = p.next().text
+		} else {
+			if first.kind == tKeyword && colon {
+				found := problem(first.at, keyHelp, p.found())
+				if p.problems == nil {
+					found.stop()
+				}
+				*p.problems = append(*p.problems, found) // it's clear what was meant, so the rest can be read
+				word = p.next().text
+			} else {
+				key = p.expr()
 			}
-			*p.problems = append(*p.problems, found) // it's clear what was meant, so the rest can be read
+			if n.items == nil && !p.isAt(":") {
+				if p.isAt("for") {
+					mistake(p.now.at, "for a set, make a list and turn it into one: set([x * 2 for x in numbers])")
+				}
+				if items = append(items, key); !p.take(",") {
+					break
+				}
+				continue
+			}
+			if items != nil {
+				mistake(p.now.at, "this has a ':', but the ones before it don't. A dictionary has one for every key, and a set has none.")
+			}
+			if key != nil && key.kind == nNum {
+				mistake(first.at, `dictionary keys are always text, so put quotes around it: "%s".`, first.text)
+			}
 		}
-		n.keys = append(n.keys, p.next().text)
 		p.need(":", "after the key")
-		n.items = append(n.items, p.expr())
+		value := p.expr()
+		if p.isAt("for") && n.items == nil {
+			if key == nil {
+				key = &Node{kind: nStr, line: first.at, depth: 1, text: word}
+			}
+			pairs := p.each(line, sized(&Node{kind: nList, line: line, items: []*Node{key, value}}), used)
+			p.need("}", "to close the dictionary")
+			p.inside--
+			return hidden(".dict_of", pairs)
+		}
+		n.keys, n.other, n.items = append(n.keys, word), append(n.other, key), append(n.items, value)
 		if !p.take(",") {
 			break
 		}
 	}
 	p.need("}", "to close the dictionary")
 	p.inside--
+	if items != nil {
+		return hidden(".set", sized(&Node{kind: nList, line: line, items: items}))
+	}
+	n.line = whole()
 	return sized(n)
 }

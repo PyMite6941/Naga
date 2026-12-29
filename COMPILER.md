@@ -31,18 +31,23 @@ The Python version stops at the first mistake and gives its line. The native one
 | `open`, `str`, `shut` | text with values: `f"a {x}"`, `f'a {x}'` or `` `a ${x}` ``. Between the open and the shut are its pieces, and `{` value `}` |
 | `name` | a letter or `_`, then letters, digits or `_` |
 | `keyword` | `import python js as server client func fn let return yield if elif else while for in break continue try catch and or not true false null` |
-| `symbol` | `== != <= >= += -= *= /= // + - * / % < > = ( ) { } [ ] , . :` |
+| `symbol` | `=> == != <= >= += -= *= /= // ** + - * / % < > = ( ) { } [ ] , . :` |
+| `format` | what's after the `:` in `f"{x:.2f}"`: `.2f` |
 | `tag`, `attr`, `tagend`, `words`, `close` | the parts of `<p class="a">text</p>`: `p`, `class`, `>` or `/>`, `text`, `p` |
 | comment | `#` to the end of the line (thrown away, but the converters keep them) |
 
 **Text with values.** In `f" "`, `{{` and `}}` are normal braces. Text in `` ` ` `` can have more than one line, and `` \` `` and `\$`
-are allowed. The parser turns `f"hi {name}"` into `"hi " + str(name)`, so nothing after it knows the difference. A format like `{x:.2f}`
-is refused, with a hint to use `round`.
+are allowed. The parser turns `f"hi {name}"` into `"hi " + str(name)`, so nothing after it knows the difference.
+`{x:.2f}` becomes `.format(x, ".2f")`.
 
 **Colours.** `\[red]` and `\[\red]` in a text become what a terminal understands (`ESC[31m` and `ESC[39m`), so from
 there on it's normal text that can be joined, sent and saved. Closing goes back to the colour around it, if that's in the
 same text. `markup.py` and `markup.go` have the names. `print` leaves the codes out when nobody is looking at a terminal,
 and the page turns them into `<span>`s with a style from its own fixed list.
+
+**Formats** are a part of Python's: `[[fill] < > ^] [+] [0] [width] [,] [.digits] [f d %]`. The lexer only finds where one ends, and the
+parser checks it, so a wrong one is a mistake while compiling. Numbers go to the right and everything else to the left, like in Python.
+`.2` without an `f` means something surprising in Python, so it's refused. There are 15 digits at most, and `-0.00` is written as `0.00`.
 
 **Tags.** A `<` with a letter right after it starts a tag, unless there's a value in front of it on the same line, because then it compares:
 `a <b`. Inside `( )` and `[ ]`, the line doesn't matter. From there until the tag is closed, the lexer reads text, and only `{ }` has Naga code in it.
@@ -68,8 +73,9 @@ function   = ("server" | "client")? "func" name "(" parameters? ")" block
 class      = ("server" | "client")? "class" name ("extends" name ("." name)?)? "{" (field | method)* "}"
 field      = "let" name ("=" expr)?
 method     = "func" name "(" parameters? ")" block
-parameters = name (":" type)? ("," name (":" type)?)*
-type       = "num" | "str" | "bool" | "list" | "dict"
+parameters = parameter ("," parameter)*
+parameter  = name (":" type)? ("=" expr)?
+type       = "num" | "str" | "bool" | "list" | "dict" | "set"
 block      = "{" statement* "}"
 
 statement  = "let" names "=" several
@@ -78,7 +84,8 @@ statement  = "let" names "=" several
            | "if" expr block (("elif" | "else" "if") expr block)* ("else" block)?
            | "while" expr block
            | "for" names "in" expr block
-           | "try" block "catch" name? block
+           | "try" block ("catch" name? block)? ("finally" block)?   (at least one of the two)
+           | "match" expr "{" ("case" expr ("," expr)* block)+ ("else" block)? "}"
            | "break" | "continue"
            | target ("=" | "+=" | "-=" | "*=" | "/=") expr
            | target ("," target)+ "=" several
@@ -87,23 +94,26 @@ names      = name ("," name)*
 several    = expr ("," expr)*
 target     = name | expr "[" expr "]" | expr "." word
 
-expr       = or ("if" or "else" expr)?
+expr       = or ("if" or "else" expr)? | small
+small      = (name | "(" (name ("," name)*)? ")") "=>" expr
 or         = and ("or" and)*
 and        = not ("and" not)*
 not        = "not" not | compare
 compare    = add (("==" | "!=" | "<" | ">" | "<=" | ">=" | "in" | "not" "in") add)?
 add        = multiply (("+" | "-") multiply)*
 multiply   = minus (("*" | "/" | "//" | "%") minus)*
-minus      = "-" minus | postfix
+minus      = "-" minus | power
+power      = postfix ("**" minus)?
 postfix    = atom ( "(" arguments? ")" | "[" expr "]" | "[" expr? ":" expr? "]" | "." word )*
 atom       = num | str | "true" | "false" | "null" | name
-           | "(" expr ")" | "[" values? "]" | "{" pairs? "}" | tag | text
+           | "(" expr ")" | "[" values? "]" | "{" pairs? "}" | "{" values "}" | tag | text
            | "[" expr "for" names "in" or ("if" or)? "]"
-text       = open (str | "{" expr "}")* shut
+           | "{" expr ":" expr "for" names "in" or ("if" or)? "}"
+text       = open (str | "{" expr format? "}")* shut
 arguments  = values | (values ",")? name "=" expr ("," name "=" expr)*
 tag        = "<" what attribute* ("/>" | ">" (words | "{" expr "}" | tag)* "</" what ">")
 attribute  = word ("=" (str | "{" expr "}"))?
-pairs      = str ":" expr ("," str ":" expr)*
+pairs      = expr ":" expr ("," expr ":" expr)*
 ```
 
 **The new line rule.** There are no semicolons. A symbol that continues an expression has to be on the same line as
@@ -119,6 +129,11 @@ because then it goes inside.
 **A `func` or `every` without a side** runs where the only part runs. With two parts it's a mistake. With none, the program has a page if something in it is
 a `client`, or if this code uses `show`, `button`, `value`, `clear`, a tag, a live block, a js import or the `ui` or `window` library.
 Otherwise it's a terminal program. A library has to say the side.
+
+**`match`** becomes a hidden `let match.1 = value`, and one `if` with `==` for each case. `match`, `case`, `finally` and `=>` don't take
+any names away: `match` is only special at the start of a line with a value and a `{` after it.
+
+**Sorting with a key.** `sorted(people, key=age, reverse=true)` becomes `.sorted_by(people, age, true)`, and `max` and `min` work the same way.
 
 **More than one name.** `let a, b = pair` becomes a hidden `let parts.1 = .parts(pair, 2)`, and one `let` for each name. A loop and
 `a, b = b, a` work the same way. The values are all worked out before anything changes. A wrong amount is an error.
@@ -143,12 +158,15 @@ Every node is a tuple: its kind, its line, then its parts.
 | `if` | condition, yes, no (a list, or None) |
 | `while` | condition, body |
 | `for` | name, list, body |
-| `try` | body, name or None, what to do after an error |
+| `try` | body, name or None, what to do after an error (or None), what to do at the end (or None) |
+| `default` | name, value (goes at the start of the function, before the `type` of the same name) |
+| `missing` | nothing (a value that a call left out, when a later one is there) |
 | `type` | name, type (goes at the start of the function) |
 | `expr` | value |
 | `break`, `continue`, `null` | nothing |
 | `num`, `str`, `name`, `bool` | value |
-| `list`, `dict` | items, or (key, value) pairs |
+| `list`, `dict` | items, or (key, value) pairs. A key is a text, or a node if it's worked out |
+| `small` | names, the names around it that it uses (from the checker), value |
 | `bin` | symbol, left, right (also `and`, `or`, `in`, and `+=` inside an `assign`) |
 | `not`, `neg` | value |
 | `call` | function, arguments |
@@ -165,10 +183,23 @@ Every node is a tuple: its kind, its line, then its parts.
 ## Names
 
 - `let` creates a variable until the end of its block. It can't reuse a name that is still visible, including imports, functions and built-ins.
-- `max min sum abs round sorted reversed enumerate zip int float list any all` are built-ins that a program can also use as its own names. The parser knows what exists at each place, and writes `.max` in the tree when the built-in is meant. They can only be called.
+- `max min sum abs round sorted reversed enumerate zip int float list any all set` are built-ins that a program can also use as its own names. The parser knows what exists at each place, and writes `.max` in the tree when the built-in is meant. They can only be called.
 - Every name gets `_` added in the output (`class` becomes `class_`), so it can't clash with a Python or JavaScript word.
 - `import js "js:globals" as web` gives the browser's own functions, like `import python builtins` does for Python's.
 - npm packages come from esm.sh. Fix a version with `"pkg@1.2.3"`, so an update can't break the program.
+
+## Values and funcs
+
+- **First values.** `func greet(name, word="Hi")`. The value after `=` is worked out at each call that needs it, so `to=[]` is a new list every time. It can use the inputs before it. After the first input with one, all of them need one.
+- **By name.** `greet("Ana", word="Yo")` works for the program's own funcs, classes and methods. The checker puts the values in their place, so the writers never see the names. For a method (`dog.say(word="Yo")`) that happens while running, because only then it's known what the box is. Values are worked out in the order of the inputs.
+- A left-out value travels over the network as `{"naga missing": true}` if a later one is there. The server refuses that for an input that has no first value.
+- **Small funcs.** `x => x * 2` is a value. Only an expression fits after `=>`. It remembers the values of the variables around it **as they are when it's made**, which is what people expect in a loop. It can't change them. Shared variables of the part are read when it runs.
+- A small func needs exactly its amount of values. On the page extra ones are dropped, because browsers and npm packages often give more than you ask for.
+- A method that replaces another one has to work for every call that the other one works for.
+- **`finally`** runs after the `try` and the `catch`, also when something is returned or goes wrong in them. `return`, `yield`, and a `break` or `continue` that leaves it are refused, because they'd hide a mistake.
+- **`**`** with a whole number multiplies again and again, in the same order on both sides, so the answers are the same to the last digit. An answer that's too big is an error. In the Python version, whole numbers above 2**53 become normal numbers here, like they are on the page.
+- **Sets** keep their order. Only numbers, text, true, false and null fit in, and `1` and `true` are different, like with `==`. A loop goes over a copy, so the set can change in it. They have Python's functions, but not `|` and `&`. On the network a set is `{"naga set": [1, 2]}`.
+- **Keys.** `{name: 1}` uses what's in `name`. If there's no such variable, the mistake says that the quotes are missing, because that's how people who know JavaScript write a normal key. `{name: name}` is refused for the same reason.
 
 ## The frontend and the backend
 
@@ -179,7 +210,7 @@ Every node is a tuple: its kind, its line, then its parts.
 - A `let` directly in a part that one of its funcs uses becomes a shared variable of that side. It's `null` until its line runs. Any other `let` stays inside the part.
 - `func`, `class`, `every`, `live let` and `saved let` go directly in a part, not deeper. In the tree they have the side `server` or `client`.
 - Outside the parts, `server func`, `client func`, `server let`, `client let`, `server every` and so on mean the same. Naga's own libraries are written that way. In a part, those words are a mistake.
-- **A func of the backend is also a value in the frontend.** `button("Go", save)`, `onclick={save}` and `xs.map(save)` call it over the network. In the output that's `_backend("save", 1)`, which is the same function each time. A func with `yield` can't be one.
+- **A func of the backend is also a value in the frontend.** `button("Go", save)`, `onclick={save}` and `xs.map(save)` call it over the network. In the output that's `_backend("save", 1)`, or `_backend("save", 1, 2)` for one or two values, which is the same function each time. A func with `yield` can't be one.
 - **Each part has its own names.** The checker has a view for each side. A name is only taken if this side could see it: its own things, what both sides share, live variables, and for the frontend the backend's funcs.
 - A class outside both parts works on both sides.
 - `main` is an ordinary name. A program that only has a `main` gets a hint, because in other languages it would start there.
@@ -202,7 +233,7 @@ Every node is a tuple: its kind, its line, then its parts.
 - A class in a part stays on that side. Outside them, a class works on both, so it can only use its own values, the built-in functions that work on both sides, and other classes for both sides.
 - `Dog(...)` makes an object. Without `init`, the values fill the fields in order, with the fields of the class above first. With `init`, each field gets its first value or `null`, and then `init` runs. First values are worked out again for each object.
 - Every field is written at the top of the class. `self.typo` is a mistake while compiling, and `dog.typo` an error while running.
-- `super.name(...)` calls the class above the one that it's written in. A method that replaces another one needs the same number of values, except `init`.
+- `super.name(...)` calls the class above the one that it's written in. A method that replaces another one has to take the same values, except `init`.
 - `dog.say` without `( )` is a function that remembers its object, so it can be given to `button`.
 - Objects are always true. Two objects are only equal if they're the same one. `str(dog)` is `Dog {"name": "Rex"}`, and objects inside it are only a name, because objects often know each other.
 - A class can't be used as a value, and `yield` doesn't work in one.
@@ -299,8 +330,7 @@ pattern, goes to JavaScript's own, so `xs.map(double)` works there. The list fun
 **Packages compare in their own way.** `column > 5` gives a whole column if the package says so. Only `if`, `and`, `or`, `not`
 and `in` need true or false.
 
-**Named values** (`sep=";"`) only work in calls like `box.name(...)` in server code, on something from a Python package. That's
-checked while running, because only then it's known what the box is.
+**Named values** (`sep=";"`) are handed on when the box in `box.name(...)` comes from a Python package. JavaScript's own functions don't have them.
 
 # Libraries
 

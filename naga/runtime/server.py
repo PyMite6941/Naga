@@ -168,16 +168,23 @@ def _call(connection, path, headers, body, end):
         raise _Refuse(413, "the request is too big")
     while len(body) < int(length):
         body += _receive(connection, 65536, end)
-    function, amount = found
+    function, least, most = found
     json = _json()
     try:
         values = json.loads(body[: int(length)])
     except (ValueError, RecursionError):
         raise _Refuse(400, "that isn't JSON") from None
-    if type(values) is not list or len(values) != amount:
-        raise _Refuse(400, f"this function needs {amount} values")
+    if type(values) is not list or not least <= len(values) <= most:
+        raise _Refuse(400, f"this function needs {_amount(least, most).replace('argument', 'value')}")
     try:
-        result = function(*map(_unpack, values))
+        if b'"naga ' in body:
+            left_out = {"naga missing": True}
+            if left_out in values[:least]:
+                raise _Refuse(400, "this function needs that value")
+            values = [_missing if x == left_out else _unpack(x) for x in values]
+        result = function(*values)
+    except _Refuse:
+        raise
     except Exception as problem:
         print(f"error in the backend: {type(problem).__name__}: {problem}", file=_sys.stderr, flush=True)
         raise _Refuse(500, _message(problem)) from None

@@ -76,6 +76,8 @@ func writeJSON(th *Thread, out []byte, v Value, depth int) []byte {
 			out = writeJSON(th, out, item, depth+1)
 		}
 		return append(out, ']')
+	case *Set:
+		return append(writeJSON(th, append(out, `{"naga set": `...), Value{p: &List{x.items}}, depth), '}')
 	case *Dict:
 		out = append(out, '{')
 		for i, key := range x.keys {

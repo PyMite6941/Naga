@@ -5,7 +5,7 @@
 # name, so these never clash with the program's own names.
 import os
 
-from naga.checker import check
+from naga.checker import check, names_in
 from naga.errors import NagaError
 from naga.lexer import lex
 from naga.parser import Node, node, parse
@@ -203,7 +203,7 @@ def step_aside(item, taken):
         return [part + "." if type(part) is str and part in taken else step_aside(part, taken) for part in item]
     if not isinstance(item, tuple):
         return item
-    place = {"name": 2, "let": 2, "for": 2, "type": 2, "try": 3}.get(item[0]) if type(item[1]) is int else None
+    place = {"name": 2, "let": 2, "for": 2, "type": 2, "default": 2, "try": 3}.get(item[0]) if type(item[1]) is int else None
     if item[0] == "comp" and type(item[1]) is int:
         item = Node((*item[:3], " ".join(name + "." if name in taken else name for name in item[3].split(" ")), *item[4:]))
         item.depth = 1
@@ -229,15 +229,6 @@ def in_order(classes):
     for item in classes:
         add(item)
     return result
-
-
-def names_in(item, found):
-    if isinstance(item, (tuple, list)):
-        if len(item) == 3 and item[0] == "name":
-            found.add(item[2])
-        for part in item:
-            names_in(part, found)
-    return found
 
 
 class Renamer:
@@ -270,7 +261,7 @@ class Renamer:
             return item
         kind = item[0]
         if type(item[1]) is not int:
-            return (item[0], self.visit(item[1]))  # a dictionary's key and value
+            return (self.visit(item[0]), self.visit(item[1]))  # a dictionary's key and value
         if kind == "name":
             if item[2] in self.names:
                 raise NagaError(item[1], f"'{item[2]}' is a library. Use something from it, like {item[2]}.{self.example(item[2])}")
@@ -281,6 +272,9 @@ class Renamer:
             self.check_new(item[3] if kind == "try" else item[2], item[1], [*self.names, *self.own])
         if kind == "comp":
             for name in item[3].split(" "):
+                self.check_new(name, item[1], [*self.names, *self.own])
+        if kind == "small":
+            for name in item[2]:
                 self.check_new(name, item[1], [*self.names, *self.own])
         rebuilt = [self.visit(part) for part in item[2:]]
         if hasattr(item, "depth"):

@@ -23,14 +23,14 @@ HINTS = {
     ast.ClassDef: "classes. Use dictionaries and functions instead",
     ast.With: "with. Call open and close yourself, or use pathlib",
     ast.Nonlocal: "nonlocal",
-    ast.Lambda: "lambda. Make a named function instead",
+    ast.Lambda: "a lambda. Make a named function instead, or write it yourself in Naga: x => x * 2",
     ast.FunctionDef: "functions inside functions. Move it to the top level",
     ast.AsyncFunctionDef: "async functions",
     ast.Yield: "yield. Build a list and return it",
     ast.YieldFrom: "yield. Build a list and return it",
     ast.Await: "await",
     ast.NamedExpr: ":=. Assign on its own line first",
-    ast.Match: "match. Use if and elif",
+    ast.Match: "match with patterns. Use if and elif, or write match x { case 1 { } } yourself in Naga",
     ast.Starred: "* unpacking",
 }
 
@@ -358,8 +358,16 @@ class PythonConverter(Lowerer):
 
     def try_(self, node):
         line = node.lineno
-        if node.finalbody:
-            raise Unsupported(line, "Naga doesn't have finally. Put that code after the try.")
+        for part in node.finalbody:
+            for inside in ast.walk(part):
+                if isinstance(inside, (ast.Return, ast.Break, ast.Continue)):
+                    raise Unsupported(inside.lineno, "return, break or continue inside finally can't be converted. Put it after the try.")
+        if not node.handlers:
+            body = self.block(node.body)
+            self.out.append(("try", 0, body, None, None, self.block(node.finalbody)))
+            return
+        if node.finalbody and node.orelse:
+            raise Unsupported(line, "a try with both else and finally can't be converted. Put the else part at the end of the try.")
         if len(node.handlers) != 1:
             raise Unsupported(line, "Naga has one catch for every problem. Use a single except.")
         handler = node.handlers[0]
@@ -380,7 +388,8 @@ class PythonConverter(Lowerer):
         caught = self.block(handler.body)
         self.errors.pop()
         self.scopes.pop()
-        self.out.append(("try", 0, body, problem if mentions(caught, problem) else None, caught))
+        last = self.block(node.finalbody) if node.finalbody else None
+        self.out.append(("try", 0, body, problem if mentions(caught, problem) else None, caught, last))
         if node.orelse:
             self.out.append(("if", 0, name(worked), self.block(node.orelse), None))
 
@@ -491,7 +500,7 @@ class PythonConverter(Lowerer):
     def unsupported(self, node):
         thing = next((hint for kind, hint in HINTS.items() if isinstance(node, kind)), None)
         thing = thing or type(node).__name__.lower()
-        raise Unsupported(node.lineno, f"Naga doesn't have {thing}.")
+        raise Unsupported(node.lineno, f"can't convert {thing}.")
 
     def expr(self, node):
         if isinstance(node, ast.Constant):

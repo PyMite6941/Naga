@@ -2,12 +2,13 @@
 import json
 import keyword
 
-from naga.builtins import BUILTINS
+from naga.builtins import BUILTINS, HELPER
+from naga.checker import least, names_in
 from naga.link import in_order
 from naga.runtime import PYTHON, PYTHON_SERVER
 
 HELPERS = {
-    "//": "_floor", "in": "_has", "+=": "_grow", "+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "%": "_mod",
+    "//": "_floor", "in": "_has", "+=": "_grow", "+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "%": "_mod", "**": "_pow",
     "==": "_eq", "!=": "_ne", "<": "_less", ">": "_more", "<=": "_less_eq", ">=": "_more_eq",
 }  # fmt: skip
 
@@ -27,14 +28,6 @@ def live_names(tree):
         if item[2] == "client":
             names_in(item[5:], used)
     return [item[3] for item in tree[4] if item[2] in ("live", "saved") and item[3] in used]
-
-
-def names_in(item, found):
-    if isinstance(item, (tuple, list)):
-        if len(item) == 3 and item[0] == "name":
-            found.add(item[2])
-        for part in item:
-            names_in(part, found)
 
 
 def timers(tree, side):
@@ -83,7 +76,7 @@ def write_python(tree):
     called = set()
     names_in([[item[5:] for item in [*functions, *classes] if item[2] == "client"], [item[4] for item in shared if item[2] == "client"]], called)
     table = [
-        f"    {json.dumps(item[3])}: ({mangle(item[3])}, {len(item[4])}),"
+        f"    {json.dumps(item[3])}: ({mangle(item[3])}, {least(item)}, {len(item[4])}),"
         for item in functions
         if item[2] == "server" and item[3] in called
     ]
@@ -107,7 +100,8 @@ def first_value(item):
 
 
 def function(item, shared):
-    names = ", ".join(map(mangle, item[4]))
+    optional = {part[2] for part in item[5] if part[0] == "default"}
+    names = ", ".join(mangle(name) + ("=_missing" if name in optional else "") for name in item[4])
     changed = sorted(assigned(item[5], set()) & shared)
     extra = [f"    global {', '.join(map(mangle, changed))}"] if changed else []
     return [f"def {mangle(item[3])}({names}):", *extra, *block(item[5], 1)]
@@ -122,7 +116,8 @@ def class_(item, shared):
         body = with_above(body, mangle(base[2]) if base is not None else "")
         made = function(("fn", line, side, "", ["self", *parameters], body), shared)
         lines += [made[0].replace("def _(", f"def {start}{method}(", 1), *made[1:], "", ""]
-        table.append(f"{json.dumps(method)}: ({start}{method}, {len(parameters)})")
+        names = [name.rstrip(".") for name in parameters]
+        table.append(f"{json.dumps(method)}: ({start}{method}, {least(('fn', line, side, method, parameters, body))}, {json.dumps(names)})")
     firsts = [f"{json.dumps(field)}: " + ("None" if value is None else f"lambda: {expr(value)}") for _, _, field, value in fields]
     above = mangle(base[2]) if base is not None else "_Object"
     return [*lines, f"{mangle(name)} = _class({json.dumps(name)}, {above}, {json.dumps(side)}, {{{', '.join(firsts)}}}, {{{', '.join(table)}}})"]
@@ -176,10 +171,14 @@ def statement(item, depth):
         return [f"{space}_set({expr(target[2])}, {expr(target[3])}, {expr(item[3])})"]
     if kind == "try":
         inside = [f"{space}    {mangle(item[3])} = _message(_error)"] if item[3] else []
-        lines = [f"{space}try:", *block(item[2], depth + 1), f"{space}except Exception as _error:", *inside]
-        return lines + (block(item[4], depth + 1) if item[4] or not inside else [])
+        lines = [f"{space}try:", *block(item[2], depth + 1)]
+        if item[4] is not None:
+            lines += [f"{space}except Exception as _error:", *inside, *(block(item[4], depth + 1) if item[4] or not inside else [])]
+        return lines + ([f"{space}finally:", *block(item[5], depth + 1)] if item[5] is not None else [])
     if kind == "every":
         return [space + "pass"]
+    if kind == "default":
+        return [f"{space}if {mangle(item[2])} is _missing:", f"{space}    {mangle(item[2])} = {expr(item[3])}"]
     if kind == "type":
         return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2].rstrip(".")}")']
     if kind == "expr":
@@ -209,7 +208,7 @@ def expr(item):
     if kind == "list":
         return f"[{', '.join(map(expr, item[2]))}]"
     if kind == "dict":
-        return "{" + ", ".join(f"{key!r}: {expr(value)}" for key, value in item[2]) + "}"
+        return "{" + ", ".join(f"{repr(key) if type(key) is str else f'_key({expr(key)})'}: {expr(value)}" for key, value in item[2]) + "}"
     if kind == "not":
         return f"(not {expr(item[2])})"
     if kind == "neg":
@@ -235,6 +234,12 @@ def expr(item):
         return f"{box}.{item[3]}"
     if kind == "named":
         return f"{item[2]}={expr(item[3])}"
+    if kind == "missing":
+        return "_missing"
+    if kind == "small":
+        # The variables around it are remembered as they are now
+        names = [*map(mangle, item[2]), *(f"{mangle(name)}={mangle(name)}" for name in item[3])]
+        return f"_small({len(item[2])}, lambda {', '.join(names)}: {expr(item[4])})"
     if kind == "call":
         function = item[2]
         if function[0] == "attr" and function[2][0] == "name" and len(function[2]) == 4:
@@ -243,7 +248,9 @@ def expr(item):
         if item[3] and item[3][-1][0] == "named":
             return f"_named({expr(function[2])}).{function[3]}({', '.join(map(expr, item[3]))})"
         is_builtin = function[0] == "name" and function[2] in BUILTINS
-        name = "_" + function[2].lstrip(".") if is_builtin else expr(function)
+        if function[0] == "name" and function[2] == ".format":
+            return f"_format({expr(item[3][0])}, {item[3][1][2]!r})"
+        name = HELPER.get(function[2], "_" + function[2].lstrip(".")) if is_builtin else expr(function)
         return f"{name}({', '.join(map(expr, item[3]))})"
     if item[2] in ("and", "or"):
         return f"({expr(item[3])} {item[2]} {expr(item[4])})"

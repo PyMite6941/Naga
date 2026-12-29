@@ -1,8 +1,10 @@
 # Stage 2: tokens -> tree
 # One function per grammar rule in COMPILER.md. Every node is (kind, line, ...)
+import re
+
 from naga.builtins import PLACES, SPARE, START
 from naga.errors import NagaError
-from naga.lexer import FORMAT_HELP
+from naga.lexer import CLOSES, OPENS
 
 # Python refuses very deeply nested brackets, so Naga stops well before that
 MAX_DEPTH = 80
@@ -11,7 +13,7 @@ MAX_BLOCKS = 18
 
 COMPARE = ("==", "!=", "<", ">", "<=", ">=")
 CHANGE = ("+=", "-=", "*=", "/=")
-TYPES = ("num", "str", "bool", "list", "dict")
+TYPES = ("num", "str", "bool", "list", "dict", "set")
 # Higher numbers are done first. "not" is 3
 LEVELS = {"or": 1, "and": 2, "in": 4, "+": 5, "-": 5, "*": 6, "/": 6, "//": 6, "%": 6} | dict.fromkeys(COMPARE, 4)
 
@@ -24,7 +26,29 @@ HABITS = {
     "const": "'let'",
     "var": "'let'",
     "from": "'import python package' and then package.name",
+    "switch": "'match'",
+    "enum": "a class or a dictionary",
+    "struct": "'class'",
+    "interface": "'class'",
+    "lambda": "x => x * 2",
 }
+KEY_HELP = 'dictionary keys need quotes, like "name". Found {}.'
+# What can come after the : in f"{x:.2f}": a character to fill with, < > or ^, + for a plus sign, 0, the width, a comma, digits, and f d or %
+FORMAT = re.compile(r"(?:(?P<fill>[^{}])?(?P<align>[<>^]))?(?P<plus>\+)?(?P<zero>0)?(?P<width>[1-9][0-9]{0,2})?(?P<comma>,)?(?:\.(?P<digits>[0-9]{1,2}))?(?P<kind>[fd%])?")
+
+
+def format_problem(text):
+    """What's wrong with a format, or None."""
+    found = FORMAT.fullmatch(text)
+    if found is None or text == "":
+        return f"':{text}' isn't a format. Some that work: {{x:.2f}} for 2 digits, {{x:,}} for 1,000 and {{x:>10}} for a width of 10."
+    if found["digits"] and found["kind"] not in ("f", "%"):
+        return f"put an f at the end of ':{text}', like this: {{x:.{found['digits']}f}}."
+    if found["digits"] and int(found["digits"]) > 15:
+        return "a format can have 15 digits at most."
+    if found["zero"] and (found["comma"] or found["align"] or not found["width"]):
+        return f"the 0 in ':{text}' fills up a number to a width, like this: {{x:05}}. It can't be used with a comma or < > ^."
+    return None
 
 
 def has_call(item):
@@ -46,7 +70,10 @@ def node(kind, line, *parts):
             deepest = max(deepest, part.depth)
         elif type(part) is list:
             for item in part:
-                deepest = max(deepest, (item if type(item) is Node else item[1]).depth)
+                if type(item) is not Node:  # a dictionary's key and value
+                    deepest = max(deepest, getattr(item[0], "depth", 1))
+                    item = item[1]
+                deepest = max(deepest, item.depth)
     result.depth = deepest + 1
     if deepest >= MAX_DEPTH:
         raise NagaError(line, "this expression is too long. Split it up using let.")
@@ -158,6 +185,28 @@ class Parser:
         after = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
         if self.now.kind == "name" and self.now.text in HABITS and after.kind in ("name", "keyword"):
             raise NagaError(self.now.line, f"use {HABITS[self.now.text]} instead of '{self.now.text}'.")
+        if self.starts_match("switch"):
+            raise NagaError(self.now.line, "use 'match' instead of 'switch'.")
+
+    def starts_match(self, word):
+        """match is only special in front of a value and a {, so it still works as a name."""
+        if self.now.kind != "name" or self.now.text != word:
+            return False
+        depth, line = 0, self.now.line
+        for i in range(self.position + 1, len(self.tokens)):
+            token = self.tokens[i]
+            first = i == self.position + 1
+            if token.line != line and not depth or token.kind == "end":
+                return False
+            if token.kind == "symbol":
+                if token.text == "{" and not depth and not first:
+                    return True
+                if first and token.text not in ("(", "[", "{", "-") or not depth and token.text in ("=", *CHANGE):
+                    return False
+                depth += (token.text in OPENS) - (token.text in CLOSES)
+                if depth < 0:
+                    return False
+        return False
 
     # Programs
 
@@ -364,20 +413,31 @@ class Parser:
     def inputs(self):
         # The parameters, and then the body with their types in front
         self.need("(", "after the function name")
-        parameters, types = [], []
+        parameters, types, optional = [], [], False
         self.scopes = [set()]
+        self.inside += 1
         while not self.is_at(")"):
             line = self.now.line
-            parameters.append(self.new_name("a parameter name"))
+            parameters.append(self.need_name("a parameter name"))
+            kind = None
             if self.take(":"):
                 kind = self.now.text
                 if kind not in TYPES:
                     raise NagaError(self.now.line, f"'{kind}' isn't a type. Use {', '.join(TYPES)}.")
                 self.next()
+            if self.take("="):
+                # Worked out at each call, so a list isn't shared between them
+                types.append(("default", line, parameters[-1], self.expr()))
+                optional = True
+            elif optional:
+                raise NagaError(line, f"'{parameters[-1]}' needs a value after = too, because the one before it has one.")
+            self.scopes[0].add(parameters[-1])
+            if kind:
                 types.append(("type", line, parameters[-1], kind))
             if not self.take(","):
                 break
         self.need(")", "after the parameters")
+        self.inside -= 1
         return parameters, types + self.block()
 
     def is_class(self):
@@ -438,11 +498,6 @@ class Parser:
         self.scopes.pop()
         self.blocks -= 1
         return statements
-
-    def new_name(self, where):
-        name = self.need_name(where)
-        self.scopes[-1].add(name)
-        return name
 
     def names(self, where):
         """One name, or more with a comma between them."""
@@ -519,9 +574,17 @@ class Parser:
             return ("for", line, item, over, [first, *(("let", line, name, part) for name, part in zip(names, parts)), *self.block(*names)])
         if self.take("try"):
             body = self.block()
-            self.need("catch", "after the try block")
-            name = None if self.is_at("{") else self.need_name("a name for the error")
-            return ("try", line, body, name, self.block(name) if name else self.block())
+            name = after = last = None
+            if not self.is_word("finally", "{"):
+                self.need("catch", "after the try block")
+                name = None if self.is_at("{") else self.need_name("a name for the error")
+                after = self.block(name) if name else self.block()
+            if self.is_word("finally", "{"):
+                self.next()
+                last = self.block()
+            return ("try", line, body, name, after, last)
+        if self.starts_match("match"):
+            return self.match()
         if self.take("break"):
             return ("break", line)
         if self.take("continue"):
@@ -555,6 +618,41 @@ class Parser:
             value = ("call", line, ("name", line, "show"), [value])
         return ("expr", line, value)
 
+    def match(self):
+        """match x { case 1, 2 { } else { } } becomes a hidden variable, and an if for each case."""
+        line = self.next().line
+        value = self.expr()
+        hidden = self.hide("match")
+        opening = self.need("{", "to start the cases")
+        cases, other = [], None
+        while not self.is_at("}"):
+            at = self.now.line
+            if self.now.kind == "end":
+                raise NagaError(opening.line, "this '{' is never closed. Add a '}'.")
+            if other is not None:
+                raise NagaError(at, "else is for everything that's left, so it has to be the last one in a match.")
+            if self.take("else") or self.is_word("default", "{") and self.next():
+                other = self.block()
+                continue
+            if self.now.kind != "name" or self.now.text != "case":
+                raise NagaError(at, f"a match only has 'case' and 'else' in it, but found {self.found()}.")
+            self.next()
+            if self.is_word("_", "{"):
+                raise NagaError(at, "write 'else' instead of 'case _'.")
+            test = None
+            while True:
+                same = node("bin", at, "==", Node(("name", at, hidden)), self.expr())
+                test = same if test is None else node("bin", at, "or", test, same)
+                if not self.take(","):
+                    break
+            cases.append((at, test, self.block()))
+        self.next()
+        if not cases:
+            raise NagaError(line, "a match needs at least one case, like this: match x { case 1 { } else { } }")
+        for at, test, body in reversed(cases):
+            other = [("if", at, test, body, other)]
+        return [("let", line, hidden, value), *other]
+
     def if_(self):
         line = self.next().line
         condition = self.expr()
@@ -571,6 +669,10 @@ class Parser:
         self.nesting += 1
         if self.nesting > MAX_NESTING:
             raise NagaError(self.now.line, "too many brackets inside each other. Split it up using let.")
+        if self.is_small():
+            result = self.small()
+            self.nesting -= 1
+            return result
         result = self.binary(1)
         if self.continues("if"):
             before = self.position, self.now, self.last_line, len(self.free)
@@ -584,6 +686,38 @@ class Parser:
                 self.need("else", "after the condition, like this: 1 if ready else 2")
                 result = node("pick", line, condition, result, self.expr())
         self.nesting -= 1
+        return result
+
+    def is_small(self):
+        """Is this the start of x => ..., or (a, b) => ...?"""
+        tokens, i = self.tokens, self.position
+        if self.now.kind == "name":
+            return tokens[i + 1].text == "=>" and tokens[i + 1].kind == "symbol"
+        if not self.is_at("("):
+            return False
+        i += 1
+        while tokens[i].kind == "name" and tokens[i + 1].text == ",":
+            i += 2
+        i += tokens[i].kind == "name"
+        return tokens[i].text == ")" and tokens[i].kind == "symbol" and tokens[i + 1].text == "=>" and tokens[i + 1].kind == "symbol"
+
+    def small(self):
+        """x => x * 2 is a func with one value and no name. The checker fills in which variables around it it uses."""
+        line, names = self.now.line, []
+        if self.take("("):
+            while not self.take(")"):
+                names.append(self.need_name("a parameter name"))
+                self.take(",")
+        else:
+            names.append(self.need_name("a parameter name"))
+        self.need("=>", "after the names")
+        if self.is_at("{"):
+            raise NagaError(self.now.line, "only one value fits after =>. For more lines, make a func. For a dictionary, put ( ) around it.")
+        self.scopes.append(set(names))
+        body = self.expr()
+        self.scopes.pop()
+        result = Node(("small", line, names, [], body))
+        result.depth = node("not", line, body).depth
         return result
 
     def binary(self, lowest):
@@ -625,9 +759,22 @@ class Parser:
         lines = []
         while self.is_at("-"):
             lines.append(self.next().line)
-        value = self.postfix()
+        value = self.power()
         for line in reversed(lines):
             value = node("neg", line, value)
+        return value
+
+    def power(self):
+        # -2 ** 2 is -(2 ** 2), and 2 ** 3 ** 2 is 2 ** (3 ** 2), like in Python and in maths
+        value = self.postfix()
+        if not self.continues("**"):
+            return value
+        line = self.next().line
+        self.nesting += 1
+        if self.nesting > MAX_NESTING:
+            raise NagaError(line, "too many brackets inside each other. Split it up using let.")
+        value = node("bin", line, "**", value, self.minus())
+        self.nesting -= 1
         return value
 
     def postfix(self):
@@ -635,7 +782,7 @@ class Parser:
         while self.continues("(", "[", "."):
             symbol = self.next()
             if symbol.text == "(":
-                value = node("call", symbol.line, value, self.values(")", True))
+                value = self.with_key(symbol.line, value, self.values(")", True))
             elif symbol.text == "[":
                 self.inside += 1
                 start = None if self.is_at(":") else self.expr()
@@ -653,6 +800,24 @@ class Parser:
                 value = node("attr", symbol.line, value, self.next().text)
         return value
 
+    def with_key(self, line, function, given):
+        """sorted(people, key=age, reverse=true) becomes a hidden built-in. Any other call stays as it is."""
+        word = function[2][1:] if function[0] == "name" and function[2][0] == "." else ""
+        named = {part[2]: part[3] for part in given if part[0] == "named"}
+        if word not in ("sorted", "max", "min") or not named:
+            return node("call", line, function, given)
+        allowed = ("key", "reverse") if word == "sorted" else ("key",)
+        for part in given:
+            if part[0] == "named" and part[2] not in allowed:
+                raise NagaError(part[1], f"'{word}' doesn't have '{part[2]}'. It has {' and '.join(allowed)}.")
+        if len(given) != len(named) + 1:
+            twice = len([part for part in given if part[0] == "named"]) > len(named)
+            raise NagaError(line, "key= or reverse= is there twice." if twice else f"'{word}' with key= needs one list, like this: {word}(people, key=age)")
+        values = [given[0], named.get("key", node("null", line))]
+        if word == "sorted":
+            values.append(named.get("reverse", node("bool", line, False)))
+        return node("call", line, Node(("name", function[1], f".{word}_by")), values)
+
     def values(self, closing, in_call=False):
         self.inside += 1
         items = []
@@ -660,7 +825,7 @@ class Parser:
         while not self.is_at(closing):
             after = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
             if in_call and self.now.kind == "name" and after.kind == "symbol" and after.text == "=":
-                # Only Python packages have these. The checker makes sure
+                # The checker puts these in their place
                 name = self.next()
                 self.next()
                 items.append(node("named", name.line, name.text, self.expr()))
@@ -720,11 +885,15 @@ class Parser:
                 at = self.next().line
                 self.inside += 1
                 value = self.expr()
-                if self.is_at(":"):
-                    raise NagaError(self.now.line, FORMAT_HELP)
+                if self.now.kind == "format":
+                    text = self.next()
+                    if problem := format_problem(text.text):
+                        raise NagaError(text.line, problem)
+                    part = node("call", at, Node(("name", at, ".format")), [value, Node(("str", at, text.text))])
+                else:
+                    part = node("call", at, Node(("name", at, "str")), [value])
                 self.need("}", "after the value")
                 self.inside -= 1
-                part = node("call", at, Node(("name", at, "str")), [value])
             result = part if result is None else node("bin", line, "+", result, part)
         self.next()
         return result or Node(("str", line, ""))
@@ -734,20 +903,11 @@ class Parser:
         used = len(self.free)
         self.inside += 1
         items = [] if self.is_at("]") else [self.expr()]
-        if items and self.take("for"):
-            names = self.names("a variable name")
-            self.need("in", f"after 'for {', '.join(names)}'")
-            self.free[used:] = [name for name in self.free[used:] if name not in names]
-            over, test = self.binary(1), None
-            self.scopes.append(set(names))
-            if self.take("if"):
-                test = self.binary(1)
-            self.scopes.pop()
-            if self.is_at("for"):
-                raise NagaError(self.now.line, "a list can only have one 'for' in it. Use a normal loop with push.")
+        if items and self.is_at("for"):
+            result = self.each(line, items[0], used)
             self.need("]", "at the end of the list")
             self.inside -= 1
-            return node("comp", line, items[0], " ".join(names), over, test)
+            return result
         self.inside -= 1
         if items and self.is_at(","):
             self.next()
@@ -794,17 +954,58 @@ class Parser:
         self.inside -= 1
         return value
 
+    def each(self, line, value, used):
+        """The part after the value: for x in numbers if x > 1. used is how many free names there were before the value."""
+        self.next()
+        names = self.names("a variable name")
+        self.need("in", f"after 'for {', '.join(names)}'")
+        self.free[used:] = [name for name in self.free[used:] if name not in names]
+        over, test = self.binary(1), None
+        self.scopes.append(set(names))
+        if self.take("if"):
+            test = self.binary(1)
+        self.scopes.pop()
+        if self.is_at("for"):
+            raise NagaError(self.now.line, "a list can only have one 'for' in it. Use a normal loop with push.")
+        return node("comp", line, value, " ".join(names), over, test)
+
     def dictionary(self, line):
+        """{"name": 1}, {key: value}, {word: 1 for word in words}, or a set: {1, 2}."""
+        used = len(self.free)
         self.inside += 1
-        pairs = []
+        pairs, items = [], []
         while not self.is_at("}"):
-            if self.now.kind != "str":
-                raise NagaError(self.now.line, f'dictionary keys need quotes, like "name". Found {self.found()}.')
-            key = self.next().text
+            at, after = self.now, self.tokens[min(self.position + 1, len(self.tokens) - 1)]
+            if at.kind == "str" and after.kind == "symbol" and after.text == ":":
+                key = self.next().text
+            elif at.kind == "keyword" and after.text == ":":
+                raise NagaError(at.line, KEY_HELP.format(self.found()))
+            else:
+                key = self.expr()
+                if not pairs and not self.is_at(":"):
+                    if self.is_at("for"):
+                        raise NagaError(self.now.line, "for a set, make a list and turn it into one: set([x * 2 for x in numbers])")
+                    items.append(key)
+                    if not self.take(","):
+                        break
+                    continue
+                if items:
+                    raise NagaError(self.now.line, "this has a ':', but the ones before it don't. A dictionary has one for every key, and a set has none.")
+                if key[0] == "num":
+                    raise NagaError(at.line, f'dictionary keys are always text, so put quotes around it: "{at.text}".')
             self.need(":", "after the key")
-            pairs.append((key, self.expr()))
+            value = self.expr()
+            if self.is_at("for") and not pairs:
+                pair = node("list", line, [node("str", line, key) if type(key) is str else key, value])
+                result = node("call", line, Node(("name", line, ".dict_of")), [self.each(line, pair, used)])
+                self.need("}", "to close the dictionary")
+                self.inside -= 1
+                return result
+            pairs.append((key, value))
             if not self.take(","):
                 break
         self.need("}", "to close the dictionary")
         self.inside -= 1
+        if items:
+            return node("call", line, Node(("name", line, ".set")), [node("list", line, items)])
         return node("dict", line, pairs)

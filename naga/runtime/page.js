@@ -62,7 +62,7 @@ function _put_attribute(element, word, x) {
 }
 function _listen(element, event, run) {
     if (typeof run !== "function") throw new Error(`on${event} needs a func`);
-    if (run._needs) throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, so write on${event}={...} with ( ) after its name`);
+    if (run._least) throw new Error(`${_called(run)} needs ${_amount(run._least, run._most, "value")}, so write on${event}={...} with ( ) after its name`);
     const once = event === "click" && element.tagName === "BUTTON";
     element.addEventListener(event, async news => {
         if (event === "submit") news.preventDefault(); // or the browser would load the page again
@@ -79,7 +79,7 @@ function _listen(element, event, run) {
 function _put_children(element, children) {
     for (const x of children) {
         if (x === null || typeof x === "boolean") continue;
-        if (Array.isArray(x)) _put_children(element, x);
+        if (Array.isArray(x) || _is_set(x)) _put_children(element, x);
         else if (_foreign(x) && typeof x.nodeType === "number") element.append(x);
         else if (_own(x) && typeof x.draw === "function") {
             const before = _parent;
@@ -160,6 +160,7 @@ function _look(x) {
     try {
         return JSON.stringify([_live_version, _page_lets(), x], (key, value) => {
             if (_num(value) && !Number.isFinite(value)) return String(value);
+            if (_is_set(value)) return ["set", ...value];
             if (typeof value !== "object" && typeof value !== "function" || value === null || Array.isArray(value) || _dict(value)) return value;
             if (!_own(value) || met.has(value)) return "#" + _number_of(value);
             met.add(value);
@@ -221,8 +222,8 @@ function _report(error) {
 }
 function _button(text, run, ...values) {
     if (typeof run !== "function") throw new Error("button needs a func, like button(\"Go\", save)");
-    if (run._needs !== undefined && run._needs !== values.length) {
-        throw new Error(`'${run._word}' needs ${run._needs} value${run._needs === 1 ? "" : "s"}, but this button gives it ${values.length}`);
+    if (values.length < run._least || values.length > run._most) {
+        throw new Error(`${_called(run)} needs ${_amount(run._least, run._most, "value")}, but this button gives it ${values.length}`);
     }
     const button = _element("button", _str(text));
     // Off while it runs, so a double click can't do the work twice
@@ -255,7 +256,7 @@ function _clear() {
 async function _ask_server(name, values) {
     if (_drawing !== null) throw new Error("draw can't call the backend, because it runs again and again. Call it in another func, and keep the answer in a variable of the class.");
     if (_parent !== null) throw new Error("a live block can't call the backend, because it runs again and again. Use a live let instead.");
-    const body = JSON.stringify(values.map(_sendable));
+    const body = JSON.stringify(values.map(x => (x === undefined ? { "naga missing": true } : _sendable(x))));
     try {
         return await fetch("/call/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     } catch {
@@ -274,10 +275,10 @@ async function _call_server(name, values) {
 }
 // A func in the backend as a value, like in button("Go", save). It's the same one each time, so it can be compared
 const _backends = new Map();
-function _backend(name, needs) {
+function _backend(name, least, most = least) {
     if (!_backends.has(name)) {
-        const run = async (...values) => _call_server(name, values.slice(0, needs));
-        _backends.set(name, Object.assign(run, { _needs: needs, _word: name }));
+        const run = async (...values) => _call_server(name, values.slice(0, most));
+        _backends.set(name, Object.assign(run, { _least: least, _most: most, _word: name }));
     }
     return _backends.get(name);
 }

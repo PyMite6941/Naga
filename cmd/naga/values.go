@@ -10,7 +10,7 @@ import (
 )
 
 // Value is any Naga value. When p is nil it's the number n. Otherwise p says what it is:
-// nullKind, boolKind (n is 1 for true), string, *List, *Dict, *Func, *Object or *PyObject.
+// nullKind, boolKind (n is 1 for true), string, *List, *Dict, *Set, *Func, *Object or *PyObject.
 type Value struct {
 	n float64
 	p any
@@ -18,9 +18,11 @@ type Value struct {
 
 type nullKind struct{}
 type boolKind struct{}
+type missingKind struct{}
 type List struct{ items []Value }
 
 var null = Value{p: nullKind{}}
+var missing = Value{p: missingKind{}} // for a value that a call left out
 var yes = Value{1, boolKind{}}
 var no = Value{0, boolKind{}}
 
@@ -128,6 +130,8 @@ func isTrue(th *Thread, v Value) bool {
 		return len(p.items) > 0
 	case *Dict:
 		return len(p.keys) > 0
+	case *Set:
+		return len(p.items) > 0
 	case *PyObject:
 		return th.python("true", "", v).n != 0
 	}
@@ -282,6 +286,41 @@ func floor(th *Thread, a, b Value) Value {
 	return number(down)
 }
 
+func pow(th *Thread, a, b Value) Value {
+	if answer, done := numbers(th, "_pow", "**", a, b); done {
+		return answer
+	}
+	if a.n == 0 && b.n < 0 {
+		fail("division by zero")
+	}
+	result := 1.0
+	if whole(b) {
+		// Always in the same order, so the page gets exactly the same answer
+		base := a.n
+		for left := math.Abs(b.n); left > 0; left = math.Floor(left / 2) {
+			if math.Mod(left, 2) == 1 {
+				result *= base
+			}
+			if left > 1 {
+				base *= base
+			}
+		}
+		if b.n < 0 {
+			result = 1 / result
+		}
+	} else if a.n < 0 {
+		fail("a number below 0 can only have a whole number after **")
+	} else if b.n == 0.5 {
+		result = math.Sqrt(a.n)
+	} else {
+		result = math.Pow(a.n, b.n)
+	}
+	if math.IsInf(result, 0) || math.IsNaN(result) {
+		fail("this number is too big")
+	}
+	return number(result)
+}
+
 func neg(th *Thread, a Value) Value {
 	if isPython(a) {
 		return th.python("help", "_neg", a)
@@ -381,6 +420,9 @@ func equal(th *Thread, a, b Value, depth int) bool {
 			}
 		}
 		return true
+	case *Set:
+		y, same := b.p.(*Set)
+		return same && len(x.items) == len(y.items) && x.within(y)
 	case *Dict:
 		y, same := b.p.(*Dict)
 		if !same || len(x.keys) != len(y.keys) {
@@ -519,6 +561,8 @@ func has(th *Thread, x, box Value) bool {
 	case *Dict:
 		key, ok := x.p.(string)
 		return ok && b.find(key) >= 0
+	case *Set:
+		return b.has(x)
 	case *PyObject:
 		return th.python("help", "_has", x, box).n != 0
 	}
@@ -551,6 +595,8 @@ func length(th *Thread, x Value) Value {
 		return number(float64(len(b.items)))
 	case *Dict:
 		return number(float64(len(b.keys)))
+	case *Set:
+		return number(float64(len(b.items)))
 	case *PyObject:
 		return th.python("help", "_len", x)
 	}
@@ -708,6 +754,14 @@ func insideOf(th *Thread, out []byte, v Value, depth int, short bool) []byte {
 			out = insideOf(th, out, x.values[i], depth+1, short)
 		}
 		return append(out, '}')
+	case *Set:
+		if len(x.items) == 0 {
+			return append(out, "set()"...)
+		}
+		for i, item := range x.items {
+			out = insideOf(th, append(out, "{, "[min(i, 1):min(i, 1)*2+1]...), item, depth+1, short)
+		}
+		return append(out, '}')
 	case *Object:
 		out = append(out, x.class.name...)
 		if short {
@@ -738,6 +792,8 @@ func kindName(th *Thread, v Value) string {
 		return "list"
 	case *Dict:
 		return "dict"
+	case *Set:
+		return "set"
 	case *PyObject:
 		return th.python("kind", "", v).p.(string)
 	}

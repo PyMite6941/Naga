@@ -61,7 +61,7 @@ For an app with a page, this is in the terminal. The page itself only says `Erro
 
 - A variable with a name like `password` or `key` is shown as `(hidden)`.
 - Visitors never see your code or your variables. With `--online`, the terminal doesn't show variables either.
-- `try { } catch problem { }` still gets only the message. [Learn](learn.md#10-when-things-go-wrong) has an example.
+- `try { } catch problem { }` still gets only the message. [Learn](learn.md#11-when-things-go-wrong) has an example.
 
 ## Commands
 

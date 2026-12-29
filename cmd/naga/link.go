@@ -380,9 +380,9 @@ func (item *Item) stepAside(taken map[string]bool) *Item {
 		}
 		moved := *n
 		switch n.kind {
-		case nName, nLet, nFor, nTry, nType:
+		case nName, nLet, nFor, nTry, nType, nDefault:
 			moved.text = free(n.text)
-		case nComp:
+		case nComp, nSmall:
 			names := strings.Split(n.text, " ")
 			for i, name := range names {
 				names[i] = free(name)
@@ -500,7 +500,7 @@ func (r *Renamer) visit(n *Node) *Node {
 		}
 	case nLet, nFor, nTry:
 		r.checkNew(n.text, n.line, true)
-	case nComp:
+	case nComp, nSmall:
 		for _, name := range strings.Split(n.text, " ") {
 			r.checkNew(name, n.line, true)
 		}

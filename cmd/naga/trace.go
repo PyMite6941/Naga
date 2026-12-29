@@ -198,6 +198,8 @@ func brief(v Value, depth int) string {
 			}
 			return brief(text(x.keys[i]), 0) + ": " + value
 		})
+	case *Set:
+		return inside(len(x.items), "{", "}", func(i int) string { return brief(x.items[i], depth+1) })
 	case *Object:
 		return inside(len(x.fields), x.class.name+"(", ")", func(i int) string {
 			value := brief(x.fields[i], depth+1)
