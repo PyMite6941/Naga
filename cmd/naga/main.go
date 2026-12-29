@@ -30,6 +30,7 @@ naga explain N201           learn about a mistake, with an example
 naga build                  make one file that runs by itself, in the build folder.
                             If it has a page, it opens as a window
 naga                        open the shell, to try things out, one line at a time
+naga editor                 put the Naga plugin in VS Code: colours, mistakes and fixes
 naga setup                  install naga on this computer, and see what else you could use
 naga convert app.py         turn a .py or .js file into a .naga file (needs Python)
 naga env                    make an environment for this folder, in naga_env
@@ -41,7 +42,7 @@ naga js app.naga            show the JavaScript that the page runs
 Options for running
   --port 8001               use another port
   --online example.com      let other computers connect, using that web address
-Options for build and convert
+Options for build, convert and editor
   --no-python               (build) leave Python out, which makes a smaller file
   --out name                choose the name of the new file
   --json                    (check) write the mistakes for an editor
@@ -115,6 +116,8 @@ func command(words []string) error {
 		return setup(rest)
 	case "explain":
 		return explain(rest)
+	case "editor":
+		return editor(rest)
 	}
 	if strings.HasSuffix(first, ".naga") {
 		first, rest = "run", words
