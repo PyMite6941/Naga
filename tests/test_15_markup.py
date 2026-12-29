@@ -172,7 +172,7 @@ BAD_TAGS = [
     ('<Card title="a">b</Card>', "'Card' can't have anything inside it"),
     ("<Card title={nope}/>", "'nope' doesn't exist here"),
     ("<p>" * 41, "nested too deeply"),
-    ("two(x=1)", "'x=' only works for functions from Python packages"),
+    ("two(z=1)", "'two' doesn't have 'z'"),
 ]
 BAD_START = "client class Card { let title }\nfunc frontend() { let page = "
 BAD_END = " }\nclient func two(x) { }"
@@ -283,7 +283,8 @@ def test_data_works_the_same(naga, tmp_path):
             [1, None], [picture, picture],
         ], results  # fmt: skip
         assert results[5] == ["error", "a column isn't true or false"]
-        assert [kind for kind, _ in results[6:]] == ["error", "error", "error", "ok"] and results[9][1] == 6
+        assert [kind for kind, _ in results[6:]] == ["error", "error", "ok", "ok"]
+        assert results[8][1] == [2, 1] and results[9][1] == 6
 
 
 def test_pandas(naga, tmp_path):

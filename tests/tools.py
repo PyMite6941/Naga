@@ -24,6 +24,7 @@ class Element {
 globalThis.document = { body: new Element("body"), createElement: tag => new Element(tag) };
 const _lines = () => document.body.all().filter(x => x.tag === "p").map(x => x.textContent);
 console.error = () => {};
+globalThis.location = { pathname: "/" };
 """
 
 

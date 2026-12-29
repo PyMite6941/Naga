@@ -74,7 +74,7 @@ func TestEveryMessageHasACode(t *testing.T) {
 	}
 	fill := regexp.MustCompile(`%[a-z]`)
 	check := func(message string) {
-		if message == "" || message == "%s" || strings.HasPrefix(message, "in %s.naga, ") || message == quiet.message {
+		if message == "" || message == "%s" || strings.HasPrefix(message, "in %s, ") || message == quiet.message {
 			return
 		}
 		filled := fill.ReplaceAllStringFunc(message, func(kind string) string {

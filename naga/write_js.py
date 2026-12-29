@@ -1,8 +1,8 @@
 # Stage 4: tree -> JavaScript source
 import json
 
-from naga.builtins import BUILTINS, JS_GLOBALS
-from naga.checker import yields
+from naga.builtins import BUILTINS, HELPER, JS_GLOBALS, WAITS
+from naga.checker import least, yields
 from naga.link import in_order
 from naga.runtime import JAVASCRIPT, JAVASCRIPT_PAGE
 from naga.write_python import HELPERS, live_names, mangle, number, timers
@@ -12,7 +12,7 @@ def write_js(tree, packages=()):
     # packages is the npm packages that the environment has a local copy of
     _, _, imports, functions, shared, classes = tree
     servers = {item[3]: yields(item[5]) for item in functions if item[2] == "server"}
-    needs = {item[3]: len(item[4]) for item in functions if item[2] == "server"}
+    needs = {item[3]: amount(item) for item in functions if item[2] == "server"}
     live = live_names(tree)
     writer = Writer(servers, live, {item[3]: item for item in classes}, needs)
     lines = ["// Made by the Naga compiler. Change the .naga file, not this one."]
@@ -49,6 +49,12 @@ def write_js(tree, packages=()):
         start += ".then(() => { " + " ".join(f"_every({seconds}, {name}).catch(_report);" for seconds, name in waiting) + " })"
     lines += ["", start + ".catch(_report);", ""]
     return "\n".join(lines)
+
+
+def amount(item):
+    # How many values it takes: 2, or 1, 2 for one or two
+    fewest, most = least(item), len(item[4])
+    return str(most) if fewest == most else f"{fewest}, {most}"
 
 
 def package_name(package):
@@ -91,9 +97,11 @@ class Writer:
             lines += ["    static async _fill(_self, _given) {", *self.temporaries(2), "        await super._fill(_self, _given);", *firsts, "    }"]
         for _, _, _, method, parameters, body in methods:
             lines.append(f"    async {method}({', '.join(map(mangle, parameters))}) {{")
-            lines += [f'        _count("{method}", arguments, {len(parameters)});', "        const self_ = this;"]
+            wanted = amount(("fn", 0, side, method, parameters, body))
+            lines += [f'        _count("{method}", arguments, {wanted});', "        const self_ = this;"]
             lines += [*self.body(body, 2), "        return null;", "    }"]
-        return [*lines, "}", f"_class({mangle(name)}, {json.dumps(name)}, \"{side}\", {json.dumps([field[2] for field in fields])});"]
+        inputs = {method[3]: [least(method), *(word.rstrip(".") for word in method[4])] for method in methods if method[4]}
+        return [*lines, "}", f"_class({mangle(name)}, {json.dumps(name)}, \"{side}\", {json.dumps([field[2] for field in fields])}, {json.dumps(inputs)});"]
 
     def block(self, body, depth):
         return [line for item in body for line in self.statement(item, depth)]
@@ -129,12 +137,18 @@ class Writer:
             return [f"{space}_set({self.expr(target[2])}, {self.expr(target[3])}, {self.expr(item[3])});"]
         if kind == "try":
             inside = [f"{space}    let {mangle(item[3])} = _message(_error);"] if item[3] else []
-            head = [f"{space}try {{", *self.block(item[2], depth + 1), f"{space}}} catch (_error) {{"]
-            return [*head, *inside, *self.block(item[4], depth + 1), space + "}"]
+            lines = [f"{space}try {{", *self.block(item[2], depth + 1)]
+            if item[4] is not None:
+                lines += [f"{space}}} catch (_error) {{", *inside, *self.block(item[4], depth + 1)]
+            if item[5] is not None:
+                lines += [f"{space}}} finally {{", *self.block(item[5], depth + 1)]
+            return [*lines, space + "}"]
         if kind == "live":
             return [f"{space}await _live_block(async () => {{", *self.block(item[2], depth + 1), space + "});"]
         if kind == "every":
             return []
+        if kind == "default":
+            return [f"{space}if ({mangle(item[2])} === undefined) {mangle(item[2])} = {self.expr(item[3])};"]
         if kind == "type":
             return [f'{space}_need_type({mangle(item[2])}, "{item[3]}", "{item[2].rstrip(".")}");']
         if kind == "expr":
@@ -178,11 +192,15 @@ class Writer:
             return "true" if item[2] else "false"
         if kind == "null":
             return "null"
+        if kind == "missing":
+            return "undefined"
+        if kind == "small":
+            return self.small(item)
         if kind == "list":
             return f"[{self.all(item[2])}]"
         if kind == "dict":
             # [key] keeps "__proto__" an ordinary key
-            pairs = (f"[{json.dumps(key)}]: {self.expr(value)}" for key, value in item[2])
+            pairs = (f"[{json.dumps(key) if type(key) is str else f'_key({self.expr(key)})'}]: {self.expr(value)}" for key, value in item[2])
             return "{" + ", ".join(pairs) + "}"
         if kind == "not":
             return f"(!{self.condition(item[2])})"
@@ -242,22 +260,43 @@ class Writer:
     def handler(self, item):
         if item[0] != "call":
             return self.expr(item)
-        # Runs when someone clicks, so it can't share its temporaries with the code around it
+        inside, text = self.later(item)
+        return f"async () => {{ {inside}{text}; }}"
+
+    def later(self, item):
+        # This runs later, so it can't share its temporaries with the code around it
         before, self.temporary = self.temporary, 0
         text = self.expr(item)
         inside = "".join(line.strip() + " " for line in self.temporaries(0))
         self.temporary = before
-        return f"async () => {{ {inside}{text}; }}"
+        return inside, text
+
+    def small(self, item):
+        _, _, names, around, body = item
+        inside, text = self.later(body)
+        text = f"{{ {inside}return {text}; }}" if inside else f"({text})" if text.startswith("{") else text
+        text = f"async ({', '.join(map(mangle, names))}) => {text}"
+        if around:
+            # The variables around it are remembered as they are now
+            around = ", ".join(map(mangle, around))
+            text = f"(({around}) => {text})({around})"
+        return f"_small({len(names)}, {text})"
 
     def call(self, item):
-        function, arguments = item[2], self.all(item[3])
+        function = item[2]
+        if item[3] and item[3][-1][0] == "named":
+            plain = self.all([part for part in item[3] if part[0] != "named"])
+            named = ", ".join(f"[{json.dumps(part[2])}]: {self.expr(part[3])}" for part in item[3] if part[0] == "named")
+            return f"(await _run_named({self.expr(function[2])}, {json.dumps(function[3])}, [{plain}], {{{named}}}))"
+        arguments = self.all(item[3])
         if function[0] == "attr":
             # Called directly on its box, so 'this' is right
             if function[2][0] == "name" and function[2][2] == "super":
                 return f"(await super.{function[3]}({arguments}))"
             return f"(await _run({self.expr(function[2])}, {json.dumps(function[3])}, [{arguments}]))"
         if function[0] == "name" and function[2] in BUILTINS:
-            return f"_{function[2].lstrip('.')}({arguments})"
+            text = f"{HELPER.get(function[2], '_' + function[2].lstrip('.'))}({arguments})"
+            return f"(await {text})" if function[2] in WAITS else text
         if function[0] == "name" and function[2] in self.classes:
             return f"(await _new({mangle(function[2])}, [{arguments}]))"
         if function[0] == "name" and function[2] in self.servers:

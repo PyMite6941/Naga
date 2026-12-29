@@ -27,6 +27,8 @@ build/
 naga_env/
 # Yours: what the program saved, and your keys
 *.saved.json
+*.table
+accounts.json
 visits.json
 .env
 `

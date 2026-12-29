@@ -3,6 +3,8 @@ package main
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -95,7 +97,8 @@ func (p *Program) defineClasses(classes []*Item) {
 			for _, name := range method.parameters {
 				c.slot(name)
 			}
-			fn := &Func{name: item.name + "." + method.name, word: method.name, file: item.file, parameters: len(method.parameters), body: c.block(method.body)}
+			fn := &Func{name: item.name + "." + method.name, word: method.name, file: item.file, inputs: method.parameters,
+				parameters: len(method.parameters), least: method.least(), body: c.block(method.body)}
 			fn.slots, fn.names = len(c.slots), c.slots
 			made.methods[method.name] = fn
 		}
@@ -123,7 +126,7 @@ func (th *Thread) fill(made *Class, given func(i int, name string) (Value, bool)
 func (th *Thread) make(made *Class, values []Value) Value {
 	first := made.method("init")
 	object := th.fill(made, func(i int, name string) (Value, bool) {
-		if first != nil || i >= len(values) {
+		if first != nil || i >= len(values) || values[i] == missing {
 			return null, false
 		}
 		return values[i], true
@@ -136,12 +139,10 @@ func (th *Thread) make(made *Class, values []Value) Value {
 }
 
 func (th *Thread) callOn(self Value, fn *Func, values []Value) Value {
-	if fn.parameters != len(values) {
-		fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
-	}
+	fn.check(len(values))
 	f := th.enter(fn.slots)
 	f.v[0] = self
-	copy(f.v[1:], values)
+	fillUp(f.v[1:], copy(f.v[1:], values), fn.parameters)
 	return fn.run(f)
 }
 
@@ -152,7 +153,7 @@ func (o *Object) get(name string) Value {
 	}
 	if fn := o.class.method(name); fn != nil {
 		self := Value{p: o}
-		return Value{p: &Func{name: name, parameters: fn.parameters, self: o, method: fn,
+		return Value{p: &Func{name: name, parameters: fn.parameters, least: fn.least, self: o, method: fn,
 			native: func(th *Thread, values []Value) Value { return th.callOn(self, fn, values) }}}
 	}
 	fail("." + name + " doesn't exist here")
@@ -186,11 +187,18 @@ func writeObject(th *Thread, out []byte, o *Object, depth int) []byte {
 	return append(out, '}')
 }
 
-// Makes objects again out of what came in
-func (th *Thread) revive(v Value, saved bool) Value {
-	if len(th.program.classes) == 0 {
-		return v
+const setMark, missingMark = "naga set", "naga missing"
+
+func setIn(x *Dict) (items Value, is bool) {
+	if len(x.keys) == 1 && x.keys[0] == setMark {
+		_, is = x.values[0].p.(*List)
+		return x.values[0], is
 	}
+	return null, false
+}
+
+// Makes objects again out of what came in. Only needed for text with "naga in it
+func (th *Thread) revive(v Value, saved bool) Value {
 	switch x := v.p.(type) {
 	case *List:
 		for i := range x.items {
@@ -199,6 +207,9 @@ func (th *Thread) revive(v Value, saved bool) Value {
 	case *Dict:
 		for i := range x.values {
 			x.values[i] = th.revive(x.values[i], saved)
+		}
+		if more, is := setIn(x); is {
+			return Value{p: setOf(th, more)}
 		}
 		at := x.find(objectMark)
 		if at < 0 {
@@ -346,8 +357,8 @@ func (c *Checker) shape(item *Item) {
 		if field != nil || method == nil {
 			mistake(line, "'%s' already has '%s', and '%s' gets everything it has. Pick another name.", item.base.text, word, item.name)
 		}
-		if word != "init" && len(method.parameters) != len(older.parameters) {
-			mistake(line, "'%s' needs %s, like the one in '%s'.", word, count(len(older.parameters), "argument"), item.base.text)
+		if word != "init" && !(method.least() <= older.least() && len(method.parameters) >= len(older.parameters)) {
+			mistake(line, "'%s' needs %s, like the one in '%s'.", word, older.needs("argument"), item.base.text)
 		}
 	})
 }
@@ -363,9 +374,7 @@ func (c *Checker) class(item *Item) {
 	}
 	for _, method := range item.methods {
 		c.scopes = []map[string]int{{"self": method.line}}
-		for i, name := range method.parameters {
-			c.create(name, method.parameterAt(i))
-		}
+		c.parameters(method)
 		c.drawing = method.name == "draw" && c.side == "client"
 		c.block(method.body, "", 0)
 		c.drawing = false
@@ -379,7 +388,7 @@ func (c *Checker) fields(item *Item) (names, needed []string) {
 		for _, name := range first.parameters {
 			names = append(names, strings.TrimSuffix(name, ".")) // see stepAside
 		}
-		return names, names
+		return names, names[:first.least()]
 	}
 	if above := c.above(item); above != nil {
 		names, needed = c.fields(above)
@@ -405,8 +414,10 @@ func (c *Checker) canMake(item *Item, line int) {
 }
 
 // Checks how many values an object is made with
-func (c *Checker) makes(item *Item, line, amount int) {
+func (c *Checker) makes(item *Item, n *Node) {
 	names, needed := c.fields(item)
+	arrange(item.name, names, func(name string) bool { return slices.Contains(needed, name) }, n)
+	line, amount := n.line, len(n.items)
 	least := 0
 	for i, name := range names {
 		if len(needed) > 0 && name == needed[len(needed)-1] {
@@ -415,10 +426,7 @@ func (c *Checker) makes(item *Item, line, amount int) {
 		}
 	}
 	if amount < least || amount > len(names) {
-		wanted, has := count(least, "argument"), ""
-		if least != len(names) {
-			wanted = fmt.Sprintf("%d to %d arguments", least, len(names))
-		}
+		wanted, has := amounts(least, len(names), "argument"), ""
 		if len(names) > 0 {
 			has = " (" + strings.Join(names, ", ") + ")"
 		}
@@ -442,16 +450,22 @@ func (c *Checker) ofSelf(n *Node) string {
 }
 
 // Checks self.name(...) and super.name(...)
-func (c *Checker) ownMethod(n *Node, line, amount int, thing string) {
-	item := c.inside
+func (c *Checker) ownMethod(n, call *Node, thing string) {
+	item, line := c.inside, call.line
 	if c.ofSelf(n) == "super" {
 		if _, method := c.member(c.above(item), n.text); method == nil {
 			mistake(line, "'%s' doesn't extend a class with a func called '%s'.", item.name, n.text)
 		}
 		item = c.above(item)
 	}
-	if _, method := c.member(item, n.text); method != nil && len(method.parameters) != amount {
-		problem(line, "'%s' needs %s, but got %d.", n.text, count(len(method.parameters), thing), amount).noteIn(method, "made here").stop()
+	_, method := c.member(item, n.text)
+	if method == nil {
+		unnamed(n.text, call.items)
+		return
+	}
+	arrange(n.text, method.parameters, method.wants, call)
+	if !method.fits(len(call.items)) {
+		problem(line, "'%s' needs %s, but got %d.", n.text, method.needs(thing), len(call.items)).noteIn(method, "made here").stop()
 	}
 }
 
@@ -475,7 +489,7 @@ func (w *jsWriter) class(item *Item) string {
 		out.WriteByte('\n')
 	}
 	add("class ", name, " extends ", above, " {")
-	var names []string
+	var names, inputs []string
 	if len(item.fields) > 0 {
 		w.temporary = 0
 		var firsts []string
@@ -499,7 +513,14 @@ func (w *jsWriter) class(item *Item) string {
 			parameters[i] = mangle(parameter)
 		}
 		add("    async ", method.name, "(", strings.Join(parameters, ", "), ") {")
-		add(fmt.Sprintf("        _count(\"%s\", arguments, %d);", method.name, len(parameters)))
+		add(fmt.Sprintf("        _count(\"%s\", arguments, %s);", method.name, method.amount()))
+		if len(parameters) > 0 {
+			words := []string{strconv.Itoa(method.least())}
+			for _, name := range method.parameters {
+				words = append(words, quoteJS(strings.TrimSuffix(name, ".")))
+			}
+			inputs = append(inputs, quoteJS(method.name)+": ["+strings.Join(words, ", ")+"]")
+		}
 		add("        const self_ = this;")
 		w.temporary = 0
 		w.out.Reset()
@@ -514,6 +535,6 @@ func (w *jsWriter) class(item *Item) string {
 		add("    }")
 	}
 	add("}")
-	out.WriteString("_class(" + name + ", " + quoteJS(item.name) + ", \"" + item.side + "\", [" + strings.Join(names, ", ") + "]);")
+	out.WriteString("_class(" + name + ", " + quoteJS(item.name) + ", \"" + item.side + "\", [" + strings.Join(names, ", ") + "], {" + strings.Join(inputs, ", ") + "});")
 	return out.String()
 }

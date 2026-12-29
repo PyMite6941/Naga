@@ -13,9 +13,26 @@ var spares map[string]func(th *Thread, a []Value) Value
 
 func init() {
 	spares = map[string]func(th *Thread, a []Value) Value{
-		".max":   func(th *Thread, a []Value) Value { return best(th, "max", a) },
-		".min":   func(th *Thread, a []Value) Value { return best(th, "min", a) },
-		".parts": func(th *Thread, a []Value) Value { return parts(th, a[0], int(a[1].n)) },
+		".max":       func(th *Thread, a []Value) Value { return best(th, "max", a) },
+		".min":       func(th *Thread, a []Value) Value { return best(th, "min", a) },
+		".parts":     func(th *Thread, a []Value) Value { return parts(th, a[0], int(a[1].n)) },
+		".format":    func(th *Thread, a []Value) Value { return formatted(th, a[0], a[1].p.(string)) },
+		".sorted_by": func(th *Thread, a []Value) Value { return list(sortedBy(th, a[0], a[1], a[2])) },
+		".max_by":    func(th *Thread, a []Value) Value { return bestBy(th, "max", a[0], a[1]) },
+		".min_by":    func(th *Thread, a []Value) Value { return bestBy(th, "min", a[0], a[1]) },
+		".set": func(th *Thread, a []Value) Value {
+			if len(a) == 0 {
+				return Value{p: &Set{}}
+			}
+			return Value{p: setOf(th, a[0])}
+		},
+		".dict_of": func(th *Thread, a []Value) Value {
+			result := &Dict{}
+			for _, pair := range a[0].p.(*List).items {
+				result.set(keyOf(pair.p.(*List).items[0]), pair.p.(*List).items[1])
+			}
+			return Value{p: result}
+		},
 		".sum": func(th *Thread, a []Value) Value {
 			if isPython(a[0]) {
 				return th.python("help", "_sum", a[0])
@@ -183,7 +200,7 @@ func items(th *Thread, box Value) []Value {
 
 func single(v Value) bool {
 	switch v.p.(type) {
-	case string, *List, *Dict, *PyObject:
+	case string, *List, *Dict, *Set, *PyObject:
 		return false
 	}
 	return true

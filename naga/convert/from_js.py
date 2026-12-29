@@ -382,7 +382,10 @@ class JsConverter(Lowerer):
         self.out.append(("expr", 0, call(name("fail"), self.expr(value))))
 
     def try_(self, item):
-        _, line, body, key, caught = item
+        _, line, body, key, caught, last = item
+        for node in walk_here(last or []):
+            if node[0] in ("return", "break", "continue"):
+                raise Unsupported(node[1], "return, break or continue inside finally can't be converted. Put it after the try.")
         body = self.block(body)
 
         def catch():
@@ -394,8 +397,9 @@ class JsConverter(Lowerer):
             self.errors.discard(problem)
             return problem
 
-        inside, problem = self.capture(catch)
-        self.out.append(("try", 0, body, problem if problem and mentions(inside, problem) else None, inside))
+        inside, problem = self.capture(catch) if caught is not None else (None, None)
+        last = None if last is None else self.block(last)
+        self.out.append(("try", 0, body, problem if problem and mentions(inside, problem) else None, inside, last))
 
     def each(self, key, items, body, is_var):
         def round_():
@@ -425,22 +429,24 @@ class JsConverter(Lowerer):
         inside = self.block(body)
         if change is not None:
             extra = self.capture(self.expr_statement, change)[0]
-            inside = [*self.before_continue(inside, extra), *extra]
+            inside = [*self.before_continue(inside, extra, line), *extra]
         self.while_(test or ("bool", line, True), inside)
         self.scopes.pop()
 
-    def before_continue(self, body, extra):
+    def before_continue(self, body, extra, line):
         # continue in a for(;;) loop still runs the last part, like i++
         result = []
         for item in body:
             if item[0] == "continue":
                 result += extra
             elif item[0] == "if":
-                no = item[4] and self.before_continue(item[4], extra)
-                item = (*item[:3], self.before_continue(item[3], extra), no)
+                no = item[4] and self.before_continue(item[4], extra, line)
+                item = (*item[:3], self.before_continue(item[3], extra, line), no)
             elif item[0] == "try":
-                before = [self.before_continue(part, extra) for part in (item[2], item[4])]
-                item = (*item[:2], before[0], item[3], before[1])
+                before = [part and self.before_continue(part, extra, line) for part in (item[2], item[4])]
+                if item[5] is not None and before != [item[2], item[4]]:
+                    raise Unsupported(line, "continue in a try with finally can't be converted inside for (;;). Use a while loop.")
+                item = (*item[:2], before[0], item[3], before[1], item[5])
             result.append(item)
         return result
 
@@ -545,7 +551,7 @@ class JsConverter(Lowerer):
                 return True
             if item[0] == "if" and (self.breaks(item[3]) or self.breaks(item[4])):
                 return True
-            if item[0] == "try" and (self.breaks(item[2]) or self.breaks(item[4])):
+            if item[0] == "try" and any(map(self.breaks, (item[2], item[4] or [], item[5] or []))):
                 return True
             if item[0] == "block" and self.breaks(item[2]):
                 return True

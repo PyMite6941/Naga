@@ -1,0 +1,79 @@
+{
+    "name": "Naga",
+    "scopeName": "source.naga",
+    "patterns": [{ "include": "#code" }],
+    "repository": {
+        "code": {
+            "patterns": [
+                { "name": "comment.line.number-sign.naga", "match": "#.*$" },
+                { "include": "#text" },
+                { "include": "#tag" },
+                { "name": "constant.numeric.naga", "match": "\\b\\d+(\\.\\d+)?\\b" },
+                {
+                    "match": "\\b(func|fn)\\s+(frontend|backend)\\b",
+                    "captures": { "1": { "name": "storage.type.function.naga" }, "2": { "name": "entity.name.section.naga" } }
+                },
+                {
+                    "match": "\\b(func|fn)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+                    "captures": { "1": { "name": "storage.type.function.naga" }, "2": { "name": "entity.name.function.naga" } }
+                },
+                {
+                    "match": "\\b(class)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)(?:\\s+(extends)\\s+([\\p{L}_][\\p{L}\\p{N}_.]*))?",
+                    "captures": { "1": { "name": "storage.type.class.naga" }, "2": { "name": "entity.name.type.naga" }, "3": { "name": "storage.modifier.naga" }, "4": { "name": "entity.other.inherited-class.naga" } }
+                },
+                { "name": "keyword.control.import.naga", "match": "\\bimport\\b(\\s+(python|js|naga)\\b)?|\\bas\\b" },
+                { "name": "storage.type.naga", "match": "\\b((private|live|saved|server|client)\\s+)*let\\b" },
+                { "name": "storage.modifier.naga", "match": "\\b(server|client)\\b|\\b(private)\\s*$|\\blive(?=\\s*\\{)|\\bevery(?=\\s+\\d)|\\btest(?=\\s+[\"'])" },
+                { "name": "keyword.control.naga", "match": "\\b(if|elif|else|for|while|return|yield|try|catch|finally|break|continue|match|case|assert)\\b" },
+                { "name": "keyword.operator.word.naga", "match": "\\b(and|or|not|in)\\b" },
+                { "name": "constant.language.naga", "match": "\\b(true|false|null)\\b" },
+                { "name": "variable.language.naga", "match": "\\b(self|super)\\b" },
+                { "name": "keyword.operator.naga", "match": "=>|\\*\\*|//|[-+*/%=<>!]=?" },
+                { "name": "entity.name.function.call.naga", "match": "[\\p{L}_][\\p{L}\\p{N}_]*(?=\\()" }
+            ]
+        },
+        "text": {
+            "patterns": [
+                {
+                    "name": "string.interpolated.naga", "begin": "\\b[fF]\"", "end": "\"|$",
+                    "patterns": [{ "include": "#escape" }, { "match": "\\{\\{|\\}\\}" }, { "include": "#value" }]
+                },
+                {
+                    "name": "string.interpolated.naga", "begin": "\\b[fF]'", "end": "'|$",
+                    "patterns": [{ "include": "#escape" }, { "match": "\\{\\{|\\}\\}" }, { "include": "#value" }]
+                },
+                {
+                    "name": "string.interpolated.naga", "begin": "`", "end": "`",
+                    "patterns": [{ "include": "#escape" }, { "begin": "\\$(?=\\{)", "end": "(?<=\\})", "patterns": [{ "include": "#value" }] }]
+                },
+                {
+                    "name": "string.quoted.double.naga", "begin": "\"", "end": "\"|$",
+                    "patterns": [{ "include": "#escape" }]
+                },
+                {
+                    "name": "string.quoted.single.naga", "begin": "'", "end": "'|$",
+                    "patterns": [{ "include": "#escape" }]
+                }
+            ]
+        },
+        "escape": { "name": "constant.character.escape.naga", "match": "\\\\(\\[[^\\]]*\\]|.)" },
+        "value": { "name": "meta.embedded.naga", "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces" }, { "include": "#code" }] },
+        "tag": {
+            "patterns": [
+                { "name": "string.unquoted.naga", "match": "(?<=[\\w\"'}/]>)[^<>{}]+(?=</?[A-Za-z]|\\{)" },
+                { "name": "comment.block.naga", "begin": "<!--", "end": "-->" },
+                {
+                    "name": "meta.tag.naga", "begin": "(</?)([A-Za-z][\\w.-]*)", "end": "/?>",
+                    "beginCaptures": { "1": { "name": "punctuation.definition.tag.naga" }, "2": { "name": "entity.name.tag.naga" } },
+                    "endCaptures": { "0": { "name": "punctuation.definition.tag.naga" } },
+                    "patterns": [
+                        { "include": "#text" },
+                        { "include": "#value" },
+                        { "name": "entity.other.attribute-name.naga", "match": "[A-Za-z_][\\w:.-]*(?=\\s*=)" }
+                    ]
+                }
+            ]
+        },
+        "braces": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces" }, { "include": "#code" }] }
+    }
+}

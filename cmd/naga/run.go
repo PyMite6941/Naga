@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,9 +42,12 @@ type Step struct {
 
 type Func struct {
 	name       string
-	word       string // for a method, its name without the class
-	file       string // the library that it's from, or nothing
-	parameters int    // -1 for any amount
+	word       string   // for a method, its name without the class
+	file       string   // the library that it's from, or nothing
+	parameters int      // -1 for any amount
+	least      int      // how many it can't do without
+	inputs     []string // for a method, what its values are called
+	small      bool     // x => x * 2
 	slots      int
 	names      map[string]int // variable -> its slot
 	body       []Step
@@ -61,6 +65,24 @@ func (fn *Func) said() string {
 	return fn.name
 }
 
+// Stops if this isn't how many values it takes
+func (fn *Func) check(amount int) {
+	if fn.parameters >= 0 && (amount < fn.least || amount > fn.parameters) {
+		name := "'" + fn.said() + "'"
+		if fn.small {
+			name = "this func"
+		}
+		fail(name + " needs " + amounts(fn.least, fn.parameters, "argument"))
+	}
+}
+
+// Marks the values from there on as left out, so they get the ones after the = in the func
+func fillUp(v []Value, from, to int) {
+	for ; from < to; from++ {
+		v[from] = missing
+	}
+}
+
 type Global struct{ v Value }
 
 // Program is a program that's ready to run.
@@ -74,6 +96,8 @@ type Program struct {
 	functions   map[string]*Func
 	streams     map[string]bool // the functions with yield
 	globals     map[string]*Global
+	mine        map[string]func(th *Thread) Value // a private let -> what makes its first value
+	visitors    map[string]*Visitor
 	classes     map[string]*Class
 	linker      *Linker
 	name        string // of the file
@@ -82,8 +106,9 @@ type Program struct {
 	folder      string
 	words       []string
 	bridge      Bridge
-	private     bool // can't it send anything out?
-	page        bool // is there a page?
+	private     bool   // can't it send anything out?
+	page        bool   // is there a page?
+	testing     string // the folder for tables and accounts while a test runs, or nothing
 	saved       Saved
 	generation  int64         // goes up each time some code could have changed something
 	wake        chan struct{} // closed when that happens, if a page is waiting for it
@@ -92,7 +117,7 @@ type Program struct {
 }
 
 func newProgram(linker *Linker, folder string, words []string) *Program {
-	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, classes: map[string]*Class{}, wake: make(chan struct{})}
+	return &Program{linker: linker, folder: folder, words: words, functions: map[string]*Func{}, streams: map[string]bool{}, globals: map[string]*Global{}, mine: map[string]func(*Thread) Value{}, visitors: map[string]*Visitor{}, classes: map[string]*Class{}, wake: make(chan struct{})}
 }
 
 // Unlocks, and tells the pages that something could have changed
@@ -115,6 +140,7 @@ type Thread struct {
 	context context.Context // ends when the visitor leaves, or nil
 	saving  bool            // is this for the file with saved variables?
 	failure *Fail           // the last mistake that attempt found
+	visitor *Visitor        // whose request this is, or nil
 }
 
 const maxCalls = 10_000
@@ -197,6 +223,21 @@ func (th *Thread) try(work func(), explain bool) (message string, failed bool) {
 	return "", false
 }
 
+// Runs work, and gives back what stopped it, so something else can run before that goes on
+func (th *Thread) hold(work func()) (problem any) {
+	depth := th.depth
+	defer func() {
+		if problem = recover(); problem != nil {
+			if found, ok := problem.(*Fail); ok && found.calls == nil {
+				found.calls = th.trace(0)
+			}
+			th.depth = depth
+		}
+	}()
+	work()
+	return nil
+}
+
 func (fn *Func) run(f *Frame) Value {
 	f.th.tick()
 	result := null
@@ -216,14 +257,12 @@ func (fn *Func) run(f *Frame) Value {
 func (th *Thread) call(function Value, a []Value) Value {
 	switch fn := function.p.(type) {
 	case *Func:
-		if fn.parameters >= 0 && fn.parameters != len(a) {
-			fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
-		}
+		fn.check(len(a))
 		if fn.native != nil {
 			return fn.native(th, a)
 		}
 		f := th.enter(fn.slots)
-		copy(f.v, a)
+		fillUp(f.v, copy(f.v, a), fn.parameters)
 		return fn.run(f)
 	case *PyObject:
 		return th.python("call", "", append([]Value{function}, a...)...)
@@ -235,7 +274,7 @@ func (th *Thread) call(function Value, a []Value) Value {
 // Runs a function with yield. work gets every value, and gives back false to stop
 func (th *Thread) stream(fn *Func, a []Value, work func(x Value) bool) {
 	f := th.enter(max(fn.slots, len(a)))
-	copy(f.v, a)
+	fillUp(f.v, copy(f.v, a), fn.parameters)
 	problem, failed := "", false
 	f.each = func(x Value) bool {
 		more := false
@@ -258,13 +297,15 @@ func (th *Thread) stream(fn *Func, a []Value, work func(x Value) bool) {
 func (p *Program) load(th *Thread, tree *Tree) {
 	for _, item := range tree.functions {
 		if item.side == "server" {
-			p.functions[item.name] = &Func{name: item.name, parameters: len(item.parameters)}
+			p.functions[item.name] = &Func{name: item.name, parameters: len(item.parameters), least: item.least()}
 			p.streams[item.name] = item.yields
 		}
 	}
 	for _, items := range [][]*Item{tree.imports, tree.shared} {
 		for _, item := range items {
-			if item.kind == iPython || item.kind == iShared && item.side != "client" {
+			if item.isPrivate() {
+				p.mine[item.name] = func(th *Thread) Value { return p.evaluate(th, item.value, item.file) }
+			} else if item.kind == iPython || item.kind == iShared && item.side != "client" {
 				p.globals[item.name] = &Global{}
 			}
 		}
@@ -281,7 +322,7 @@ func (p *Program) load(th *Thread, tree *Tree) {
 		}
 	}
 	for _, item := range tree.shared {
-		if item.side != "client" {
+		if item.side != "client" && !item.isPrivate() {
 			if old := p.saved.old; item.side == "saved" && old != nil && old.find(item.name) >= 0 {
 				p.globals[item.name].v = th.revive(old.values[old.find(item.name)], true)
 			} else {
@@ -321,14 +362,14 @@ func (p *Program) define(item *Item) {
 		c.slot(name)
 	}
 	fn := p.functions[item.name]
-	fn.parameters = len(item.parameters)
+	fn.parameters, fn.least = len(item.parameters), item.least()
 	if native := nativeStreams[item.name]; native != nil && p.linker.hasNative(item.name) {
 		amount := len(item.parameters)
 		fn.body = []Step{{run: func(f *Frame) flow { native(f.th, f.v[:amount], f.each); return goReturn }}}
 	} else if native := natives[item.name]; native != nil && p.linker.hasNative(item.name) {
 		amount := len(item.parameters)
 		for _, n := range item.body {
-			if n.kind == nType {
+			if n.kind == nType || n.kind == nDefault {
 				fn.body = append(fn.body, Step{run: c.statement(n)})
 			}
 		}
@@ -439,6 +480,24 @@ func (c *compiler) statement(n *Node) Stmt {
 			slot = c.slot(n.text)
 		}
 		caught := c.block(n.other)
+		if n.c != nil {
+			last, catches := c.block(n.c.items), n.yes
+			return func(f *Frame) flow {
+				next := goOn
+				problem := f.th.hold(func() { next = runAll(body, f) })
+				if found, ok := problem.(*Fail); ok && catches {
+					if slot >= 0 {
+						f.v[slot] = text(found.message)
+					}
+					problem = f.th.hold(func() { next = runAll(caught, f) })
+				}
+				runAll(last, f)
+				if problem != nil {
+					panic(problem)
+				}
+				return next
+			}
+		}
 		return func(f *Frame) flow {
 			next := goOn
 			message, failed := f.th.try(func() { next = runAll(body, f) }, false)
@@ -453,6 +512,14 @@ func (c *compiler) statement(n *Node) Stmt {
 	case nType:
 		slot, kind, name := c.slot(n.text), n.typ, strings.TrimSuffix(n.text, ".")
 		return func(f *Frame) flow { needType(f.th, f.v[slot], kind, name); return goOn }
+	case nDefault:
+		value, slot := c.expr(n.a), c.slot(n.text)
+		return func(f *Frame) flow {
+			if f.v[slot] == missing {
+				f.v[slot] = value(f)
+			}
+			return goOn
+		}
 	case nEvery:
 		return func(f *Frame) flow { return goOn }
 	case nBreak:
@@ -534,6 +601,13 @@ func each(th *Thread, box Value, work func(x Value) bool) {
 				return
 			}
 		}
+	case *Set:
+		for _, x := range append([]Value{}, b.items...) {
+			th.tick()
+			if !work(x) {
+				return
+			}
+		}
 	case *Dict:
 		for _, key := range append([]string{}, b.keys...) {
 			th.tick()
@@ -562,6 +636,9 @@ func (c *compiler) assign(n *Node) Stmt {
 	case nName:
 		if slot, local := c.slots[n.a.text]; local {
 			return func(f *Frame) flow { f.v[slot] = value(f); return goOn }
+		}
+		if name := n.a.text; c.program.mine[name] != nil {
+			return func(f *Frame) flow { v := value(f); f.th.visit(name).values[name] = v; return goOn }
 		}
 		global := c.program.globals[n.a.text]
 		return func(f *Frame) flow { global.v = value(f); return goOn }
@@ -688,6 +765,9 @@ func (c *compiler) expr(n *Node) Expr {
 		if fn := c.program.functions[n.text]; fn != nil {
 			return constant(Value{p: fn})
 		}
+		if name := n.text; c.program.mine[name] != nil {
+			return func(f *Frame) Value { f.at = at; return f.th.mine(name) }
+		}
 		global := c.program.globals[n.text]
 		return func(*Frame) Value { return global.v }
 	case nList:
@@ -700,11 +780,22 @@ func (c *compiler) expr(n *Node) Expr {
 			return list(result)
 		}
 	case nDict:
-		keys, items := n.keys, c.all(n.items)
+		keys, items, worked := n.keys, c.all(n.items), make([]Expr, len(n.items))
+		for i, key := range n.other {
+			if key != nil {
+				worked[i] = c.expr(key)
+			}
+		}
 		return func(f *Frame) Value {
 			result := &Dict{keys: make([]string, 0, len(keys)), values: make([]Value, 0, len(keys))}
 			for i, item := range items {
-				result.set(keys[i], item(f))
+				key := keys[i]
+				if worked[i] != nil {
+					found := worked[i](f)
+					f.at = at
+					key = keyOf(found)
+				}
+				result.set(key, item(f))
 			}
 			return Value{p: result}
 		}
@@ -742,6 +833,10 @@ func (c *compiler) expr(n *Node) Expr {
 		}
 	case nComp:
 		return c.listOf(n)
+	case nMissing:
+		return constant(missing)
+	case nSmall:
+		return c.small(n)
 	case nAttr:
 		if i := c.ownField(n); i >= 0 {
 			return func(f *Frame) Value { return f.v[0].p.(*Object).fields[i] }
@@ -752,6 +847,51 @@ func (c *compiler) expr(n *Node) Expr {
 		return c.call(n)
 	}
 	return c.binary(n)
+}
+
+// x => x * 2. It remembers the variables around it as they are when it's made
+func (c *compiler) small(n *Node) Expr {
+	inner := &compiler{program: c.program, slots: map[string]int{}, class: c.class}
+	if c.class != nil {
+		inner.slot("self") // always the first one
+	}
+	names, around := strings.Fields(n.text), strings.Fields(n.typ)
+	first := len(inner.slots)
+	for _, name := range names {
+		inner.slot(name)
+	}
+	from := make([]int, len(around))
+	to := len(inner.slots)
+	for i, name := range around {
+		from[i] = c.slots[name]
+		inner.slot(name)
+	}
+	body, at := inner.expr(n.a), n.a.line
+	inside := &Func{name: "a small func", names: inner.slots, slots: len(inner.slots)}
+	return func(f *Frame) Value {
+		inside.file = f.fn.file
+		kept := make([]Value, len(from))
+		for i, slot := range from {
+			kept[i] = f.v[slot]
+		}
+		self := null
+		if first == 1 {
+			self = f.v[0]
+		}
+		return Value{p: &Func{name: "small", small: true, parameters: len(names), least: len(names), native: func(th *Thread, a []Value) Value {
+			th.tick()
+			g := th.enter(inside.slots)
+			g.fn, g.at = inside, at
+			if first == 1 {
+				g.v[0] = self
+			}
+			copy(g.v[first:], a)
+			copy(g.v[to:], kept)
+			result := body(g)
+			th.leave(g)
+			return result
+		}}}
+	}
 }
 
 // [value for names in list if test]
@@ -861,7 +1001,7 @@ func (c *compiler) binary(n *Node) Expr {
 			return sub(f.th, x, y)
 		}
 	}
-	work := map[string]func(th *Thread, a, b Value) Value{"*": mul, "/": div, "%": mod, "//": floor}[n.text]
+	work := map[string]func(th *Thread, a, b Value) Value{"*": mul, "/": div, "%": mod, "//": floor, "**": pow}[n.text]
 	return func(f *Frame) Value { x, y := a(f), b(f); f.at = at; return work(f.th, x, y) }
 }
 
@@ -886,12 +1026,13 @@ func (c *compiler) call(n *Node) Expr {
 		if fn := c.program.functions[n.a.text]; fn != nil {
 			return func(f *Frame) Value {
 				if fn.parameters != len(arguments) {
-					fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
+					fn.check(len(arguments))
 				}
 				inner := f.th.enter(max(fn.slots, len(arguments)))
 				for i, argument := range arguments {
 					inner.v[i] = argument(f)
 				}
+				fillUp(inner.v, len(arguments), fn.parameters)
 				f.at = at
 				return fn.run(inner)
 			}
@@ -930,7 +1071,7 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 		for i, item := range n.items {
 			if item.kind == nNamed {
 				arguments = arguments[:min(i, len(arguments))]
-				all.keys, all.items = append(all.keys, item.text), append(all.items, item.a)
+				all.keys, all.other, all.items = append(all.keys, item.text), append(all.other, nil), append(all.items, item.a)
 			}
 		}
 		named = c.expr(all)
@@ -938,7 +1079,9 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 	return func(f *Frame) Value {
 		b := box(f)
 		if named != nil && !isPython(b) {
-			fail("values with a name only work for functions from Python packages")
+			values, given := collect(f, arguments), named(f).p.(*Dict)
+			f.at = at
+			return f.th.callNamed(b, name, values, given)
 		}
 		if isPython(b) {
 			if named != nil {
@@ -954,13 +1097,14 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 		if object, is := b.p.(*Object); is {
 			if fn := object.class.method(name); fn != nil {
 				if fn.parameters != len(arguments) {
-					fail("'" + fn.said() + "' needs " + count(fn.parameters, "argument"))
+					fn.check(len(arguments))
 				}
 				inner := f.th.enter(fn.slots)
 				inner.v[0] = b
 				for i, argument := range arguments {
 					inner.v[i+1] = argument(f)
 				}
+				fillUp(inner.v[1:], len(arguments), fn.parameters)
 				f.at = at
 				return fn.run(inner)
 			}
@@ -974,6 +1118,67 @@ func (c *compiler) callMethod(n *Node, arguments []Expr) Expr {
 		f.at = at
 		return method(f.th, b, values)
 	}
+}
+
+// dog.say(word="hi"), or people.sort(key=age)
+func (th *Thread) callNamed(box Value, name string, values []Value, named *Dict) Value {
+	if object, is := box.p.(*Object); is {
+		if fn := object.class.method(name); fn != nil {
+			return th.callOn(box, fn, fn.arrange(name, values, named))
+		}
+	}
+	people, is := box.p.(*List)
+	if !is || name != "sort" {
+		fail("values with a name only work for your own funcs, and functions from Python packages")
+	}
+	key, reverse := null, no
+	for i, word := range named.keys {
+		switch word {
+		case "key":
+			key = named.values[i]
+		case "reverse":
+			reverse = named.values[i]
+		default:
+			fail("'sort' doesn't have '" + word + "'. It has key and reverse.")
+		}
+	}
+	if len(values) > 0 {
+		fail("'sort' needs 0 arguments")
+	}
+	people.items = sortedBy(th, box, key, reverse)
+	return null
+}
+
+func (fn *Func) arrange(word string, values []Value, named *Dict) []Value {
+	before, last := len(values), -1
+	names := make([]string, len(fn.inputs))
+	for i, name := range fn.inputs {
+		names[i] = strings.TrimSuffix(name, ".")
+	}
+	for _, name := range named.keys {
+		i := slices.Index(names, name)
+		if i < 0 {
+			has := strings.Join(names, ", ")
+			if has == "" {
+				has = "no values"
+			}
+			fail("'" + word + "' doesn't have '" + name + "'. It has " + has + ".")
+		}
+		if i < before {
+			fail("'" + name + "' already has a value, because the values without a name are used first.")
+		}
+		last = max(last, i)
+	}
+	for i := before; i <= last; i++ {
+		if at := named.find(names[i]); at >= 0 {
+			values = append(values, named.values[at])
+		} else if i < fn.least {
+			fail("'" + word + "' needs a value for '" + names[i] + "' too.")
+		} else {
+			values = append(values, missing)
+		}
+	}
+	return values
 }
 
 func callBuiltin(name string, arguments []Expr, at int) Expr {

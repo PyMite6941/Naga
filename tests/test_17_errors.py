@@ -78,7 +78,7 @@ def test_catch_only_gets_the_message(naga, tmp_path):
 
 def test_a_mistake_in_a_library(naga, tmp_path):
     write(tmp_path, "func backend() {\n    func half(x) { return x / 2 }\n    func bad() { return x }\n}", "mine.naga")
-    write(tmp_path, "import naga mine\nprint(mine.half('a'))")
+    write(tmp_path, "import 'mine.naga'\nprint(mine.half('a'))")
     said = run(naga, tmp_path, "app.naga")[2]
     assert "mine.naga, which this program imports" in said and "--> mine.naga:3:25" in said and "N201" in said
     write(tmp_path, "func backend() {\n    func half(x) { return x / 2 }\n}", "mine.naga")

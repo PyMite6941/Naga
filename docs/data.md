@@ -39,7 +39,7 @@ func frontend() {
 
 - `let quakes` in the backend reads the file once, when the program starts.
 - `quakes["size"] >= least` compares a whole column, like in Python.
-- `ascending=false` is a named value. Python packages use these a lot, so Naga has them for Python packages.
+- `ascending=false` is a value given by name, like in Python. It works for Python packages and [for your own funcs](learn.md#6-funcs-that-are-nice-to-call).
 - A table can be given back as it is. The page gets a list of dictionaries, one for each row, and `ui.Table` or a chart can show it.
 
 ## What the page gets

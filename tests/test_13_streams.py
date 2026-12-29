@@ -14,7 +14,7 @@ from naga.errors import NagaError
 from tests.test_06_server import ask
 from tests.test_11_native import needs_go, run, serve
 from tests.test_11_native import naga as naga  # the fixture that builds the native version
-from tests.test_12_live import listen, news
+from tests.test_12_live import listen, news, plain
 from tests.tools import client_script, needs_node, node
 
 PAGE = "\nfunc backend() { } func frontend() { }"
@@ -40,8 +40,8 @@ PAGE = "\nfunc backend() { } func frontend() { }"
         ("private\nimport naga internet" + PAGE, 2, "the internet"),
         ("private\nfunc frontend() { let box = input('') show(box.ownerDocument) }", 2, ".ownerDocument"),
         ("private\nfunc frontend() { let box = input('') box.ownerDocument.x = 1 }", 2, "whole browser"),
-        ("import naga outside\nprivate" + PAGE, 1, "in outside.naga, error on line 1: a private program can't use Python"),
-        ("import naga secret" + PAGE, 1, "belongs in the program"),
+        ("import 'outside.naga'\nprivate" + PAGE, 1, "in outside.naga, error on line 1: a private program can't use Python"),
+        ("import 'secret.naga'" + PAGE, 1, "belongs in the program"),
     ],
 )
 def test_mistakes(tmp_path, code, line, hint):
@@ -142,7 +142,7 @@ def test_values_arrive_one_by_one(served):
     port, saved = served
     lines = pieces(port, "count", 3)
     assert lines[:3] == [{"value": {"i": i}} for i in range(3)]
-    assert len(lines) == 4 and list(lines[3]) == ["live"] and lines[3]["live"]["values"]["total"] == json.loads(saved.read_text())["total"]
+    assert len(lines) == 4 and list(lines[3]) == ["live"] and plain(lines[3]["live"])["total"] == json.loads(saved.read_text())["total"]
     assert pieces(port, "broken") == [{"value": 1}, {"error": "oh no"}]
     lines = pieces(port, "bad")
     assert lines[0] == {"value": 1} and "can be sent" in lines[1]["error"]
@@ -174,7 +174,7 @@ def test_a_page_hears_about_changes_in_the_middle(naga, tmp_path):
         thread = Thread(target=pieces, args=(port, "go"))
         started = time.time()
         thread.start()
-        assert news(reply)["values"]["n"] >= 1 and time.time() - started < 0.8
+        assert plain(news(reply))["n"] >= 1 and time.time() - started < 0.8
         thread.join()
     finally:
         process.kill()
@@ -234,7 +234,7 @@ def test_saved_twice_and_older(naga, tmp_path):
     process, port = serve(naga, tmp_path, "a.naga", "--port", "0")
     try:
         assert "already open" in run(naga, "a.naga", "--port", "0", folder=tmp_path)[1]
-        assert call(port, "up")["live"]["values"] == {"n": 6}
+        assert plain(call(port, "up")["live"]) == {"n": 6}
         assert json.loads((tmp_path / "a.saved.json").read_text()) == {"n": 6, "from newer": [1]}
     finally:
         process.kill()

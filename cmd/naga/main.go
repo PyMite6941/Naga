@@ -22,12 +22,15 @@ naga new myapp              make a folder with everything to start an app.
 naga run                    run the program in this folder
 naga run --window           the same, with the page in a window of its own
 naga app.naga               run any program
+naga watch                  run it, and start it again each time you save a file
 naga check                  find mistakes without running anything
 naga fix                    fix the mistakes that have one sure answer
+naga test                   run the tests in the program and in its files
 naga explain N201           learn about a mistake, with an example
 naga build                  make one file that runs by itself, in the build folder.
                             If it has a page, it opens as a window
 naga                        open the shell, to try things out, one line at a time
+naga editor                 put the Naga plugin in VS Code: colours, mistakes and fixes
 naga setup                  install naga on this computer, and see what else you could use
 naga convert app.py         turn a .py or .js file into a .naga file (needs Python)
 naga env                    make an environment for this folder, in naga_env
@@ -39,7 +42,7 @@ naga js app.naga            show the JavaScript that the page runs
 Options for running
   --port 8001               use another port
   --online example.com      let other computers connect, using that web address
-Options for build and convert
+Options for build, convert and editor
   --no-python               (build) leave Python out, which makes a smaller file
   --out name                choose the name of the new file
   --json                    (check) write the mistakes for an editor
@@ -113,16 +116,18 @@ func command(words []string) error {
 		return setup(rest)
 	case "explain":
 		return explain(rest)
+	case "editor":
+		return editor(rest)
 	}
 	if strings.HasSuffix(first, ".naga") {
 		first, rest = "run", words
 	}
 	switch first {
-	case "run", "build", "convert", "js", "check", "fix":
+	case "run", "build", "convert", "js", "check", "fix", "test", "watch":
 	default:
 		return fmt.Errorf("there is no command called '%s'. Try: naga help", first)
 	}
-	if (first == "run" || first == "build" || first == "check" || first == "fix") && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
+	if slices.Contains([]string{"run", "build", "check", "fix", "test", "watch"}, first) && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
 		if i := slices.IndexFunc(rest, func(word string) bool { return strings.HasSuffix(word, ".naga") }); i > 0 && first == "check" {
 			return command(append([]string{first, rest[i]}, slices.Delete(slices.Clone(rest), i, i+1)...))
 		}
@@ -136,11 +141,11 @@ func command(words []string) error {
 		return fmt.Errorf("which file? Like this: naga %s app.naga", first)
 	}
 	path := rest[0]
-	options, rest, err := splitWords(rest[1:], first == "run")
+	options, rest, err := splitWords(rest[1:], first == "run" || first == "watch")
 	if err != nil {
 		return err
 	}
-	if first != "run" && len(rest) > 0 {
+	if first != "run" && first != "watch" && len(rest) > 0 {
 		return fmt.Errorf("didn't expect '%s'. Try: naga help", rest[0])
 	}
 	if first == "convert" {
@@ -155,6 +160,10 @@ func command(words []string) error {
 		return app.check(options["--json"] != "")
 	case "fix":
 		return app.fix()
+	case "test":
+		return app.test()
+	case "watch":
+		return watch(path, options, rest)
 	case "build":
 		report := app.warnings()
 		out, needsPython, err := app.build(options["--out"], options["--no-python"] == "")
@@ -175,7 +184,12 @@ func command(words []string) error {
 		return err
 	}
 	if first == "js" {
-		fmt.Print(writeJS(tree, app.Versions))
+		for i, page := range tree.pages() {
+			if len(tree.addresses) > 1 {
+				fmt.Printf("%s// The page at %s\n", strings.Repeat("\n", min(i, 1)), tree.addresses[i])
+			}
+			fmt.Print(writeJS(page, app.Versions))
+		}
 		return nil
 	}
 	return app.run(linker, tree, options, rest)
@@ -289,14 +303,22 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 	if !isPage {
 		return nil
 	}
-	server := &Server{program: program, calls: map[string]*Func{}, client: app.client(tree, options["--online"] == ""), packages: app.file,
+	server := &Server{program: program, calls: map[string]*Func{}, pages: map[string]*Page{}, live: map[string]*LiveValue{}, packages: app.file,
 		hosts: []string{"127.0.0.1", "localhost"},
-		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), live: liveNames(tree), private: program.private}
+		title: strings.TrimSuffix(filepath.Base(app.Name), ".naga"), private: program.private}
+	for i, page := range tree.pages() {
+		address := "/"
+		if i < len(tree.addresses) {
+			address = tree.addresses[i]
+		}
+		server.pages[address] = &Page{script: clientFile(address), client: app.client(page, options["--online"] == ""), live: liveNames(page)}
+	}
 	for name := range calledFunctions(tree) {
 		if fn := program.functions[name]; fn != nil {
 			server.calls[name] = fn
 		}
 	}
+	server.watch = os.Getenv(watchName)
 	if host := options["--online"]; host != "" {
 		server.online = true
 		server.hosts = append(server.hosts, host)

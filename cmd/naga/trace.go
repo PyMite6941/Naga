@@ -96,11 +96,13 @@ func (p *Program) sourceOf(file string) (text string, found bool) {
 func (p *Program) position(one call) string {
 	name := p.name
 	if one.fn.file != "" {
-		name = one.fn.file + ".naga"
+		name = one.fn.file
 	}
 	name += ":" + strconv.Itoa(lineOf(one.at))
 	switch what := short(one.fn.name); {
 	case what == "":
+		return name
+	case strings.HasPrefix(one.fn.name, "test."):
 		return name
 	case strings.HasPrefix(one.fn.name, "every."):
 		return name + ", in every"
@@ -198,6 +200,8 @@ func brief(v Value, depth int) string {
 			}
 			return brief(text(x.keys[i]), 0) + ": " + value
 		})
+	case *Set:
+		return inside(len(x.items), "{", "}", func(i int) string { return brief(x.items[i], depth+1) })
 	case *Object:
 		return inside(len(x.fields), x.class.name+"(", ")", func(i int) string {
 			value := brief(x.fields[i], depth+1)
@@ -213,11 +217,13 @@ func brief(v Value, depth int) string {
 }
 
 // How a mistake looks in the terminal. short is for programs that read it
-func shown(err error) string {
+func shown(err error) string { return shownOn(os.Stderr, err) }
+
+func shownOn(out *os.File, err error) string {
 	if one, ok := err.(interface{ show() string }); ok && os.Getenv("NAGA_ERRORS") != "short" {
-		return painted(os.Stderr, one.show())
+		return painted(out, one.show())
 	}
-	return painted(os.Stderr, err.Error())
+	return painted(out, err.Error())
 }
 
 // Prints what went wrong while the program goes on

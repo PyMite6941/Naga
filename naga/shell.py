@@ -21,7 +21,7 @@ HELP = """Type Naga and press Enter. A line that isn't finished yet, like one en
   func double(x) { return x * 2 }
   class Dog { let name }        then: Dog("Rex")
   import python math            any Python package
-  import naga files             Naga's own: ai, files, internet, accounts
+  import naga files             Naga's own: ai, files, database, internet
   run app.naga                  runs a whole program
   exit                          leaves (or press Ctrl+C twice)"""
 
@@ -51,8 +51,10 @@ class Shell:
                     parts.append((parser.function(parser.now.line, "server"), False))
                 elif parser.is_class():
                     parts.append((parser.class_("both", parser.now.line), False))
-                elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
+                elif parser.is_private_let():
                     parser.next()  # with no page, it's the same as let
+                elif parser.is_word("live", "let") or parser.is_word("saved", "let"):
+                    parser.next()
                     parts += [(item, True) for item in parser.statement()]
                 elif parser.is_at("server", "client"):
                     side = parser.next()

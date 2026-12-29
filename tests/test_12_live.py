@@ -68,7 +68,7 @@ def test_the_new_words_still_work_as_names():
 def test_a_library_cannot_use_every(tmp_path):
     (tmp_path / "lib.naga").write_text("server every 1 { }\nserver func f() { }", encoding="utf-8")
     with pytest.raises(NagaError, match="library can't use 'every'"):
-        compile_source("import naga lib\nfunc frontend() { }", tmp_path)
+        compile_source("import 'lib.naga'\nfunc frontend() { }", tmp_path)
 
 
 @pytest.fixture(scope="module", params=["python", pytest.param("native", marks=needs_go)])
@@ -102,15 +102,22 @@ def news(reply):
             return json.loads(line[6:])
 
 
+def plain(news):
+    """name -> value, without the versions."""
+    return {name: item["value"] for name, item in news["values"].items()}
+
+
 def test_every_visitor_hears_about_a_change(port):
     first, second = listen(port), listen(port)
     before = news(first)
     assert news(second) == before and set(before["values"]) == {"votes", "ticks"}  # not what the page doesn't use
     answer = json.loads(ask(port, path="/call/vote", body='["a"]')[1])
-    count = before["values"]["votes"]["a"] + 1
-    assert answer["result"] is None and answer["live"]["values"]["votes"] == {"a": count}
+    count = plain(before)["votes"]["a"] + 1
+    assert answer["result"] is None and plain(answer["live"])["votes"] == {"a": count}
     for reply in (first, second):
-        assert news(reply) == answer["live"]
+        while "votes" not in (heard := plain(news(reply))):
+            pass  # ticks changes by itself
+        assert heard["votes"] == {"a": count}
     assert answer["live"]["version"] > before["version"]
 
 
@@ -135,17 +142,18 @@ def test_the_page_redraws_its_live_part():
         globalThis.EventSource = class { constructor() { send = values => this.onmessage({ data: JSON.stringify(values) }); } };
         let calls = 0;
         globalThis.fetch = async path => {
-            if (path.includes("vote")) return { json: async () => ({ result: null, live: { version: 5, values: { votes: { a: 1 }, ticks: 0 } } }) };
+            if (path.includes("vote")) return { json: async () => ({ result: null, live: all(5, { a: 1 }, 0) }) };
             return { json: async () => ({ result: ++calls }) };
         };
+        const all = (version, votes, ticks) => ({ version, values: { votes: { version, value: votes }, ticks: { version, value: ticks } } });
         const started = _start_live();
-        send({ version: 3, values: { votes: { a: 0 }, ticks: 0 } });
+        send(all(3, { a: 0 }, 0));
         await started;
         await frontend_();
         const seen = [_lines()];
-        await _use_live({ version: 4, values: { votes: { old: 1 }, ticks: 0 } });
+        await _use_live(all(4, { old: 1 }, 0));
         seen.push(_lines());
-        await _use_live({ version: 6, values: { votes: { a: 2, b: 1 }, ticks: 3 } });
+        await _use_live(all(6, { a: 2, b: 1 }, 3));
         seen.push(_lines());
         console.log(JSON.stringify(seen));""")  # fmt: skip
     message = "only the backend can change a live let"

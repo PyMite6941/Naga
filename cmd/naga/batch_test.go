@@ -35,7 +35,10 @@ func TestBatch(t *testing.T) {
 				results[i] = [2]string{"error", err.Error()}
 				return
 			}
-			results[i] = [2]string{"ok", writeJS(tree, nil)}
+			results[i] = [2]string{"ok", ""}
+			for _, page := range tree.pages() {
+				results[i][1] += writeJS(page, nil)
+			}
 			for _, item := range tree.imports {
 				if item.kind == iPython {
 					return
