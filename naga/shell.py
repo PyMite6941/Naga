@@ -21,7 +21,7 @@ HELP = """Type Naga and press Enter. A line that isn't finished yet, like one en
   func double(x) { return x * 2 }
   class Dog { let name }        then: Dog("Rex")
   import python math            any Python package
-  import naga files             Naga's own: ai, files, internet, accounts
+  import naga files             Naga's own: ai, files, database, internet
   run app.naga                  runs a whole program
   exit                          leaves (or press Ctrl+C twice)"""
 

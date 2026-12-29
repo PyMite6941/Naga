@@ -17,7 +17,7 @@ from naga.parser import Node, Tree, node, parse
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 PACKAGES = "naga_env/libraries"
 # A page can't call these directly. Otherwise a visitor could pick any file or address
-SERVER_ONLY = {"data", "files", "internet", "search", "system", "time"}
+SERVER_ONLY = {"data", "database", "files", "internet", "search", "system", "time"}
 # What a private program can use from something on the page. Anything else could reach the whole browser
 PRIVATE_TAGS = {"meta", "link", "base", "iframe", "object", "embed", "animate", "set"}
 PRIVATE_ATTRIBUTES = {"href", "xlink:href", "action", "formaction", "ping"}

@@ -38,7 +38,9 @@ func numberOf(s string) Value {
 }
 
 var stdin = bufio.NewReader(os.Stdin)
-var accounts sync.Mutex
+var tableName = lazily(`^[A-Za-z0-9_-]{1,100}$`)
+
+var accounts, databases sync.Mutex
 
 // Says what went wrong with a file in plain words
 func file(err error) {
@@ -395,8 +397,11 @@ func init() {
 			return number(answer)
 		},
 
-		"accounts._hold": func(th *Thread, a []Value) Value { th.wait(accounts.Lock); return null },
-		"accounts._free": func(th *Thread, a []Value) Value { accounts.Unlock(); return null },
+		"accounts._hold":    func(th *Thread, a []Value) Value { th.wait(accounts.Lock); return null },
+		"accounts._free":    func(th *Thread, a []Value) Value { accounts.Unlock(); return null },
+		"database._hold":    func(th *Thread, a []Value) Value { th.wait(databases.Lock); return null },
+		"database._free":    func(th *Thread, a []Value) Value { databases.Unlock(); return null },
+		"database._is_name": func(th *Thread, a []Value) Value { return truth(tableName().MatchString(said(a, 0))) },
 		"accounts._scramble": func(th *Thread, a []Value) Value {
 			password, salt := said(a, 0), []byte(said(a, 1))
 			var key []byte

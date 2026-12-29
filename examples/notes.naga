@@ -1,17 +1,24 @@
 # Private notes for everyone who signs up
 import naga accounts
-import naga files
+import naga database
 
 func backend() {
+    # Every note is one row, with the name of who wrote it
+    let notes = database.table("notes")
+
     func load(token: str) {
-        return files.load("notes.json", {}).get(accounts.who(token), [])
+        let name = accounts.who(token)
+        return notes.find(note => note["who"] == name)
     }
 
-    func add(token: str, note: str) {
-        let name = accounts.who(token)
-        let everyone = files.load("notes.json", {})
-        everyone[name] = everyone.get(name, []) + [note]
-        files.save("notes.json", everyone)
+    func add(token: str, text: str) {
+        notes.add({"who": accounts.who(token), "text": text})
+    }
+
+    # Anyone can call this with any id, so it checks whose note it is
+    func remove(token: str, id: num) {
+        let note = notes.get(id)
+        if note and note["who"] == accounts.who(token) { notes.delete(id) }
     }
 }
 
@@ -20,7 +27,10 @@ func frontend() {
 
     func home(token) {
         clear()
-        for note in load(token) { show("- " + note) }
+        for note in load(token) {
+            show("- " + note["text"])
+            button("Remove", drop, token, note["id"])
+        }
         let box = input("New note")
         button("Add", save, token, box)
         button("Log out", accounts.leave)
@@ -28,6 +38,11 @@ func frontend() {
 
     func save(token, box) {
         if value(box) { add(token, value(box)) }
+        home(token)
+    }
+
+    func drop(token, id) {
+        remove(token, id)
         home(token)
     }
 }

@@ -5,6 +5,7 @@
 __pycache__/
 accounts.json
 *.saved.json
+*.table
 build/
 dist/
 docs/DEVLOG.md

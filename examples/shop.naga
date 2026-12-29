@@ -1,0 +1,36 @@
+# A shop with two pages. Every visitor has their own cart, and everyone sees what's left
+func backend() {
+    live let stock = {"Tea": 5, "Mug": 3, "Honey": 2}
+    private live let cart = []
+
+    func buy(thing) {
+        if stock.get(thing, 0) < 1 { fail(thing + " is sold out") }
+        stock[thing] -= 1
+        push(cart, thing)
+    }
+
+    func empty() {
+        for thing in cart { stock[thing] += 1 }
+        cart = []
+    }
+}
+
+# The first page, at /
+func frontend() {
+    show(<h1>Shop</h1>)
+    live {
+        for thing in stock { show(<button onclick={() => buy(thing)}>{thing}: {stock[thing]} left</button>) }
+        show(<a href="/cart">Your cart ({len(cart)})</a>)
+    }
+}
+
+# Another page, at /cart
+func frontend("/cart") {
+    show(<h1>Your cart</h1>)
+    live {
+        for thing in cart { show(<li>{thing}</li>) }
+        if not cart { show("Nothing yet") }
+    }
+    button("Empty it", empty)
+    show(<a href="/">Back to the shop</a>)
+}

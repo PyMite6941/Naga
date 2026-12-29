@@ -17,12 +17,13 @@ SHOP = """
 func backend() {
     private live let cart = []
     private let visits = 10
+    let mine = 1
     live let sold = 0
     live let big = [0] * 3000
     func add(thing) { push(cart, thing) visits += 1 sold += 1 return visits }
     func more() { for thing in cart { yield thing } push(cart, "é") }
     func change(i, x) { big[i] = x }
-    func hidden() { return 1 }
+    func hidden() { return mine }
 }
 func frontend() {
     let word = "Shop"

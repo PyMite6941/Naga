@@ -15,7 +15,7 @@ import (
 )
 
 // A page can't call these directly. Otherwise a visitor could pick any file or address
-var serverOnly = map[string]bool{"data": true, "files": true, "internet": true, "search": true, "system": true, "time": true}
+var serverOnly = map[string]bool{"data": true, "database": true, "files": true, "internet": true, "search": true, "system": true, "time": true}
 
 // What a private program can use from something on the page. Anything else could reach the whole browser
 const harmless = " append capitalize center checked clear copy count endswith extend find get index insert isalnum isalpha isdigit islower " +

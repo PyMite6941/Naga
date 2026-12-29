@@ -58,7 +58,7 @@ def test_only_what_is_used_is_included(folder):
 @pytest.mark.parametrize(
     "source, words",
     [
-        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, files, internet, json, math, random, search, system, time, ui, window"]),
+        ("import naga nothing" + MAIN, ["line 1", "no library", "accounts, ai, data, database, files, internet, json, math, random, search, system, time, ui, window"]),
         ("import 'shapes.naga'\nfunc backend() { shapes.nope() }", ["line 2", "doesn't have 'nope'", "area"]),
         ("import 'shapes.naga'\nfunc backend() { shapes._square(1) }", ["line 2", "doesn't have '_square'"]),
         ("import 'shapes.naga'\nfunc backend() { print(shapes) }", ["line 2", "is a library"]),

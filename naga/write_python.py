@@ -230,7 +230,7 @@ def expr(item):
     if kind == "str":
         return repr(item[2])
     if kind == "name":
-        return ("_mine." if item[-1] == "mine" else "") + mangle(item[2])
+        return ("_mine." if len(item) > 3 and item[3] == "mine" else "") + mangle(item[2])
     if kind == "bool":
         return str(item[2])
     if kind == "null":
