@@ -40,8 +40,8 @@ PAGE = "\nfunc backend() { } func frontend() { }"
         ("private\nimport naga internet" + PAGE, 2, "the internet"),
         ("private\nfunc frontend() { let box = input('') show(box.ownerDocument) }", 2, ".ownerDocument"),
         ("private\nfunc frontend() { let box = input('') box.ownerDocument.x = 1 }", 2, "whole browser"),
-        ("import naga outside\nprivate" + PAGE, 1, "in outside.naga, error on line 1: a private program can't use Python"),
-        ("import naga secret" + PAGE, 1, "belongs in the program"),
+        ("import 'outside.naga'\nprivate" + PAGE, 1, "in outside.naga, error on line 1: a private program can't use Python"),
+        ("import 'secret.naga'" + PAGE, 1, "belongs in the program"),
     ],
 )
 def test_mistakes(tmp_path, code, line, hint):

@@ -12,7 +12,7 @@ def write_naga(tree):
     lines = [f"# {text}".rstrip() for text in comments.get("", [])]
     for kind, _, package, alias in imports:
         if kind == "import_naga":
-            lines.append(f"import naga {package}" + (f" as {alias}" if alias != package else ""))
+            lines.append(f"import {quote(package) if package.endswith('.naga') else 'naga ' + package}" + (f" as {alias}" if alias != package else ""))
         elif kind == "import_js":
             lines.append(f"import js {quote(package)} as {alias}")
         else:

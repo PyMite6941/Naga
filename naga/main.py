@@ -140,8 +140,8 @@ def cached(cache, key):
     # Gives back the finished program if none of its files have changed
     try:
         with open(cache, "rb") as file:
-            old_key, sources, missing, code, is_page = marshal.loads(file.read())
-        if old_key != key or any(os.path.exists(path) for path in missing):
+            old_key, sources, code, is_page = marshal.loads(file.read())
+        if old_key != key:
             return None
         for path, contents in sources:
             with open(path, "rb") as file:
@@ -180,15 +180,8 @@ def prepare(path, out=None):
         shutil.rmtree(os.path.join(out, "packages"), ignore_errors=True)
         shutil.copytree(web, os.path.join(out, "packages"), ignore=shutil.ignore_patterns("*.txt"))
     code = compile(server, server_path, "exec")
-    # A new file next to the program could now be found before the library that was used
-    missing = [
-        place
-        for source, _ in sources[1:]
-        for place in (os.path.join(folder, os.path.basename(source)), os.path.join(folder, "naga_env", "libraries", os.path.basename(source)))
-        if place != source and not os.path.exists(place)
-    ]
     with open(cache, "wb") as file:
-        file.write(marshal.dumps((key, sources, missing, code, is_page)))
+        file.write(marshal.dumps((key, sources, code, is_page)))
     return code, is_page, out
 
 

@@ -30,7 +30,7 @@ type Shell struct {
 }
 
 func newShell(folder string) *Shell {
-	program := newProgram(newLinker(folder), folder, nil)
+	program := newProgram(newLinker(folder, ""), folder, nil)
 	program.linker.name = "naga"
 	program.lock.Lock()
 	return &Shell{program: program, th: &Thread{program: program}, loaded: map[string]bool{}, top: map[string]*Item{}}
@@ -126,7 +126,7 @@ func (s *Shell) one(part typed) {
 		tree.classes = []*Item{item}
 	}
 	s.program.linker.problems = nil
-	linked := s.program.linker.link(tree, "")
+	linked := s.program.linker.link(tree, "", "")
 	if problems := s.program.linker.problems; len(problems) > 0 {
 		panic(problems[0])
 	}

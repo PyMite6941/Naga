@@ -142,9 +142,10 @@ var explanations = []explanation{
 		[]string{"doesn't fit inside <", "in this tag", "in a tag", "of a tag", "can't have anything inside it", ", like this: <", "={", "=' ", "<script>", "&lt;", "srcdoc", "a tag makes"}},
 	// 7: imports
 	{"N701", "an import that can't work",
-		"import python name, import js name or import naga name. A library of your own is a .naga file in the same folder.",
+		"import naga files is one of Naga's own libraries, or one in naga_env/libraries. import \"shapes.naga\" as shapes is a file of yours,\n" +
+			"and its path starts at the folder of the file that the import is in. Packages are import python name and import js \"name\" as name.",
 		"import naga flies\nprint(flies.read(\"a.txt\"))", "import naga files\nprint(files.read(\"a.txt\"))",
-		[]string{"there is no library", "after import", "say where '", "write it like this: import js", "add a short name", "npm package", "importing itself", "library name", "a library can't use", "saved as UTF-8", "not in a library", "shell has no page"}},
+		[]string{"there is no library", "after import", "is a file of yours", "a file of yours is imported", "write / between folders", "in the program's folder", "The path starts at the folder", "only .naga files are imported", "it can't be opened", "write it like this: import \"", "say where '", "write it like this: import js", "add a short name", "npm package", "importing itself", "library name", "a library can't use", "saved as UTF-8", "not in a library", "shell has no page"}},
 	{"N702", "something that a private program can't do",
 		"private at the top of a program promises that nothing leaves this computer. So everything that could reach another one is refused.",
 		"private\nimport python math\nprint(math.sqrt(4))", "private\nimport naga files\nfiles.write(\"a.txt\", \"only here\")",

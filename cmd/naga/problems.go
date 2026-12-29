@@ -51,7 +51,8 @@ type NagaError struct {
 	word    string       // a word at the start of the line that looks like a misspelled Naga word
 	fix     *fix         // what to write instead
 	inner   *NagaError   // the mistake inside a library
-	library string       // the name of that library
+	library string       // the file of that library
+	source  string       // and what's in it
 	more    []*NagaError // the ones after this one
 }
 
@@ -274,11 +275,10 @@ func (e *NagaError) pairs(opening, closing int) {
 type Report struct {
 	name, source string
 	list         []*NagaError
-	sources      func(library string) string
 }
 
-func newReport(name, source string, err *NagaError, sources func(string) string) *Report {
-	r := &Report{name: name, source: source, sources: sources}
+func newReport(name, source string, err *NagaError) *Report {
+	r := &Report{name: name, source: source}
 	for _, e := range append([]*NagaError{err}, err.more...) {
 		e.complete(source)
 		r.list = append(r.list, e)
@@ -369,6 +369,11 @@ func (e *NagaError) complete(source string) {
 		instead("#")
 	} else if strings.HasPrefix(e.message, "dictionary keys need quotes") && isLetter(text[0]) {
 		instead(strconv.Quote(text))
+	} else if strings.Contains(e.message, "is a file of yours, not a library") {
+		// import naga shapes -> import "shapes.naga" as shapes
+		if words := strings.Fields(text); len(words) > 2 {
+			instead(`import "` + words[2] + `.naga" as ` + words[len(words)-1])
+		}
 	} else if e.message == "expected '{' to start a block, but found '='." {
 		instead("==")
 	}
@@ -574,7 +579,7 @@ func (r *Report) draw(e *NagaError) string {
 	}
 	what, help := e.parts()
 	if e.inner != nil {
-		what, help = "there's a mistake in "+e.library+".naga, which this program imports", ""
+		what, help = "there's a mistake in "+e.library+", which this program imports", ""
 	}
 	if e.word != "" {
 		what, help = "'"+e.word+"' isn't a Naga word", ""
@@ -611,7 +616,7 @@ func (r *Report) draw(e *NagaError) string {
 	}
 	text := d.out.String()
 	if e.inner != nil {
-		inside := &Report{name: e.library + ".naga", source: r.sources(e.library), sources: r.sources}
+		inside := &Report{name: e.library, source: e.source}
 		for _, one := range append([]*NagaError{e.inner}, e.inner.more...) {
 			one.complete(inside.source)
 			text += "\n" + inside.draw(one)
@@ -839,20 +844,15 @@ func warnings(tree *Tree) (found []*NagaError) {
 
 // The commands
 
-func (app *App) report(err *NagaError, linker *Linker) *Report {
-	return newReport(app.Name, app.Source, err, func(library string) string {
-		if text, found := linker.sources[library]; found {
-			return text
-		}
-		return own("library/" + library + ".naga")
-	})
+func (app *App) report(err *NagaError) *Report {
+	return newReport(app.Name, app.Source, err)
 }
 
 // What works, but probably isn't what was meant. The program has to be fine
 func (app *App) warnings() (report *Report) {
 	guard(func() {
 		if found := warnings(parse(app.Source, false)); len(found) > 0 {
-			report = app.report(found[0].and(found[1:]), newLinker(app.folder))
+			report = app.report(found[0].and(found[1:]))
 		}
 	})
 	return

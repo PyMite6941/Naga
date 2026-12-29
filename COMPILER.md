@@ -67,6 +67,7 @@ inside     = ("live" | "saved") "let" name "=" expr | "every" num block | method
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
+           | "import" str ("as" name)?      (a path that ends in .naga)
 shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
 every      = ("server" | "client")? "every" num block
 function   = ("server" | "client")? "func" name "(" parameters? ")" block
@@ -145,7 +146,7 @@ Every node is a tuple: its kind, its line, then its parts.
 | Node | Parts |
 |---|---|
 | `program` | imports, functions, shared variables, classes |
-| `import_python`, `import_js`, `import_naga` | package, name |
+| `import_python`, `import_js`, `import_naga` | package, name. A package that ends in `.naga` is a file |
 | `shared` | side, name, value |
 | `fn` | side, name, parameters, body. The parts are called `frontend` and `backend` |
 | `class` | side (`both` without a word), name, what it extends or None, fields, methods |
@@ -334,9 +335,14 @@ and `in` need true or false.
 
 # Libraries
 
-`import naga ai` looks for `ai.naga` next to the program, then in `naga_env/libraries`, then in `naga/library`.
+A **library** and a **file** are written differently, so one can never be mistaken for the other:
 
-- `link.py` puts the library's name in front of everything in it, so `ask` becomes `ai.ask`. A dot can't be typed in a name, so nothing clashes. In the output it's `_ai__ask_`.
+- `import naga ai` looks in `naga/library`, and then in `naga_env/libraries`. It never looks next to the program. If there's only a file with that name, the mistake says how to import it, and `naga fix` writes it.
+- `import "shapes.naga" as shapes` is a file. Its path starts at the folder of the file that the import is in, and can't leave the program's folder. Capital letters have to be right on every computer.
+
+Both work the same after that, and both are called libraries here:
+
+- `link.py` puts the library's name in front of everything in it, so `ask` becomes `ai.ask`. A dot can't be typed in a name, so nothing clashes. In the output it's `_ai__ask_`. A file gets its name from the file, and a number if that's taken: `shapes2.area`.
 - Every library is checked on its own first, so a mistake in it is reported there.
 - Only the parts that a program uses are added. This also keeps the other funcs of the backend off the network.
 - A library's variable with the same name as something in the program gets a dot at its end (`numbers.`), so they never clash.
