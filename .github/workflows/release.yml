@@ -24,8 +24,12 @@ jobs:
               CGO_ENABLED=0 GOOS=$system GOARCH=$kind go build -trimpath -ldflags="-s -w" -o "out/$name" ./cmd/naga
             done
           done
+          # What's new in this version, from the docs. In a release, links need the whole address
+          sed -n "/^## ${GITHUB_REF_NAME#v}\$/,/^## /{/^## /!p}" docs/changes.md |
+            sed -E 's|\]\(([a-z]+)\.md|](https://pymite6941.github.io/Naga/\1.html|g' > notes.md
+          grep -q . notes.md
           cd out
           sha256sum * > checksums.txt
-          gh release create "$GITHUB_REF_NAME" * --title "Naga ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" * --title "Naga ${GITHUB_REF_NAME#v}" --notes-file ../notes.md --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
