@@ -12,9 +12,11 @@ import python threading
 import js "js:globals" as web
 
 server let _DAY = 24 * 60 * 60
-server let _FILE = "accounts.json"
 server let _data = null
 server let _lock = threading.Lock()
+
+# A test starts without any accounts, so it never touches the real ones
+server func _file() { return "accounts.json" }
 
 # Only one visitor at a time can change the accounts
 server func _hold() { _lock.acquire() }
@@ -22,7 +24,7 @@ server func _hold() { _lock.acquire() }
 server func _free() { _lock.release() }
 
 server func _read() {
-    if _data == null { _data = files.load(_FILE, {"people": {}, "tokens": {}, "tries": []}) }
+    if _data == null { _data = files.load(_file(), {"people": {}, "tokens": {}, "tries": []}) }
     return _data
 }
 
@@ -64,7 +66,7 @@ server func _add_person(name, person) {
         let people = _read()["people"]
         if name in people { fail("that name is taken") }
         people[name] = person
-        files.save(_FILE, _data)
+        files.save(_file(), _data)
     } catch problem {
         _free()
         fail(problem)
@@ -88,7 +90,7 @@ server func _count_try(name) {
         if amount >= 10 { fail("too many tries. Wait 15 minutes") }
         push(recent, [name, time.now()])
         data["tries"] = recent
-        files.save(_FILE, data)
+        files.save(_file(), data)
     } catch problem {
         _free()
         fail(problem)
@@ -107,7 +109,7 @@ server func _add_token(name, token) {
         for key in data["tokens"] { if data["tokens"][key]["ends"] > time.now() { tokens[key] = data["tokens"][key] } }
         tokens[_short(token)] = {"name": name, "ends": time.now() + 30 * _DAY}
         data["tokens"] = tokens
-        files.save(_FILE, data)
+        files.save(_file(), data)
     } catch problem {
         _free()
         fail(problem)
@@ -139,7 +141,7 @@ server func log_out(token: str) {
     _hold()
     try {
         _read()["tokens"].pop(_short(token), null)
-        files.save(_FILE, _data)
+        files.save(_file(), _data)
     } catch problem {
         _free()
         fail(problem)

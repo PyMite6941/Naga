@@ -223,6 +223,10 @@ class Linker:
         whole = parse(lex(text))
         tree = Tree(self.combine(self.link(whole)))
         tree.pages = {address: self.combine(self.link(page)) for address, page in whole.pages.items()}
+        if whole.tests:
+            # What it takes to check the tests. They never become part of the program
+            _, line, imports, functions, *rest = whole.pages.get("/", whole)
+            tree.tests = self.combine(self.link(("program", line, imports, [*functions, *whole.tests], *rest)))
         return tree
 
     def combine(self, tree):

@@ -22,8 +22,10 @@ naga new myapp              make a folder with everything to start an app.
 naga run                    run the program in this folder
 naga run --window           the same, with the page in a window of its own
 naga app.naga               run any program
+naga watch                  run it, and start it again each time you save a file
 naga check                  find mistakes without running anything
 naga fix                    fix the mistakes that have one sure answer
+naga test                   run the tests in the program and in its files
 naga explain N201           learn about a mistake, with an example
 naga build                  make one file that runs by itself, in the build folder.
                             If it has a page, it opens as a window
@@ -118,11 +120,11 @@ func command(words []string) error {
 		first, rest = "run", words
 	}
 	switch first {
-	case "run", "build", "convert", "js", "check", "fix":
+	case "run", "build", "convert", "js", "check", "fix", "test", "watch":
 	default:
 		return fmt.Errorf("there is no command called '%s'. Try: naga help", first)
 	}
-	if (first == "run" || first == "build" || first == "check" || first == "fix") && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
+	if slices.Contains([]string{"run", "build", "check", "fix", "test", "watch"}, first) && (len(rest) == 0 || strings.HasPrefix(rest[0], "--")) {
 		if i := slices.IndexFunc(rest, func(word string) bool { return strings.HasSuffix(word, ".naga") }); i > 0 && first == "check" {
 			return command(append([]string{first, rest[i]}, slices.Delete(slices.Clone(rest), i, i+1)...))
 		}
@@ -136,11 +138,11 @@ func command(words []string) error {
 		return fmt.Errorf("which file? Like this: naga %s app.naga", first)
 	}
 	path := rest[0]
-	options, rest, err := splitWords(rest[1:], first == "run")
+	options, rest, err := splitWords(rest[1:], first == "run" || first == "watch")
 	if err != nil {
 		return err
 	}
-	if first != "run" && len(rest) > 0 {
+	if first != "run" && first != "watch" && len(rest) > 0 {
 		return fmt.Errorf("didn't expect '%s'. Try: naga help", rest[0])
 	}
 	if first == "convert" {
@@ -155,6 +157,10 @@ func command(words []string) error {
 		return app.check(options["--json"] != "")
 	case "fix":
 		return app.fix()
+	case "test":
+		return app.test()
+	case "watch":
+		return watch(path, options, rest)
 	case "build":
 		report := app.warnings()
 		out, needsPython, err := app.build(options["--out"], options["--no-python"] == "")
@@ -309,6 +315,7 @@ func (app *App) run(linker *Linker, tree *Tree, options map[string]string, words
 			server.calls[name] = fn
 		}
 	}
+	server.watch = os.Getenv(watchName)
 	if host := options["--online"]; host != "" {
 		server.online = true
 		server.hosts = append(server.hosts, host)

@@ -348,7 +348,7 @@ func (c *Checker) function(item *Item) {
 	c.scopes = []map[string]int{{}}
 	c.parameters(item)
 	c.yields = isStream(item)
-	if c.yields && c.side == "server" && (starts[item.name] != "" || strings.HasPrefix(item.name, "every.")) {
+	if c.yields && c.side == "server" && (starts[item.name] != "" || strings.HasPrefix(item.name, "every.") || item.title != "") {
 		mistake(item.line, "nothing is waiting for the values here, so it can't use yield.")
 	}
 	c.block(item.body, "", 0)

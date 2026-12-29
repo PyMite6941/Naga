@@ -124,6 +124,10 @@ var explanations = []explanation{
 		"func backend() {\n    private let clicks = 0\n    clicks = 5\n}\nfunc frontend() {\n    show(\"hi\")\n}",
 		"func backend() {\n    private let clicks = 0\n    func click() {\n        clicks += 1\n        return clicks\n    }\n}\nfunc frontend() {\n    show(click())\n}",
 		[]string{"nobody is visiting", "it has no visitors", "is only for the backend", "forgotten when its visitor"}},
+	{"N307", "a test that can't be read",
+		"A test has a name in quotes, and says with assert what should be true. naga test runs it.\nIt runs without a page, so it goes in func backend() or outside both.",
+		"func frontend() {\n    test \"adds\" {\n        assert 1 + 1 == 2\n    }\n}", "func backend() {\n    func add(a, b) {\n        return a + b\n    }\n}\ntest \"adds\" {\n    assert add(1, 1) == 2\n}",
+		[]string{"a test runs without a page", "say what this tests"}},
 	// 4: calls and loops
 	{"N401", "the wrong number of values",
 		"A func needs a value for every name between its ( ), apart from the ones that have a value after an =, like func greet(name, word=\"Hi\").\n" +

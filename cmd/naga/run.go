@@ -106,8 +106,9 @@ type Program struct {
 	folder      string
 	words       []string
 	bridge      Bridge
-	private     bool // can't it send anything out?
-	page        bool // is there a page?
+	private     bool   // can't it send anything out?
+	page        bool   // is there a page?
+	testing     string // the folder for tables and accounts while a test runs, or nothing
 	saved       Saved
 	generation  int64         // goes up each time some code could have changed something
 	wake        chan struct{} // closed when that happens, if a page is waiting for it

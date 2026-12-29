@@ -103,6 +103,17 @@ SAME = [
     ("let s = {1, 2}\nfor x in s { s.add(x + 10) }\nsay(s, [x * 2 for x in s])\nif set() { say('no') } else { say('empty') }", ["{1, 2, 11, 12} [2, 4, 22, 24]", "empty"]),
     ("func f(s: set) { return len(s) }\nsay(f({1}))\ntry { f([1]) } catch e { say(e) }\ntry { set([[1]]) } catch e { say(e) }\ntry { {1}[0] } catch e { say(e) }",
      ["1", "'s' has to be a set, but it got list", "a set can only have numbers, text, true, false and null in it", "[ ] needs a list, a string or a dictionary"]),
+    # assert
+    ("""func f(x) { assert x > 1 assert x in [2, "3"], "not " + str(x) return "good" }
+for x in [2, 1, 5] { try { say(f(x)) } catch e { say(e) } }
+for go in [() => check([1], "a"), () => check("5", 5)] { try { go() } catch e { say(e) } }
+let count = [0]
+func next() { count[0] += 1 return count[0] }
+try { assert next() == 5 } catch e { say(e, count) }
+try { assert [] or null } catch e { say(e) }
+func check(a, b) { assert a == b }""",
+     ["good", "this should be true, but the left side is 1 and the right side is 1", "not 5", 'this should be true, but the left side is [1] and the right side is "a"',
+      'this should be true, but the left side is "5" and the right side is 5', "this should be true, but the left side is 1 and the right side is 5 [1]", "this should be true, but it isn't"]),
     ("func set(x) { return 'mine' }\nsay(set(1), {1, 2})", ["mine {1, 2}"]),
 ]
 SAME[[w for _, w in SAME].index(["1.2676506002282294e+30 1e+21 1540.1", "717897987691852600000000 9007199254740992"])] = (

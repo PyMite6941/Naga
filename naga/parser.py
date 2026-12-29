@@ -83,6 +83,7 @@ def node(kind, line, *parts):
 class Tree(tuple):
     # The tree of a program. With more pages, it has everything in it, and pages has a tree for each one
     pages = {}
+    tests = ()  # like functions, but they're only checked here. naga test runs them
 
 
 def parse(tokens, library=False):
@@ -220,6 +221,7 @@ class Parser:
         self.imports, self.functions, self.shared, self.classes = [], [], [], []
         self.library = library
         self.seen, self.importers = [0, 0, 0, 0], {}
+        self.tests, self.tested = [], []  # and the names that they use
         self.parts = []  # what's in each func frontend() and func backend()
         self.owners = {}  # (one of the lists, its place in there) -> the address of the only page that has it
         loose, outside = [], set()  # the code outside functions, and its variables
@@ -236,6 +238,7 @@ class Parser:
         self.join(library, loose)
         lists = self.imports, self.functions, self.shared, self.classes
         tree = Tree(("program", 1, *lists))
+        tree.tests = self.tests
         addresses = [part["address"] for part in self.parts if part["address"]]
         if len(addresses) > 1:
             tree.pages = {address: ("program", 1, *(self.for_page(i, items, address) for i, items in enumerate(lists))) for address in addresses}
@@ -281,6 +284,8 @@ class Parser:
             self.functions.append(self.function(line, side))
         elif self.now.kind == "name" and self.now.text == "every" and self.tokens[self.position + 1].kind == "num":
             self.functions.append(self.every(line, side, "every"))
+        elif self.now.kind == "name" and self.now.text == "test" and self.tokens[self.position + 1].kind == "str":
+            self.test(line, side)
         elif self.is_at("server", "client"):
             word = self.next().text
             if side:
@@ -418,7 +423,7 @@ class Parser:
         self.owned(None)
         for part in self.parts:
             side = part["side"]
-            used = {*self.free, *part["inside"]}
+            used = {*self.free, *part["inside"], *(self.tested if side == "server" else [])}
             for other in self.parts:
                 if other["side"] == side:
                     continue
@@ -585,6 +590,18 @@ class Parser:
         self.next()
         return ("fn", line, side, f"every.{len(self.functions) + 1}", [], [("every", line, seconds), *self.block()])
 
+    def test(self, line, side):
+        """test "adds numbers" { ... } is a func in the backend that only naga test runs."""
+        self.next()
+        if side == "client":
+            raise NagaError(line, "a test runs without a page, so it can only test the backend. Move it out of func frontend().")
+        if not self.next().text.strip():
+            raise NagaError(line, "say what this tests, like this: test \"adds numbers\" { ... }")
+        used, self.free = self.free, []
+        self.tests.append(("fn", line, "server", f"test.{len(self.tests) + 1}", [], self.block()))
+        self.tested += self.free
+        self.free = used
+
     # Statements
 
     def block(self, *names):
@@ -691,6 +708,8 @@ class Parser:
             return ("try", line, body, name, after, last)
         if self.starts_match("match"):
             return self.match()
+        if self.is_assert():
+            return self.assert_()
         if self.take("break"):
             return ("break", line)
         if self.take("continue"):
@@ -758,6 +777,41 @@ class Parser:
         for at, test, body in reversed(cases):
             other = [("if", at, test, body, other)]
         return [("let", line, hidden, value), *other]
+
+    def is_assert(self):
+        """assert is only special in front of a value, and when nothing has that name."""
+        after = self.tokens[min(self.position + 1, len(self.tokens) - 1)]
+        if self.now.kind != "name" or self.now.text != "assert" or after.line != self.now.line:
+            return False
+        if "assert" in self.top or any("assert" in scope for scope in self.scopes):
+            return False
+        return after.kind in ("name", "num", "str", "format") or after.text in ("not", "true", "false", "null", "(", "[", "{", "-")
+
+    def assert_(self):
+        """assert a == b becomes an if with a fail in it, that says what the two sides are."""
+        line = self.next().line
+        test, before = self.expr(), []
+        name = lambda text: Node(("name", line, text))  # noqa: E731
+        if self.take(","):
+            message = self.expr()
+        elif test[0] == "bin" and test[2] in COMPARE:
+            message = Node(("str", line, "this should be true, but the left side is "))
+            sides = []
+            for word, side in zip(("left", "right"), test[3:]):
+                hidden = self.hide(word)
+                before.append(("let", line, hidden, side))
+                sides.append(name(hidden))
+                # A text in a list has quotes around it, so "5" and 5 look different
+                shown = node("call", line, name("str"), [node("list", line, [name(hidden)])])
+                shown = node("slice", line, shown, Node(("num", line, "1")), node("neg", line, Node(("num", line, "1"))))
+                message = node("bin", line, "+", message, shown)
+                if word == "left":
+                    message = node("bin", line, "+", message, Node(("str", line, " and the right side is ")))
+            test = node("bin", line, test[2], *sides)
+        else:
+            message = Node(("str", line, "this should be true, but it isn't"))
+        fail = ("expr", line, node("call", line, name("fail"), [message]))
+        return [*before, ("if", line, node("not", line, test), [fail], None)]
 
     def if_(self):
         line = self.next().line

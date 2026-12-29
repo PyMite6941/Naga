@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from naga.compile import compile_source
+from naga.compile import compile_pages, compile_source
 from naga.errors import NagaError
 from tests.test_06_server import SOURCE, ask, raw
 from tests.test_07_same_answer import CASES, ERROR, PROGRAMS
@@ -157,14 +157,14 @@ def test_same_javascript_and_messages(naga, tmp_path):
     wanted = []
     for text in texts:
         try:
-            wanted.append(["ok", compile_source(text, ROOT / "examples")[1]])
+            wanted.append(["ok", "".join(compile_pages(text, ROOT / "examples")[1].values())])
         except NagaError as problem:
             wanted.append(["error", str(problem)])
     for text, a, b in zip(texts, wanted, batch(texts, tmp_path)):
         assert a == b, text
     # And a part of them with the real program, many at the same time, because starting it one by one is slow
     shutil.copytree(ROOT / "examples", tmp_path, dirs_exist_ok=True)
-    some = list(range(0, len(texts), 10))
+    some = [i for i in range(0, len(texts), 10) if 'func frontend("' not in texts[i]]  # test_22 has the ones with more pages
     for i in some:
         (tmp_path / f"p{i}.naga").write_text(texts[i], encoding="utf-8", newline="\n")
     with ThreadPoolExecutor(8) as pool:

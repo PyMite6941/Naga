@@ -22,6 +22,8 @@ def compile_pages(source, folder=".", packages=(), linker=None):
         pages = tree.pages or {"/": tree}
         for page in pages.values():
             check(page)
+        if tree.tests:
+            check(tree.tests)
         return write_python(tree), {address: write_js(page, packages) for address, page in pages.items()}
     except RecursionError:
         raise NagaError(1, "this program is nested too deeply. Split it into smaller functions.") from None

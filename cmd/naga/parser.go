@@ -100,6 +100,7 @@ type Item struct {
 	at         []int // the places of the parameters
 	body       []*Node
 	value      *Node
+	title      string  // of a test
 	yields     bool    // does this function give its values one at a time?
 	base       *Node   // the class that this class extends
 	fields     []*Node // a let without a value has no a
@@ -120,6 +121,7 @@ type Tree struct {
 	imports, functions, shared, classes []*Item
 	made                                []*Item  // the variables of frontend and backend
 	addresses                           []string // of its pages
+	tests                               []*Item  // like functions, but only naga test runs them
 }
 
 // What one page sees: its own things, and everything that isn't only for another page
@@ -135,7 +137,7 @@ func (t *Tree) forPage(address string) *Tree {
 		}
 		return
 	}
-	return &Tree{imports: mine(t.imports), functions: mine(t.functions), shared: mine(t.shared), classes: mine(t.classes), made: mine(t.made)}
+	return &Tree{imports: mine(t.imports), functions: mine(t.functions), shared: mine(t.shared), classes: mine(t.classes), made: mine(t.made), tests: t.tests}
 }
 
 // The trees of its pages. A program without a page has one too
@@ -241,6 +243,7 @@ type Parser struct {
 	library   bool
 	seen      [4]int            // how many of each kind of item are given to a page, or to all of them
 	importers map[[2]string]int // a library -> the part that imports it
+	tested    []string          // the names used by tests
 	problems  *[]*NagaError     // where mistakes go, or nil to stop at the first one
 }
 
@@ -594,6 +597,8 @@ func (p *Parser) item(side string) bool {
 		tree.functions = append(tree.functions, p.function(line, side))
 	case p.now.kind == tName && p.now.text == "every" && p.tokens[p.position+1].kind == tNum:
 		tree.functions = append(tree.functions, p.every(line, side, "every"))
+	case p.now.kind == tName && p.now.text == "test" && p.tokens[p.position+1].kind == tStr:
+		p.test(line, side)
 	case p.isAt("server") || p.isAt("client"):
 		word := p.next().text
 		if side != "" {
@@ -843,6 +848,9 @@ func (p *Parser) join(library bool, loose []*Node) {
 	p.owned("")
 	for _, part := range p.parts {
 		used := append(slices.Clone(p.free), part.inside...)
+		if part.side == "server" {
+			used = append(used, p.tested...)
+		}
 		for _, other := range p.parts {
 			if other.side != part.side {
 				for _, name := range append(slices.Clone(other.inside), other.used...) {
@@ -863,7 +871,7 @@ func (p *Parser) join(library bool, loose []*Node) {
 				made[n.text] = true
 				empty := &Node{kind: nNull, line: n.line, depth: 1}
 				tree.shared = append(tree.shared, &Item{kind: iShared, line: n.line, side: part.side, name: n.text, value: empty})
-				part.body[i] = &Node{kind: nAssign, line: n.line, a: &Node{kind: nName, line: n.line, depth: 1, text: n.text}, b: n.a}
+				part.body[i] = &Node{kind: nAssign, line: n.line, yes: true, a: &Node{kind: nName, line: n.line, depth: 1, text: n.text}, b: n.a}
 			}
 		}
 		walk(part.body, func(n *Node) { yields = yields || n.kind == nYield })
@@ -1077,6 +1085,25 @@ func (p *Parser) every(line int, side, word string) *Item {
 	return &Item{kind: iFn, line: line, side: side, name: "every." + strconv.Itoa(len(p.tree.functions)+1), body: body, yields: p.yields}
 }
 
+// test "adds numbers" { ... } is a func in the backend that only naga test runs
+func (p *Parser) test(line int, side string) {
+	p.next()
+	if side == "client" {
+		mistake(line, "a test runs without a page, so it can only test the backend. Move it out of func frontend().")
+	}
+	title := strings.TrimSpace(p.next().text)
+	if title == "" {
+		mistake(line, `say what this tests, like this: test "adds numbers" { ... }`)
+	}
+	used := p.free
+	p.free, p.yields = nil, false
+	item := &Item{kind: iFn, line: line, side: "server", name: "test." + strconv.Itoa(len(p.tree.tests)+1), title: title}
+	p.tree.tests = append(p.tree.tests, item)
+	item.body = p.block()
+	item.yields = p.yields
+	p.tested, p.free = append(p.tested, p.free...), used
+}
+
 // Statements
 
 func (p *Parser) block(names ...string) []*Node {
@@ -1268,6 +1295,9 @@ func (p *Parser) oneStatement() *Node {
 	if p.startsMatch("match") {
 		return p.match()
 	}
+	if p.isAssert() {
+		return p.assert()
+	}
 	value := p.expr()
 	line = near(line, value.line)
 	canSet := func(n *Node) bool { return n.kind == nName || n.kind == nIndex || n.kind == nAttr }
@@ -1417,6 +1447,58 @@ func (p *Parser) match() *Node {
 		other = cases[i : i+1]
 	}
 	return &Node{kind: nList, items: []*Node{{kind: nLet, line: line, text: hidden, a: value}, cases[0]}}
+}
+
+// assert is only special in front of a value, and when nothing has that name
+func (p *Parser) isAssert() bool {
+	after := p.tokens[min(p.position+1, len(p.tokens)-1)]
+	if p.now.kind != tName || p.now.text != "assert" || lineOf(after.at) != lineOf(p.now.at) || p.top["assert"] {
+		return false
+	}
+	for _, scope := range p.scopes {
+		if slices.Contains(scope, "assert") {
+			return false
+		}
+	}
+	switch after.kind {
+	case tName, tNum, tStr, tFormat:
+		return true
+	}
+	return slices.Contains([]string{"not", "true", "false", "null", "(", "[", "{", "-"}, after.text)
+}
+
+// assert a == b becomes an if with a fail in it, that says what the two sides are
+func (p *Parser) assert() *Node {
+	line := p.next().at
+	test := p.expr()
+	line = near(line, test.line)
+	name := func(text string) *Node { return &Node{kind: nName, line: line, depth: 1, text: text} }
+	str := func(text string) *Node { return &Node{kind: nStr, line: line, depth: 1, text: text} }
+	one := func() *Node { return &Node{kind: nNum, line: line, depth: 1, text: "1"} }
+	call := func(what string, x *Node) *Node {
+		return sized(&Node{kind: nCall, line: line, a: name(what), items: []*Node{x}})
+	}
+	var before []*Node
+	message := str("this should be true, but it isn't")
+	if p.take(",") {
+		message = p.expr()
+	} else if test.kind == nBin && (slices.Contains([]string{"==", "!=", "<", ">", "<=", ">="}, test.text)) {
+		message = str("this should be true, but the left side is ")
+		add := func(x *Node) { message = sized(&Node{kind: nBin, line: line, text: "+", a: message, b: x}) }
+		side := func(word string, value *Node) *Node {
+			hidden := p.hide(word)
+			before = append(before, &Node{kind: nLet, line: line, text: hidden, a: value})
+			// A text in a list has quotes around it, so "5" and 5 look different
+			shown := call("str", sized(&Node{kind: nList, line: line, items: []*Node{name(hidden)}}))
+			add(sized(&Node{kind: nSlice, line: line, a: shown, b: one(), c: sized(&Node{kind: nNeg, line: line, a: one()})}))
+			return name(hidden)
+		}
+		left := side("left", test.a)
+		add(str(" and the right side is "))
+		test = sized(&Node{kind: nBin, line: test.line, text: test.text, a: left, b: side("right", test.b)})
+	}
+	fail := &Node{kind: nExpr, line: line, a: call("fail", message)}
+	return &Node{kind: nList, items: append(before, &Node{kind: nIf, line: line, a: sized(&Node{kind: nNot, line: line, a: test}), items: []*Node{fail}})}
 }
 
 func (p *Parser) ifStatement() *Node {
