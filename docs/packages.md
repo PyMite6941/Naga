@@ -93,7 +93,7 @@ print(shapes.area(3, 4))
 - The file has to be in the program's folder, or in a folder inside it. Then `naga build` always finds everything.
 - Capital letters have to match, so a program from Windows works on Linux too.
 
-[Your own library](libraries.md#your-own-library) says what can be in such a file.
+[Your own library](libraries.md#write-your-own) says what can be in such a file.
 
 If a Python package isn't there, Naga says how to get it: `Add it with: naga add python pillow`.
 

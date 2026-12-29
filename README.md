@@ -57,6 +57,9 @@ naga hello.naga
 | `naga run`, `naga run --window` | runs the program in this folder |
 | `naga` | opens the shell, to try things one line at a time |
 | `naga app.naga` | compiles and runs any program right away |
+| `naga watch` | the same, and starts it again each time you save |
+| `naga test` | runs the tests in your program |
+| `naga editor` | puts the Naga plugin in VS Code |
 | `naga check`, `naga fix` | finds mistakes without running anything, and repairs the clear ones |
 | `naga build` | makes one file that runs by itself, as a window if it has a page |
 | `naga setup` | installs `naga`, and shows which extras you have |
@@ -84,7 +87,11 @@ It's made of objects, like in Java: `self.table.rows = newest` changes the table
 - **Apps with a window.** `naga build app.naga` makes one file that opens in a window of its own. JavaScript draws the window, and Python packages work behind it. On Windows, Python itself is inside the file.
 - **Private AI apps.** Write `private` at the top, and Naga refuses to send anything to another computer. The AI runs on yours, and [`examples/ask.naga`](examples/ask.naga) answers questions about your own notes in about 40 lines.
 - **AI that fits the language.** Answers appear word by word with `for piece in ai.stream(question) { }`, and `ai.data(text, {"shop": "str", "total": "num"})` gives you values instead of text.
-- **Live variables.** Change a `live let` on the server, and every open page shows it by itself. A `saved let` is still there tomorrow. `every 5 { }` runs work in the background.
+- **Live variables.** Change a `live let` on the server, and every open page shows it by itself. Only what changed is sent. A `saved let` is still there tomorrow. `every 5 { }` runs work in the background.
+- **More pages.** `func frontend("/about") { }` is another page, and every address is exactly one page. [`examples/shop.naga`](examples/shop.naga) has two.
+- **Something for each visitor.** `private live let cart = []` gives everyone a cart of their own, without cookies or sessions to write.
+- **A database that's just there.** `database.table("notes")` has `add`, `find`, `change` and `delete`, and keeps everything in a file.
+- **Tests in the same file.** `test "adds" { assert add(1, 2) == 3 }`, and `naga test` runs them. [Tests, watching and VS Code](https://pymite6941.github.io/Naga/tools.html)
 - **Libraries with both halves.** `import naga ai` brings the chat box *and* the server code behind it. `accounts` does the same for logging in.
 - **The same answer on both sides.** Python and JavaScript disagree on `[]`, `-1 % 5` and more. Naga gives one answer, and the tests run every rule in both.
 - **Light.** A waiting program uses about 10 MB of memory and no measurable processor time.

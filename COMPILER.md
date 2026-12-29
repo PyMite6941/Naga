@@ -61,14 +61,16 @@ parser checks it, so a wrong one is a mistake while compiling. Numbers go to the
 `*` means zero or more, `?` means optional, `|` means or. Lists can end with an extra comma.
 
 ```
-program    = ("private" | import | shared | every | function | class | part | statement)*
-part       = "func" ("frontend" | "backend") "(" ")" "{" (import | inside | statement)* "}"
-inside     = ("live" | "saved") "let" name "=" expr | "every" num block | method | class
+program    = ("private" | import | shared | every | function | class | test | part | statement)*
+part       = "func" ("backend" "(" | "frontend" "(" str?) ")" "{" (import | inside | statement)* "}"   (str is an address)
+inside     = lets "let" name "=" expr | "every" num block | method | class | test
+lets       = "live" | "saved" | "private" | "private" "live"
+test       = "test" str block
 import     = "import" "python" name ("." name)* ("as" name)?
            | "import" "js" str "as" name
            | "import" "naga" name ("as" name)?
            | "import" str ("as" name)?      (a path that ends in .naga)
-shared     = ("server" | "client" | "live" | "saved") "let" name "=" expr
+shared     = ("server" | "client" | lets) "let" name "=" expr
 every      = ("server" | "client")? "every" num block
 function   = ("server" | "client")? "func" name "(" parameters? ")" block
 class      = ("server" | "client")? "class" name ("extends" name ("." name)?)? "{" (field | method)* "}"
@@ -88,6 +90,7 @@ statement  = "let" names "=" several
            | "try" block ("catch" name? block)? ("finally" block)?   (at least one of the two)
            | "match" expr "{" ("case" expr ("," expr)* block)+ ("else" block)? "}"
            | "break" | "continue"
+           | "assert" expr ("," expr)?
            | target ("=" | "+=" | "-=" | "*=" | "/=") expr
            | target ("," target)+ "=" several
            | expr
@@ -134,6 +137,9 @@ Otherwise it's a terminal program. A library has to say the side.
 **`match`** becomes a hidden `let match.1 = value`, and one `if` with `==` for each case. `match`, `case`, `finally` and `=>` don't take
 any names away: `match` is only special at the start of a line with a value and a `{` after it.
 
+**`assert a == b`** becomes a hidden `let` for each side, and an `if` with a `fail` that says what both sides are. Without a comparison, or
+with a message of its own (`assert ready, "not ready"`), it's only the `if`. `assert` is only special in front of a value, when nothing has that name.
+
 **Sorting with a key.** `sorted(people, key=age, reverse=true)` becomes `.sorted_by(people, age, true)`, and `max` and `min` work the same way.
 
 **More than one name.** `let a, b = pair` becomes a hidden `let parts.1 = .parts(pair, 2)`, and one `let` for each name. A loop and
@@ -147,7 +153,7 @@ Every node is a tuple: its kind, its line, then its parts.
 |---|---|
 | `program` | imports, functions, shared variables, classes |
 | `import_python`, `import_js`, `import_naga` | package, name. A package that ends in `.naga` is a file |
-| `shared` | side, name, value |
+| `shared` | side (`server`, `client`, `live`, `saved`, `private` or `private live`), name, value |
 | `fn` | side, name, parameters, body. The parts are called `frontend` and `backend` |
 | `class` | side (`both` without a word), name, what it extends or None, fields, methods |
 | `field` | name, value or None |
@@ -180,6 +186,9 @@ Every node is a tuple: its kind, its line, then its parts.
 | `slice` | box, start or None, stop or None |
 | `attr` | box, name |
 | `mine` | value (only in private programs: checks that it's one of the program's own objects) |
+
+A program with more pages has one tree with everything in it for the server, and `pages` has a tree for each address. Tests are functions
+called `test.1`, `test.2` and so on, in a list of their own (`tests`), so no writer ever sees them.
 
 ## Names
 
@@ -217,6 +226,14 @@ Every node is a tuple: its kind, its line, then its parts.
 - `main` is an ordinary name. A program that only has a `main` gets a hint, because in other languages it would start there.
 - An import goes at the top of the file or directly in a part. In a part, `import python` only works in the backend, and `import js` only in the frontend.
 - A library can have the parts too, but only with funcs, classes, imports and variables in them.
+
+## Pages
+
+- `func frontend() { }` is the page at `/`. `func frontend("/about") { }` is another one. There's always one at `/`, because that's where people arrive.
+- **One page has one address, and one address has one page.** The same address twice is a mistake. An address is only small letters, digits, `-`, `_` and `/`, without a `/` at the end, so there's one way to write it. The server sends `/About` and `/about/` on to `/about`. Naga keeps `/live`, `/call`, `/packages` and `/watch`.
+- Every page is checked and written as a program of its own, with the same backend. So two pages can use the same names, and neither sees the other's. What's outside the parts (`client func`, a class, an import) and every `import naga` belongs to all of them.
+- Each page has its own JavaScript file (`client.about.js`). Going to another page loads it, so the variables of a page are gone. What has to stay goes in the backend.
+- `tree.pages()` (Go) and `Tree.pages` (Python) give the tree of each page.
 
 | Code in | Python import | JS import | funcs in the backend | funcs in the frontend |
 |---|---|---|---|---|
@@ -265,9 +282,19 @@ Every node is a tuple: its kind, its line, then its parts.
 - `live block` is a statement in the frontend. It runs again each time a live variable changes, so it can't have `return` or another live block in it, or call the backend.
 - `every` becomes a function called `every.1`, `every.2` and so on. The dot means that no program can call it. It waits first, runs, and then waits again, so it never runs twice at the same time.
 - `live` and `every` are only special in these places. They still work as names.
-- Only live variables that the frontend uses are sent. After some code has run, the server compares their JSON, and sends it over `/live` (server-sent events) if it changed, at most 10 times a second. While no code runs, it does nothing. Only values that Python keeps are checked 10 times a second, because Python can change them by itself. The answer of a call has the newest values too, so a visitor always sees their own change.
-- Each message has a version that only goes up, so an older message can't undo a newer one.
+- Only live variables that the page uses are sent. After some code has run, the server compares their JSON, and sends the ones that changed over `/live` (server-sent events), at most 10 times a second. While no code runs, it does nothing. Only values that Python keeps are checked 10 times a second, because Python can change them by itself. The answer of a call has what changed too, so a visitor always sees their own change.
+- **Versions.** One number goes up at each change, and every value remembers the number of its last one. The page says which number it has (`Naga-Since` with a call, `since` or `Last-Event-ID` with `/live`), and gets what's newer. An older message can't undo a newer one. Without a number, it gets everything.
+- A message is `{"version": 7, "values": {"votes": {"version": 7, "value": 3}}}`.
+- **Big values.** Above 2,000 characters a value is sent as `"text"`, its JSON. After that, only the part between the same start and the same end is sent: `{"version": 9, "from": 7, "start": 120, "end": 4000, "text": "..."}`. The server keeps the last 5 texts for this. A page that doesn't have number 7 anymore asks for everything again.
 - In the page they're frozen, so changing a list inside one is a mistake and not a change that nobody else sees.
+
+## For one visitor
+
+- Every visitor has their own value of a `private let`. With `private live let`, their pages can show it too. The first value is worked out when that visitor needs it for the first time.
+- A visitor is a browser. It gets a cookie with a random number of 128 bits together with the page. JavaScript can't read it (`HttpOnly`), and other websites can't use it for calls (`SameSite=Lax`).
+- `func backend()` itself, `every`, and the first value of any other variable run without a visitor, so using one there is a mistake. If a func does it for them, it's an error while running.
+- The server forgets a visitor after 24 hours without a request, and the one who was away the longest when there are 10,000. Nothing is written to a file, so `saved` doesn't go with it. For people who log in there's `accounts` and `database`.
+- `private` alone on a line is still about the whole program. See [Private](#private).
 
 ## Saved
 
@@ -347,8 +374,9 @@ Both work the same after that, and both are called libraries here:
 - Only the parts that a program uses are added. This also keeps the other funcs of the backend off the network.
 - A library's variable with the same name as something in the program gets a dot at its end (`numbers.`), so they never clash.
 - Names that start with `_` are private.
-- `data`, `files`, `internet`, `search`, `system` and `time` can't be called from the frontend, because a visitor could change what they're given.
+- `data`, `database`, `files`, `internet`, `search`, `system` and `time` can't be called from the frontend, because a visitor could change what they're given.
 - `naga/library` is written in Naga. If a library needs something Naga can't do, improve Naga.
+- **`database`** keeps a table in `name.table`. Every line is a change: `[id, row]`, or `[id, null]` for a row that's gone, and `["next", id]` so an id is never used twice. When the table is opened, half a line at the end is dropped (the program stopped while writing it), and the file is written again if most of it is old. Rows are never changed in place, only replaced, so a loop over them stays right.
 
 # Running the Python version
 
@@ -403,6 +431,23 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 
 `naga new myapp kind` copies `naga/new/kind` into a new folder, with a `naga.json`, a README and a `.gitignore`, and starts a git repository unless it's already in one. It never replaces a file. `naga run` and `naga build` without a file use `app.naga`, or the only `.naga` file in the folder. The Python version has the second part, but not `naga new`.
 
+## Tests
+
+`naga test` compiles the program with its tests, and then the files it imports. Each test gets a program that just started, so the order never matters:
+
+- Variables have their first values, also the saved ones. From `func backend()`, only the `let` lines run. The rest could wait for input or never stop.
+- `database` and `accounts` use an empty folder that's gone afterwards. Other files are the real ones.
+- `every` doesn't start. The test counts as a visitor, so it can use `private let`.
+- Tests are checked in every program, also by the Python version, but only the native version runs them.
+
+## Watching
+
+`naga watch` compiles, starts the program as another process, and looks every 0.2 seconds if the program, a file it imports, `.env` or a `.py` file next to it changed. With a mistake, the older version stays open. The page listens to `/watch`, and loads itself again when another program answers there.
+
+## The editor
+
+`editors/vscode` is a plugin without any packages. It runs `naga check --json` when a file is opened or saved, so the mistakes are always the same as in the terminal. `naga editor` makes a `.vsix` (a zip) from the files inside `naga`, and gives it to VS Code.
+
 ## Setup
 
 `naga setup` copies itself to `%LOCALAPPDATA%\Programs\Naga` or `~/.local/bin`, and adds that folder to the user's own PATH. It never needs an administrator. `install.ps1` and `install.sh` download the newest release, check it against `checksums.txt`, and run it.
@@ -429,6 +474,7 @@ Only on Windows for now, where Python can be moved to another folder. `pack.py` 
 - Anything unclear in a request is refused, like two `Host` lines or a missing length. Each request has 30 seconds.
 - HTTPS is left to the hosting company or a server like Caddy.
 - Files are only served from a fixed list of names.
+- The cookie of a visitor only counts if it looks like one of ours, and it only leads to variables in memory. It's not a login.
 - npm install scripts are turned off, and package names are checked before they reach `pip` or `npm`.
 - The page never uses `innerHTML`, so text can't run as code. That's also true for everything in the `{ }` of a tag.
 - Tags can't be a `<script>` or have `srcdoc`, and an address can't start with `javascript:`. In a private program, tags and attributes that open an address are refused.
@@ -475,4 +521,7 @@ Rules for the converter:
 - [x] 14. Tags, colours in text, named values for packages, and data science
 - [x] 15. Everyday things: code outside functions, `f"{name}"`, `1 if x else 2`, lists with `for`, more than one name, 14 more built-ins, and Python's functions on the page
 - [x] 16. `func frontend()` and `func backend()`, and mistakes with their exact spot, suggestions, codes, `naga check`, `naga fix` and `naga explain`
-- [ ] 17. Classes in the converters, types for return values, an editor plugin, `naga watch`, a place to share libraries, turning programs into machine code
+- [x] 17. First values and names for inputs, small funcs, sorting with a key, formats, `match`, `finally`, `**` and sets
+- [x] 18. Importing files apart from libraries, pages with their own address, variables for each visitor, `database`, and live values that only send what changed
+- [x] 19. `test` and `assert`, `naga test`, `naga watch` and the VS Code plugin
+- [ ] 20. Classes in the converters, types for return values, a place to share libraries, turning programs into machine code

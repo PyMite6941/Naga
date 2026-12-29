@@ -1,6 +1,6 @@
 ---
 title: Libraries
-description: AI, accounts, files, internet and more for Naga, and how to write your own
+description: AI, accounts, a database, files, internet and more for Naga, and how to write your own
 ---
 
 # Libraries
@@ -75,6 +75,48 @@ Finds the parts of your own files that fit a question. It doesn't need an AI.
 | `search.find(folder, question)` | backend | gives back the 5 best parts, as `{"file": name, "text": text}` |
 
 It reads every `.txt` and `.md` file in the folder and the folders in it, each time you ask, so nothing has to be prepared. It looks for the same words, not the same meaning: "dog" finds "dogs", but not "puppy". It works best for languages that put spaces between words.
+
+## database
+
+Tables that stay when the program stops. There's nothing to install, and no SQL to learn. Only for the backend.
+
+```naga
+import naga database
+
+func backend() {
+    let notes = database.table("notes")
+
+    func add(text: str) { notes.add({"text": text, "done": false}) }
+    func finish(id: num) { notes.change(id, {"done": true}) }
+    func open_ones() { return notes.find(note => not note["done"]) }
+}
+
+func frontend() {
+    add("Buy tea")
+    for note in open_ones() { show(note["text"]) }
+}
+```
+
+Every row is a dictionary, and gets a number as its `id`: 1, 2, 3. An id is never used again, also when its row is gone.
+
+| Function | Does |
+|---|---|
+| `database.table(name)` | opens a table, or makes it |
+| `table.add(row)` | adds a row, and gives back its id |
+| `table.get(id)` | the row with this id, or `null` |
+| `table.change(id, changes)` | changes some values of a row, and gives back the whole row |
+| `table.delete(id)` | removes a row |
+| `table.all()` | every row, the oldest first |
+| `table.find(func)` | the rows for which the func is true, like `note => note["done"]` |
+| `table.count()` | how many rows there are |
+
+- **What you get is a copy.** Changing a row in your program doesn't change the table. Only `change` does.
+- **Where it is.** The table `notes` is the file `notes.table`, next to your program. It's text, so you can read it. Don't change it while the program runs.
+- **How it works.** Every change adds one line to the end of the file, and nothing that's already there is touched. So if the computer stops halfway, you lose the last line at most.
+- **How big.** Every row is also in memory. That's fine for 100,000 rows or so. For more, or for programs that share their data, use a real database with a Python package, like `import python sqlite3`.
+- Only one program at a time can use a table.
+
+**Which one do I need?** A `saved let` is the easiest, for a few values that the page shows live. A table is for many things of the same kind that get added, changed and searched.
 
 ## accounts
 
