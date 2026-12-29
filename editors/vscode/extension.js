@@ -35,7 +35,7 @@ function check(document) {
     // It only reads the program, and runs nothing
     execFile(program(), ["check", file, "--json"], { cwd: path.dirname(file), maxBuffer: 10_000_000 }, (problem, out, words) => {
         if (problem?.code === "ENOENT") {
-            if (!missingSaid) vscode.window.showWarningMessage("Can't find the naga program. Install it with: naga setup. Or say where it is in the setting naga.path.");
+            if (!missingSaid) vscode.window.showWarningMessage("Can't find the naga program. Get it from pymite6941.github.io/Naga, or say where it is in the setting naga.path.");
             missingSaid = true;
             return;
         }
